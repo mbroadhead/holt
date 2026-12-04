@@ -23,6 +23,24 @@ type Spec struct {
 	Services []catalog.Resolved
 	Apps     []App
 	Network  *Network // nil: no policy
+	Restore  *Restore // a new instance's data, from a snapshot
+}
+
+// Restore fills Services' data from snapshot Name before they first start.
+type Restore struct {
+	Name     string
+	Services []string
+}
+
+// Snapshotter saves and deletes snapshots. A driver that cannot leaves it out.
+type Snapshotter interface {
+	// Snapshot copies the data of inst's services into snapshot name,
+	// replacing it, with the services stopped meanwhile. It returns the
+	// services it copied: those that keep data.
+	Snapshot(ctx context.Context, inst *registry.Instance, name string, services []string) ([]string, error)
+	DeleteSnapshot(ctx context.Context, name string) error
+	// Snapshots names every snapshot this driver holds data for.
+	Snapshots(ctx context.Context) ([]string, error)
 }
 
 // Network is a resolved network policy.
@@ -65,6 +83,7 @@ type Cloner interface {
 // Usage is what one resource of an instance costs.
 type Usage struct {
 	Instance string  `json:"instance"` // empty: shared by every instance
+	Snapshot string  `json:"snapshot,omitempty"`
 	Service  string  `json:"service"`
 	Kind     string  `json:"kind"` // container, volume, image
 	Bytes    int64   `json:"bytes"`

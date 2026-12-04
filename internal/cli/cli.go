@@ -418,6 +418,7 @@ func Root() *cobra.Command {
 	prune.Flags().BoolVar(&pruneJSON, "json", false, "print JSON")
 	root.AddCommand(prune)
 	root.AddCommand(machineCmds(o)...)
+	root.AddCommand(snapshotCmd(o))
 
 	ws := &cobra.Command{Use: "ws", Short: "Workspaces: environments that span several repos"}
 	ws.AddCommand(&cobra.Command{

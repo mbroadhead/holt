@@ -85,7 +85,7 @@ func (Driver) Disk(ctx context.Context, insts []*registry.Instance) ([]driver.Us
 	add := func(kind, labels, size string) {
 		l := Labels(labels)
 		if l["dev.holt.state"] == registry.StateDir() {
-			list = append(list, driver.Usage{Instance: l["dev.holt.instance"], Service: l["dev.holt.service"], Kind: kind, Bytes: Size(size)})
+			list = append(list, driver.Usage{Instance: l["dev.holt.instance"], Snapshot: l["dev.holt.snapshot"], Service: l["dev.holt.service"], Kind: kind, Bytes: Size(size)})
 		}
 	}
 	for _, v := range df.Volumes {

@@ -40,6 +40,7 @@ holt top             # memory and CPU per workspace, instance and service, large
 holt du [--all]      # disk: volumes, containers, built images; --all adds Docker's non-holt usage
 holt gc [--yes]      # stop instances idle longer than gc.idle (default 12h); data stays
 holt gc --destroy-after 14d --yes   # also destroy worktree instances down that long
+holt snapshot [ws]   # save the main instance's data; new instances start from it
 ```
 
 `top`, `du` and `gc` cover every instance on the machine; `--workspace <name>`
@@ -136,3 +137,23 @@ network:
   `HTTP(S)_PROXY`, which a program may ignore. `holt status` marks each rule
   enforced or advisory.
 - Under policy, containers cannot reach host members (`host.docker.internal`).
+
+### Snapshots
+
+Restoring a big dump takes minutes; do it once, in the main checkout, and let
+every other instance start from a copy.
+
+```sh
+holt snapshot shop             # copy the main instance's service data (services stop meanwhile)
+holt snapshot shop --refresh   # replace it, e.g. after loading a new dump
+holt snapshot ls
+holt snapshot rm shop          # instances made from it keep their data
+```
+
+An instance's first `holt up` fills its volumes from the snapshot of its
+workspace (or project) before its services start, for each service whose
+version matches; others start empty, with a warning. Bootstrap steps marked
+`once` that had run when the snapshot was taken count as done, so only the
+rest run, such as a `done_when` migration step. `holt du` lists snapshots, and
+`holt prune` deletes one once no instance of its workspace is left.
+Compose copies volumes in full, so each copy costs the snapshot's size on disk.

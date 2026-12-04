@@ -303,10 +303,20 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(plan.Services) > 0 || len(apps) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: plan.Services, Apps: apps, Network: plan.Network}); err != nil {
+	// An instance whose services never came up yet starts from its workspace's snapshot.
+	var restore *driver.Restore
+	if inst.State == "adopted" {
+		if restore, err = restoreOf(&inst); err != nil {
 			return nil, nil, err
 		}
+	}
+	if len(plan.Services) > 0 || len(apps) > 0 {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: plan.Services, Apps: apps, Network: plan.Network, Restore: restore}); err != nil {
+			return nil, nil, err
+		}
+	}
+	if restore != nil {
+		restored(restore)
 	}
 	if err := envgen.Write(inst.Root, vars); err != nil {
 		return nil, nil, err
@@ -328,7 +338,7 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		}
 	}
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
-	if !inst.SetUp {
+	if !inst.SetUp && restore == nil {
 		if err := o.seed(ctx, plan, &inst); err != nil {
 			return nil, nil, err
 		}

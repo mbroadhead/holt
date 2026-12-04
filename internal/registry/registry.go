@@ -15,6 +15,17 @@ import (
 
 type Registry struct {
 	Instances map[string]*Instance `json:"instances"`
+	Snapshots map[string]*Snapshot `json:"snapshots,omitempty"` // by workspace or project
+}
+
+// Snapshot is a saved copy of a main instance's service data, which new
+// instances of the same workspace or project start from.
+type Snapshot struct {
+	Name     string            `json:"name"`
+	From     string            `json:"from"`           // the instance it was taken from
+	Services map[string]string `json:"services"`       // name -> version, of the volumes copied
+	Done     map[string]bool   `json:"done,omitempty"` // once-steps whose effect the data holds
+	Created  time.Time         `json:"created"`
 }
 
 type Instance struct {
@@ -131,7 +142,7 @@ func locked(how int, fn func(*Registry) (bool, error)) error {
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 
 	path := filepath.Join(dir, "registry.json")
-	r := &Registry{Instances: map[string]*Instance{}}
+	r := &Registry{Instances: map[string]*Instance{}, Snapshots: map[string]*Snapshot{}}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -143,6 +154,9 @@ func locked(how int, fn func(*Registry) (bool, error)) error {
 		}
 		if r.Instances == nil {
 			r.Instances = map[string]*Instance{}
+		}
+		if r.Snapshots == nil {
+			r.Snapshots = map[string]*Snapshot{}
 		}
 	}
 	save, err := fn(r)

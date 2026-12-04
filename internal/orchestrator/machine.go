@@ -168,6 +168,11 @@ func rowsOf(reg *registry.Registry, s Scope, usages []driver.Usage) []Row {
 		r := Row{Instance: u.Instance, Service: u.Service}
 		inst := reg.Instances[u.Instance]
 		switch {
+		case u.Snapshot != "":
+			if s.Instance != "" || (s.Workspace != "" && s.Workspace != u.Snapshot) {
+				continue
+			}
+			r.Workspace, r.Instance = u.Snapshot, "(snapshot)"
 		case u.Instance == "":
 			if !s.all() {
 				continue

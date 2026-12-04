@@ -3,10 +3,13 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
+	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
@@ -14,7 +17,7 @@ import (
 
 // PruneItem is one thing prune removes, or would remove.
 type PruneItem struct {
-	Kind   string `json:"kind"` // instance, orphan, state
+	Kind   string `json:"kind"` // instance, orphan, state, snapshot
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
@@ -72,6 +75,7 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 			items = append(items, PruneItem{"state", d.Name(), "state dir with no instance in the registry"})
 		}
 	}
+	items = append(items, o.unusedSnapshots(ctx, reg)...)
 	if !apply {
 		return items, nil
 	}
@@ -85,6 +89,21 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 		case "instance":
 			if inst := now.Instances[it.Name]; inst != nil && staleReason(inst) != "" {
 				if _, err := o.Destroy(ctx, Target{Instance: it.Name}); err != nil {
+					return items, err
+				}
+			}
+		case "snapshot":
+			if now.Snapshots[it.Name] != nil && inUse(now, it.Name) {
+				continue // an instance of it appeared since the scan
+			}
+			if err := registry.Update(func(r *registry.Registry) error {
+				delete(r.Snapshots, it.Name)
+				return nil
+			}); err != nil {
+				return items, err
+			}
+			if s, ok := o.Driver.(driver.Snapshotter); ok {
+				if err := s.DeleteSnapshot(ctx, it.Name); err != nil {
 					return items, err
 				}
 			}
@@ -111,4 +130,38 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 		}
 	}
 	return items, nil
+}
+
+// unusedSnapshots are snapshots no instance of their workspace or project
+// remains to use, and snapshot data with no record.
+func (o Orchestrator) unusedSnapshots(ctx context.Context, reg *registry.Registry) []PruneItem {
+	var items []PruneItem
+	for _, name := range slices.Sorted(maps.Keys(reg.Snapshots)) {
+		if !inUse(reg, name) {
+			items = append(items, PruneItem{"snapshot", name, "no instance of " + name + " is left to use it"})
+		}
+	}
+	s, ok := o.Driver.(driver.Snapshotter)
+	if !ok {
+		return items
+	}
+	held, err := s.Snapshots(ctx)
+	if err != nil {
+		warn("snapshots not checked: %v", err)
+	}
+	for _, name := range held {
+		if reg.Snapshots[name] == nil {
+			items = append(items, PruneItem{"snapshot", name, "snapshot data with no record, such as from a failed refresh"})
+		}
+	}
+	return items
+}
+
+func inUse(reg *registry.Registry, name string) bool {
+	for _, inst := range reg.Instances {
+		if Group(inst) == name && staleReason(inst) == "" {
+			return true
+		}
+	}
+	return false
 }

@@ -138,6 +138,11 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {
 		return err
 	}
+	if spec.Restore != nil {
+		if err := restore(ctx, inst, spec.Restore); err != nil {
+			return err
+		}
+	}
 	return run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans")
 }
 
