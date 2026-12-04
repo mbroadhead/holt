@@ -19,6 +19,15 @@ type fakeDriver struct {
 	ups       map[string][]string
 	owned     []string // what Instances reports
 	destroyed []string
+	clones    []string // from>to
+}
+
+func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instance) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clones = append(f.clones, from.Name+">"+to.Name)
+	os.WriteFile(filepath.Join(to.Root, "cloned.txt"), []byte(from.Name), 0o644)
+	return []string{"myapp_development"}, nil
 }
 
 func (*fakeDriver) Name() string { return "fake" }

@@ -19,6 +19,7 @@ services:
 hooks:                  # replaces the preset's list per hook
   after_create: [bin/setup]
 link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
+seed: { strategy: clone }  # new worktrees copy the main checkout's postgres databases
 YML
 holt up          # adopt, allocate ports, start, wait for health, write .holt/env
 holt status      # this instance

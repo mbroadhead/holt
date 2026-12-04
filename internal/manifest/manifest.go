@@ -19,6 +19,14 @@ type Manifest struct {
 	Services  map[string]ServiceOpts `yaml:"services"`
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
+	Seed      Seed                   `yaml:"seed"`
+}
+
+// Seed is how a new instance's databases start: prepare (empty, left to
+// hooks such as db:prepare) or clone (copied from another instance first).
+type Seed struct {
+	Strategy string `yaml:"strategy"`
+	From     string `yaml:"from"` // instance to clone; default the main checkout's
 }
 
 type ServiceOpts struct {
@@ -51,6 +59,12 @@ func Load(root string) (Manifest, error) {
 			m.Hooks[k] = v
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
+		if part.Seed.Strategy != "" {
+			m.Seed.Strategy = part.Seed.Strategy
+		}
+		if part.Seed.From != "" {
+			m.Seed.From = part.Seed.From
+		}
 	}
 	return m, nil
 }

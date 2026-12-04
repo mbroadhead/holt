@@ -23,3 +23,10 @@ type ServiceStatus struct {
 	State   string `json:"state"`  // running, exited, ...
 	Health  string `json:"health"` // healthy, starting, unhealthy, or empty
 }
+
+// Cloner copies databases between instances. A driver that cannot leaves it out.
+type Cloner interface {
+	// CloneDatabases copies every database on from's postgres that to does not
+	// have yet, and returns the names it copied.
+	CloneDatabases(ctx context.Context, from, to *registry.Instance) ([]string, error)
+}

@@ -39,6 +39,7 @@ type Plan struct {
 	Services []catalog.Resolved
 	Hooks    map[string][]string
 	Links    []string // link_files globs, preset's then the manifest's
+	Seed     manifest.Seed
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -91,7 +92,16 @@ func Resolve(dir string) (Plan, error) {
 	if err := gitwt.CheckPatterns(links); err != nil {
 		return Plan{}, err
 	}
-	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links}, nil
+	switch m.Seed.Strategy {
+	case "", "prepare":
+	case "clone":
+		if _, ok := want["postgres"]; !ok {
+			return Plan{}, errors.New("seed strategy clone copies postgres databases, and this checkout has no postgres service")
+		}
+	default:
+		return Plan{}, fmt.Errorf("seed strategy %q: use prepare or clone", m.Seed.Strategy)
+	}
+	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed}, nil
 }
 
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
@@ -192,6 +202,9 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	}
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
 	if !inst.SetUp {
+		if err := o.seed(ctx, plan, &inst); err != nil {
+			return nil, nil, err
+		}
 		if err := hooks.Run("after_create", inst.Root, plan.Hooks["after_create"], vars); err != nil {
 			return nil, nil, err
 		}
@@ -433,4 +446,50 @@ func (o Orchestrator) WorktreeRm(ctx context.Context, dir string, wt gitwt.Workt
 	// The instance is gone, so its .holt dir is too; force only covers what
 	// the caller already agreed to lose.
 	return gitwt.RemoveWorktree(dir, wt.Path, force)
+}
+
+// seed copies databases into a new instance when its seed strategy is clone,
+// before after_create, so setup such as db:prepare only migrates the copy.
+// The main checkout's own instance has nothing to clone from.
+func (o Orchestrator) seed(ctx context.Context, plan Plan, inst *registry.Instance) error {
+	if plan.Seed.Strategy != "clone" {
+		return nil
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return err
+	}
+	var from *registry.Instance
+	if plan.Seed.From != "" {
+		if from = reg.Instances[plan.Seed.From]; from == nil {
+			return fmt.Errorf("seed from %q: no such instance (holt ls lists them)", plan.Seed.From)
+		}
+	} else {
+		if inst.Main {
+			return nil
+		}
+		for _, i := range reg.Instances {
+			if i.Project == inst.Project && i.Main {
+				from = i
+			}
+		}
+		if from == nil {
+			return fmt.Errorf("seed strategy clone copies the main checkout's databases, and it has no instance: run holt up in %s first, or set seed.strategy: prepare", plan.ID.MainRoot())
+		}
+	}
+	if from.Name == inst.Name {
+		return nil
+	}
+	if from.State != "up" {
+		return fmt.Errorf("seed strategy clone needs %s up to copy from: run holt up in %s, then holt up here again", from.Name, from.Root)
+	}
+	c, ok := o.Driver.(driver.Cloner)
+	if !ok {
+		return fmt.Errorf("the %s driver cannot clone databases", o.Driver.Name())
+	}
+	copied, err := c.CloneDatabases(ctx, from, inst)
+	for _, db := range copied {
+		fmt.Fprintf(os.Stderr, "holt: cloned %s from %s\n", db, from.Name)
+	}
+	return err
 }
