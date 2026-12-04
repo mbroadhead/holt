@@ -18,6 +18,8 @@ import (
 
 	"github.com/mbroadhead/holt/internal/doctor"
 	"github.com/mbroadhead/holt/internal/driver/compose"
+	"github.com/mbroadhead/holt/internal/driver/mux"
+	"github.com/mbroadhead/holt/internal/driver/native"
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/orchestrator"
@@ -35,7 +37,7 @@ func Root() *cobra.Command {
 		}
 		return router.Routes(reg), nil
 	}}
-	o := orchestrator.Orchestrator{Driver: compose.Driver{}, Router: rt}
+	o := orchestrator.Orchestrator{Driver: mux.Mux{Compose: compose.Driver{}, Native: native.Driver{}}, Router: rt}
 	if interactive() {
 		orchestrator.Confirm = confirm
 	}

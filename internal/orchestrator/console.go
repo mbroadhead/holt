@@ -107,6 +107,9 @@ func defaultShell(c driver.Console, inst, on *registry.Instance, service string)
 		return []string{"sh"}, nil
 	}
 	v := envgen.ServiceVars(inst, service, version)
+	if inst.Drivers[service] == "native" && s.Native.Shell != "" {
+		s.Shell = s.Native.Shell
+	}
 	shell, err := catalog.Render(s.Shell, v)
 	if err != nil {
 		return nil, err

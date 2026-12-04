@@ -44,10 +44,11 @@ func DBPrefix(instance string) string { return strings.ReplaceAll(instance, "-",
 // instances of the same workspace or project start from.
 type Snapshot struct {
 	Name     string            `json:"name"`
-	From     string            `json:"from"`             // the instance it was taken from
-	Services map[string]string `json:"services"`         // name -> version, of the volumes copied
-	Done     map[string]bool   `json:"done,omitempty"`   // once-steps whose effect the data holds
-	Shared   map[string]string `json:"shared,omitempty"` // service -> server its template databases are on
+	From     string            `json:"from"`              // the instance it was taken from
+	Services map[string]string `json:"services"`          // name -> version, of the volumes copied
+	Done     map[string]bool   `json:"done,omitempty"`    // once-steps whose effect the data holds
+	Shared   map[string]string `json:"shared,omitempty"`  // service -> server its template databases are on
+	Drivers  map[string]string `json:"drivers,omitempty"` // service -> native, whose data is a directory copy
 	Created  time.Time         `json:"created"`
 }
 
@@ -72,6 +73,7 @@ type Instance struct {
 	Procs     []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt run started
 	Compose   map[string][]int  `json:"compose,omitempty"` // compose_files services -> container ports they publish
 	Shared    map[string]string `json:"shared,omitempty"`  // service -> the shared server it uses
+	Drivers   map[string]string `json:"drivers,omitempty"` // service -> native; absent: compose
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }

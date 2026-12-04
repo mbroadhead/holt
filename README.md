@@ -192,6 +192,28 @@ databases on the server, and a new instance's databases are
 instance's databases; `holt prune` removes the server once no instance uses
 it. Only Postgres can be shared, and not under a network policy yet.
 
+### Native services, no Docker
+
+```yaml
+services:
+  postgres: { driver: native }   # default: compose
+  redis: { driver: native }
+```
+
+A native service runs as a host process from the mise-installed tool
+(`mise install postgres@16 redis@7`; `holt doctor` names what is missing),
+bound to 127.0.0.1 on its allocated port. Its data, pidfile and log live in
+the instance's state dir; Postgres is initialized once with trust auth.
+`holt up` starts only what is not running, `holt down` stops the processes and
+keeps the data, `holt destroy` deletes it. Snapshots copy the data dir with
+`cp -c` (APFS clones on macOS, reflinks on Linux), so restores take a second
+and share blocks until written. An instance whose services are all native
+runs with Docker stopped. Services can mix drivers; `holt logs` then needs
+services of one kind. Not combinable with `isolation: shared`, a network
+policy, or seed strategy `clone`, and `holt top`/`du` measure containers only.
+mise builds Postgres from source; on macOS without pkg-config, pass ICU:
+`ICU_CFLAGS=-I$(brew --prefix icu4c)/include ICU_LIBS="-L$(brew --prefix icu4c)/lib -licui18n -licuuc -licudata" mise install postgres@16`.
+
 ## Compose files a repo already has
 
 ```yaml

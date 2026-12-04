@@ -31,13 +31,25 @@ type Service struct {
 	// holt sh runs ShellFallback instead, such as before the app's database exists.
 	ShellCheck    string            `yaml:"shell_check"`
 	ShellFallback string            `yaml:"shell_fallback"`
+	Native        Native            `yaml:"native"`
 	Env           map[string]string `yaml:"env"`
 }
 
-// Resolved is a service with its version chosen.
+// Native is how the native driver runs a service: as a host process from a
+// mise-installed tool, its data in .Data, bound to 127.0.0.1:.Port.
+type Native struct {
+	Tool  string `yaml:"tool"`  // mise tool, installed at the service's version
+	Init  string `yaml:"init"`  // runs once, while .Data is empty
+	Run   string `yaml:"run"`   // the server, in the foreground
+	Stop  string `yaml:"stop"`  // signal for a quick clean stop: INT, TERM (default) or QUIT
+	Shell string `yaml:"shell"` // holt sh's default, when the container's does not fit
+}
+
+// Resolved is a service with its version and driver chosen.
 type Resolved struct {
 	Service
 	Version string
+	Driver  string // native, or empty for compose
 }
 
 // Vars is what catalog templates can use.
@@ -47,6 +59,7 @@ type Vars struct {
 	Project  string
 	Instance string
 	Database string // what the instance's database names start with
+	Data     string // native: the service's data directory
 	Host     string
 	Services map[string]Endpoint // by service name
 	Members  map[string]Endpoint // by member name, in a workspace

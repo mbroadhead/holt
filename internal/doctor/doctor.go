@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/driver/native"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
@@ -52,7 +53,30 @@ func Run(ctx context.Context, dir string) []Check {
 	if c, ok := envLoaded(ctx, dir); ok {
 		checks = append(checks, c)
 	}
-	return checks
+	return append(checks, nativeTools(dir)...)
+}
+
+// nativeTools checks that mise has installed what the checkout's native
+// services run from.
+func nativeTools(dir string) []Check {
+	plan, err := orchestrator.Resolve(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Check
+	for _, s := range plan.Services {
+		if s.Driver != "native" {
+			continue
+		}
+		name := "native " + s.Name
+		bin, err := native.Bin(s.Native.Tool, s.Version)
+		if err != nil {
+			out = append(out, Check{name, Fail, s.Native.Tool + " " + s.Version + " is not installed", "mise install " + s.Native.Tool + "@" + s.Version})
+			continue
+		}
+		out = append(out, Check{name, OK, bin, ""})
+	}
+	return out
 }
 
 func tool(name, bin string, args []string, fix string) Check {

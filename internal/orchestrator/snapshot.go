@@ -100,6 +100,12 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 	snap := &registry.Snapshot{Name: name, From: from.Name, Services: map[string]string{}, Done: maps.Clone(from.Done), Created: time.Now()}
 	for _, svc := range copied {
 		snap.Services[svc] = from.Services[svc]
+		if d := from.Drivers[svc]; d != "" {
+			if snap.Drivers == nil {
+				snap.Drivers = map[string]string{}
+			}
+			snap.Drivers[svc] = d
+		}
 	}
 	for _, svc := range slices.Sorted(maps.Keys(from.Shared)) {
 		srv := reg.Servers[from.Shared[svc]]
@@ -182,6 +188,8 @@ func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
 		switch v := inst.Services[svc]; {
 		case inst.Shared[svc] != snap.Shared[svc]:
 			warn("%s starts empty: snapshot %s holds it %s, this instance runs it %s", svc, snap.Name, isolation(snap.Shared[svc]), isolation(inst.Shared[svc]))
+		case inst.Drivers[svc] != snap.Drivers[svc]:
+			warn("%s starts empty: snapshot %s holds its %s data, this instance runs it %s", svc, snap.Name, driverName(snap.Drivers[svc]), driverName(inst.Drivers[svc]))
 		case v == snap.Services[svc]:
 			r.Services = append(r.Services, svc)
 		case v == "":
@@ -199,6 +207,13 @@ func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
 		}
 		return nil
 	})
+}
+
+func driverName(d string) string {
+	if d == "" {
+		return "compose"
+	}
+	return d
 }
 
 func isolation(server string) string {

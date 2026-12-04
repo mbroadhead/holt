@@ -10,6 +10,12 @@ compose:
 shell: psql -U postgres -d {{.Database}}_development
 shell_check: psql -U postgres -d {{.Database}}_development -Atc 'select 1'
 shell_fallback: psql -U postgres
+native:
+  tool: postgres
+  init: initdb -D {{.Data}} -U postgres --auth=trust -E UTF8 --no-instructions
+  # TCP only: a socket path under the state dir can pass the 103-byte limit.
+  run: postgres -D {{.Data}} -p {{.Port}} -c listen_addresses=127.0.0.1 -c unix_socket_directories=
+  stop: INT
 health: pg_isready -h 127.0.0.1 -p {{.Port}} -U postgres
 env:
   DATABASE_URL: postgres://postgres:postgres@127.0.0.1:{{.Port}}/{{.Database}}_development

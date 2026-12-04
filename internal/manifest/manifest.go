@@ -41,6 +41,8 @@ type ServiceOpts struct {
 	// Isolation is dedicated (a server per instance, the default) or shared
 	// (one server per workspace or project, a database per instance).
 	Isolation string `yaml:"isolation"`
+	// Driver is compose (the default) or native: a host process from mise.
+	Driver string `yaml:"driver"`
 }
 
 // Load reads holt.yml then holt.local.yml from root; the local file wins per key.

@@ -240,6 +240,9 @@ func (Driver) Status(ctx context.Context, inst *registry.Instance) ([]driver.Ser
 	return list, sc.Err()
 }
 
+// HasFile: holt has rendered a compose file for inst, so it may hold containers.
+func HasFile(inst *registry.Instance) bool { return exists(inst) }
+
 func exists(inst *registry.Instance) bool {
 	_, err := os.Stat(file(inst))
 	return err == nil

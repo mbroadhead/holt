@@ -82,7 +82,7 @@ func Data(inst *registry.Instance, svcs []catalog.Resolved) catalog.Vars {
 	for _, s := range svcs {
 		p := inst.Ports[s.Name]
 		internal := fmt.Sprintf("%s:%d", s.Name, s.Compose.ContainerPort)
-		if inst.Shared[s.Name] != "" { // another compose project, reached through the host
+		if inst.Shared[s.Name] != "" || inst.Drivers[s.Name] == "native" { // outside this compose project, reached through the host
 			internal = fmt.Sprintf("host.docker.internal:%d", p)
 		}
 		v.Services[s.Name] = catalog.Endpoint{Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p), Internal: internal}

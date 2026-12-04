@@ -61,6 +61,7 @@ type Plan struct {
 	Imported     []string // the services those files define
 
 	Shared map[string]bool // services on a server the workspace or project shares
+	Native map[string]bool // services the native driver runs as host processes
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -126,8 +127,12 @@ func Resolve(dir string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	native, err := nativeOf(svcs, shared, m.Services)
+	if err != nil {
+		return Plan{}, err
+	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
-		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, Shared: shared}
+		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, Shared: shared, Native: native}
 	if err := plan.Secrets.Check(); err != nil {
 		return Plan{}, err
 	}
@@ -149,6 +154,13 @@ func Resolve(dir string) (Plan, error) {
 	}
 	if plan.Shared, err = sharedOf(m.Services, ws.Services); err != nil {
 		return Plan{}, err
+	}
+	if plan.Native, err = nativeOf(plan.Services, plan.Shared, m.Services, ws.Services); err != nil {
+		return Plan{}, err
+	}
+	if len(plan.Native) > 0 && ws.Network != nil {
+		// shortcut: a host process is outside every policy network; gate it like a host member if needed.
+		return Plan{}, fmt.Errorf("workspace %s: driver: native and a network policy do not combine yet", ws.Name)
 	}
 	if len(plan.Shared) > 0 && ws.Network != nil {
 		// shortcut: a policy's containers reach no other compose project; route
@@ -367,7 +379,13 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 			slices.Sort(keys)
 		}
-		cur.Shared = nil
+		cur.Shared, cur.Drivers = nil, nil
+		for svc := range plan.Native {
+			if cur.Drivers == nil {
+				cur.Drivers = map[string]string{}
+			}
+			cur.Drivers[svc] = "native"
+		}
 		sharedPorts := map[string]int{}
 		for _, s := range plan.Services {
 			cur.Services[s.Name] = s.Version

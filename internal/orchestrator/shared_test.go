@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -169,5 +171,28 @@ func TestSharedPostgresTemplateClones(t *testing.T) {
 	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  redis: { isolation: shared }\n"), 0o644)
 	if _, err := Resolve(main); err == nil || !strings.Contains(err.Error(), "only postgres") {
 		t.Fatalf("shared redis: %v", err)
+	}
+}
+
+func TestNativeOf(t *testing.T) {
+	svcs, err := catalog.Resolve(map[string]string{"postgres": "", "redis": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := nativeOf(svcs, nil, map[string]manifest.ServiceOpts{"redis": {Driver: "native"}, "postgres": {Driver: "native"}},
+		map[string]manifest.ServiceOpts{"postgres": {Driver: "compose"}})
+	if err != nil || len(got) != 1 || !got["redis"] {
+		t.Fatalf("got %v %v", got, err)
+	}
+	for _, s := range svcs {
+		if (s.Driver == "native") != (s.Name == "redis") {
+			t.Fatalf("%s driver %q", s.Name, s.Driver)
+		}
+	}
+	if _, err := nativeOf(svcs, map[string]bool{"postgres": true}, map[string]manifest.ServiceOpts{"postgres": {Driver: "native"}}); err == nil {
+		t.Fatal("native shared postgres accepted")
+	}
+	if _, err := nativeOf(svcs, nil, map[string]manifest.ServiceOpts{"redis": {Driver: "podman"}}); err == nil {
+		t.Fatal("unknown driver accepted")
 	}
 }
