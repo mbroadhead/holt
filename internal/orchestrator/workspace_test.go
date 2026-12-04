@@ -30,6 +30,8 @@ func shop(t *testing.T) (web, api string) {
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	cfg := t.TempDir()
 	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	Confirm = func(string) bool { return true }
+	t.Cleanup(func() { Confirm = nil })
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	web, api = filepath.Join(base, "shop-web"), filepath.Join(base, "shop-api")
 	repo(t, web, map[string]string{"README": "web"})

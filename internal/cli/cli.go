@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/mbroadhead/holt/internal/doctor"
 	"github.com/mbroadhead/holt/internal/driver/compose"
@@ -35,6 +36,9 @@ func Root() *cobra.Command {
 		return router.Routes(reg), nil
 	}}
 	o := orchestrator.Orchestrator{Driver: compose.Driver{}, Router: rt}
+	if interactive() {
+		orchestrator.Confirm = confirm
+	}
 	root := &cobra.Command{
 		Use:           "holt",
 		Short:         "Isolated dev infrastructure for every checkout",
@@ -211,6 +215,11 @@ func Root() *cobra.Command {
 			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), strings.Join(args, " ")); err != nil {
 				return err
 			}
+			sv, err := orchestrator.SecretEnv(cmd.Context(), inst.Root, "exec "+args[0])
+			if err != nil {
+				return err
+			}
+			vars = append(vars, sv...)
 			if memberFlag != "" {
 				dir, err := orchestrator.Dir(target())
 				if err != nil {
@@ -259,6 +268,11 @@ func Root() *cobra.Command {
 			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), line); err != nil {
 				return err
 			}
+			sv, err := orchestrator.SecretEnv(cmd.Context(), inst.Root, "run "+name)
+			if err != nil {
+				return err
+			}
+			vars = append(vars, sv...)
 			sh, _ := exec.LookPath("sh")
 			return syscall.Exec(sh, []string{"sh", "-c", "exec " + line}, envgen.Environ(vars))
 		},
@@ -419,6 +433,29 @@ func Root() *cobra.Command {
 	root.AddCommand(prune)
 	root.AddCommand(machineCmds(o)...)
 	root.AddCommand(snapshotCmd(o))
+	root.AddCommand(secretCmd())
+	root.AddCommand(&cobra.Command{
+		Use:   "approve",
+		Short: "Approve what this checkout's config newly grants: container egress, links, secrets",
+		Long: "holt refuses a config that widens what it grants until a person approves it here, in a\n" +
+			"terminal. Agents and CI have none, so they cannot approve their own widening.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !interactive() {
+				return fmt.Errorf("holt approve needs a person at a terminal")
+			}
+			pending, err := orchestrator.Approve(cwd())
+			if err != nil {
+				return err
+			}
+			if len(pending) == 0 {
+				fmt.Println("nothing to approve")
+				return nil
+			}
+			fmt.Printf("approved %d grant(s)\n", len(pending))
+			return nil
+		},
+	})
 
 	ws := &cobra.Command{Use: "ws", Short: "Workspaces: environments that span several repos"}
 	ws.AddCommand(&cobra.Command{
@@ -614,6 +651,12 @@ func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// interactive is true only with a person's terminal on stdin and stderr,
+// which an agent's shell and CI lack.
+func interactive() bool {
+	return os.Getenv("CI") == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 }
 
 func confirm(q string) bool {

@@ -157,3 +157,62 @@ version matches; others start empty, with a warning. Bootstrap steps marked
 rest run, such as a `done_when` migration step. `holt du` lists snapshots, and
 `holt prune` deletes one once no instance of its workspace is left.
 Compose copies volumes in full, so each copy costs the snapshot's size on disk.
+
+## Secrets
+
+`secrets:` in a workspace file or `holt.yml` names where each secret comes
+from, and optionally an age store that keeps a copy. It never holds a value;
+only `holt.local.yml` may, as a local override.
+
+```yaml
+secrets:
+  recipients: [age1...]                          # who team files are encrypted to
+  backends:
+    gcp:  { type: gcp, project: my-dev-project } # gcloud, with your own login
+    team: { type: age, file: shop.secrets.age }  # in git, encrypted to recipients
+  values:
+    API_TOKEN:     { from: gcp:dev-api-token, keep: age, max_age: 7d }  # age alone: your personal store
+    SMTP_PASSWORD: { from: team }
+    METRICS_KEY:   { from: "file:~/.config/acme/metrics_key" }
+    PROD_DB:       { from: "1password:op://Ops/db/password", class: production }  # never kept
+```
+
+Backends: `age`, `gcp`, `1password` (`op`), `keychain` (`service/account`),
+`file`, and any `holt-secret-<type>` plugin on PATH, which answers one JSON
+request (`{"op":"get"|"latest","ref":…,"backend":{…}}`) with
+`{"value":"<base64>","version":{"id":…}}`.
+
+A secret resolves from, in order: a literal in `holt.local.yml`; the kept copy,
+if younger than `max_age` or still the source's latest version; the source,
+whose value is then kept with its provenance; a stale copy, with a warning,
+when the source is unreachable. Values reach `holt exec`, `holt run`, hooks and
+bootstrap steps, resolved only when one runs, and never `.holt/env`.
+
+```sh
+holt secret keygen                           # your age key (~/.config/holt/age.txt), or the one you have
+holt secret ls                               # source, store, version, freshness; never values
+holt secret pull [NAME...]                   # fetch into the stores now
+holt secret set SMTP_PASSWORD --to team      # hidden prompt, or stdin
+holt secret import API_TOKEN --from gcp:dev-api-token --to team
+holt secret rekey team                       # after recipients change; rotate what a removed key read
+```
+
+holt finds your age key as mise does: `$HOLT_AGE_KEY`, `~/.config/holt/age.txt`,
+`$MISE_AGE_KEY`, `~/.config/mise/age.txt`, then `~/.ssh/id_ed25519` (without
+a passphrase). A plugin key, such as `age-plugin-se`'s, works; with access
+control it prompts once per holt command. Container members do not get secrets yet.
+
+### Approval and the audit log
+
+What a config grants (container egress, links between containers, and each
+secret's source; no `network:` section counts as `egress * open`) is approved
+per workspace or project. Narrowing passes silently; widening makes `holt up`,
+`exec`, `run` and hooks refuse until a person runs `holt approve` in a terminal,
+or answers holt's prompt in one. Agents and CI have no terminal. This guards
+against unreviewed widening, not a determined process: an agent runs as the
+same user and can fake a terminal (`script`) or edit the approval file.
+
+Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
+(rolls over past 10 MB): time, instance, secret, source, how it was served,
+what asked (`exec <cmd>`, `run <process>`, a hook or step) and the pid; never
+the value. `holt secret log [-n N] [--json]` shows the latest.

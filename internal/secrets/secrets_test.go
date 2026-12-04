@@ -1,0 +1,218 @@
+package secrets
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+)
+
+// env gives each test its own home, config and state dirs, and a key.
+func env(t *testing.T) (cfgDir, stateDir string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HOLT_AGE_KEY", "")
+	t.Setenv("MISE_AGE_KEY", "")
+	cfgDir, stateDir = filepath.Join(home, "cfg"), filepath.Join(home, "state")
+	if _, _, created, err := Keygen(cfgDir); err != nil || !created {
+		t.Fatalf("keygen: %v %v", created, err)
+	}
+	return cfgDir, stateDir
+}
+
+func TestKeygenOnceAndPrivate(t *testing.T) {
+	cfgDir, _ := env(t)
+	fi, err := os.Stat(KeyFile(cfgDir))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	r1, _, created, err := Keygen(cfgDir)
+	if err != nil || created || !strings.HasPrefix(r1, "age1") {
+		t.Fatalf("second keygen: %q %v %v", r1, created, err)
+	}
+}
+
+func TestKeptCopyFollowsItsSource(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	src := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(src, []byte("one\n"), 0o600)
+	now := time.Now()
+	var warned []string
+	r := &Resolver{
+		Config: Config{Values: map[string]Value{
+			"API_KEY": {From: "file:" + src, Keep: "age", MaxAge: "1h"},
+		}},
+		Group: "shop", StateDir: stateDir, ConfigDir: cfgDir,
+		Now:  func() time.Time { return now },
+		Warn: func(f string, a ...any) { warned = append(warned, f) },
+	}
+	ctx := context.Background()
+	get := func() string {
+		t.Helper()
+		m, err := r.Env(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m["API_KEY"]
+	}
+	if got := get(); got != "one" {
+		t.Fatalf("first: %q", got)
+	}
+	data, _ := os.ReadFile(PersonalPath(stateDir, "shop"))
+	if strings.Contains(string(data), "one") || !strings.Contains(string(data), "BEGIN AGE ENCRYPTED FILE") {
+		t.Fatal("the kept copy is not encrypted")
+	}
+
+	// Within max_age the copy is used, even when the source changed.
+	os.WriteFile(src, []byte("two"), 0o600)
+	os.Chtimes(src, now.Add(time.Minute), now.Add(time.Minute))
+	if got := get(); got != "one" {
+		t.Fatalf("within max_age: %q", got)
+	}
+	// Past max_age, a new version at the source is fetched.
+	now = now.Add(2 * time.Hour)
+	if got := get(); got != "two" {
+		t.Fatalf("after rotation: %q", got)
+	}
+	// Source gone: the stale copy, with a warning.
+	os.Remove(src)
+	now = now.Add(2 * time.Hour)
+	if got := get(); got != "two" || len(warned) != 1 {
+		t.Fatalf("offline: %q %v", got, warned)
+	}
+	// A pull wants the source itself: it fails rather than settle for the copy.
+	if _, err := r.Pull(ctx, nil); err == nil {
+		t.Fatal("pull succeeded with the source gone")
+	}
+	// A fresh resolver (another process) decrypts the same copy.
+	r2 := &Resolver{Config: r.Config, Group: "shop", StateDir: stateDir, ConfigDir: cfgDir}
+	if st, err := r2.List(); err != nil || st[0].State != "fresh" || st[0].Version == "" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// No copy and no source: the error names the reference, never a value.
+	r3 := &Resolver{Config: r.Config, Group: "other", StateDir: stateDir, ConfigDir: cfgDir}
+	if _, err := r3.Env(ctx); err == nil || !strings.Contains(err.Error(), "API_KEY from file:") {
+		t.Fatalf("missing source: %v", err)
+	}
+}
+
+func TestTeamFileSharedAndRekeyed(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	me, _, _, _ := Keygen(cfgDir)
+	other, _ := age.GenerateX25519Identity()
+	team := filepath.Join(t.TempDir(), "shop.secrets.age")
+	cfg := Config{
+		Recipients: []string{me},
+		Backends:   map[string]BackendConfig{"team": {Type: "age", File: team}},
+		Values:     map[string]Value{"SMTP_PASSWORD": {From: "team"}},
+	}
+	r := &Resolver{Config: cfg, Group: "shop", StateDir: stateDir, ConfigDir: cfgDir}
+	if err := r.Set("SMTP_PASSWORD", "team", []byte("s3cret")); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := r.Env(context.Background()); err != nil || m["SMTP_PASSWORD"] != "s3cret" {
+		t.Fatalf("%v %v", m, err)
+	}
+	canRead := func(id age.Identity) bool {
+		s := &AgeStore{Path: team, Identities: func() ([]age.Identity, error) { return []age.Identity{id}, nil }}
+		_, ok, err := s.Entry("SMTP_PASSWORD")
+		return err == nil && ok
+	}
+	if canRead(other) {
+		t.Fatal("a non-recipient read the team file")
+	}
+	cfg.Recipients = append(cfg.Recipients, other.Recipient().String())
+	r = &Resolver{Config: cfg, Group: "shop", StateDir: stateDir, ConfigDir: cfgDir}
+	if _, err := r.Rekey("team"); err != nil {
+		t.Fatal(err)
+	}
+	if !canRead(other) {
+		t.Fatal("rekey did not add the new recipient")
+	}
+}
+
+func TestPluginAndCLIBackends(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// Stand-ins for gcloud, op and a plugin, printing what the real ones print.
+	write := func(name, body string) { os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o755) }
+	write("gcloud", `case "$3" in
+access) echo '{"name":"projects/p/secrets/'"${5#--secret=}"'/versions/7","payload":{"data":"Z2NwLXZhbHVl"}}';;
+describe) echo '{"name":"projects/p/secrets/x/versions/7","createTime":"2026-12-01T00:00:00Z"}';;
+esac`)
+	write("op", `case "$1" in
+read) printf 'op-value';;
+item) echo '{"version":3,"updated_at":"2026-12-01T00:00:00Z"}';;
+esac`)
+	write("holt-secret-vault", `read req; case "$req" in *'"op":"get"'*) echo '{"value":"cGx1Z2luLXZhbHVl","version":{"id":"v9"}}';; *) echo '{"error":"no_version"}';; esac`)
+	r := &Resolver{
+		Config: Config{
+			Backends: map[string]BackendConfig{"gcp": {Type: "gcp", Project: "p"}, "v": {Type: "vault"}},
+			Values: map[string]Value{
+				"A": {From: "gcp:dev-a", Keep: "age"},
+				"B": {From: "1password:op://Dev/item/field"},
+				"C": {From: "v:path/c", Keep: "age"},
+			},
+		},
+		Group: "shop", StateDir: stateDir, ConfigDir: cfgDir,
+	}
+	m, err := r.Env(context.Background())
+	if err != nil || m["A"] != "gcp-value" || m["B"] != "op-value" || m["C"] != "plugin-value" {
+		t.Fatalf("%v %v", m, err)
+	}
+	st, _ := r.List()
+	if st[0].Version != "7" || st[0].Source != "gcp:dev-a" || st[1].State != "on use" || st[2].Version != "v9" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestCheckRefusesMistakes(t *testing.T) {
+	for want, c := range map[string]Config{
+		"never kept":          {Values: map[string]Value{"X": {From: "gcp:x", Keep: "age", Class: "production"}}},
+		"keep must name":      {Values: map[string]Value{"X": {From: "gcp:x", Keep: "gcp"}}},
+		"no secrets backend":  {Values: map[string]Value{"X": {From: "nope:x"}}},
+		"recipients is empty": {Backends: map[string]BackendConfig{"team": {Type: "age", File: "t.age"}}},
+		"from is required":    {Values: map[string]Value{"X": {}}},
+		"max_age":             {Values: map[string]Value{"X": {From: "file:x", MaxAge: "soon"}}},
+	} {
+		if err := c.Check(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+func TestAuditRecordsAccessNeverValues(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	src := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(src, []byte("hunter2"), 0o600)
+	r := &Resolver{
+		Config: Config{Values: map[string]Value{"API_KEY": {From: "file:" + src, Keep: "age"}, "LOCAL": {Value: "lit"}}},
+		Group:  "shop", Instance: "shop-feat", For: "exec rspec",
+		StateDir: stateDir, ConfigDir: cfgDir,
+	}
+	r.Env(context.Background())
+	r.Env(context.Background())
+	raw, _ := os.ReadFile(AuditPath(stateDir))
+	if strings.Contains(string(raw), "hunter2") || strings.Contains(string(raw), `"lit"`) {
+		t.Fatal("the audit log holds a value")
+	}
+	got, err := ReadAudit(stateDir, 10)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("%d entries, %v", len(got), err)
+	}
+	if e := got[0]; e.Secret != "API_KEY" || e.Served != "source" || e.For != "exec rspec" || e.Instance != "shop-feat" || e.Pid != os.Getpid() {
+		t.Fatalf("%+v", e)
+	}
+	if got[1].Served != "literal" || got[2].Served != "store" {
+		t.Fatalf("%+v", got)
+	}
+	if last, _ := ReadAudit(stateDir, 1); len(last) != 1 || last[0].Secret != "LOCAL" {
+		t.Fatalf("%+v", last)
+	}
+}

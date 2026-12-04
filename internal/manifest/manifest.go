@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/mbroadhead/holt/internal/secrets"
 )
 
 type Manifest struct {
@@ -21,6 +23,7 @@ type Manifest struct {
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
 	Workspace string                 `yaml:"workspace"` // picks one when the repo is in several; "none" opts out
+	Secrets   secrets.Config         `yaml:"secrets"`
 }
 
 // Seed is how a new instance's databases start: prepare (empty, left to
@@ -69,6 +72,10 @@ func Load(root string) (Manifest, error) {
 		if part.Seed.From != "" {
 			m.Seed.From = part.Seed.From
 		}
+		if lit := part.Secrets.HasLiterals(); len(lit) > 0 && name == "holt.yml" {
+			return m, fmt.Errorf("%s: secret %s holds a literal value; put it in holt.local.yml, which git ignores", filepath.Join(root, name), lit[0])
+		}
+		m.Secrets = m.Secrets.Merge(part.Secrets.Absolute(root))
 	}
 	return m, nil
 }

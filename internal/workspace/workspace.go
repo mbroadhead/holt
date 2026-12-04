@@ -19,6 +19,7 @@ import (
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/manifest"
+	"github.com/mbroadhead/holt/internal/secrets"
 )
 
 type Workspace struct {
@@ -27,6 +28,7 @@ type Workspace struct {
 	Services  map[string]manifest.ServiceOpts `yaml:"services"`
 	Bootstrap []Step                          `yaml:"bootstrap"`
 	Network   *Network                        `yaml:"network"`
+	Secrets   secrets.Config                  `yaml:"secrets"`
 	File      string                          `yaml:"-"`
 }
 
@@ -130,6 +132,13 @@ func (ws *Workspace) check() error {
 		}
 	}
 	if err := ws.checkNetwork(); err != nil {
+		return err
+	}
+	if lit := ws.Secrets.HasLiterals(); len(lit) > 0 {
+		return fmt.Errorf("secret %s holds a literal value; a workspace file is shared, so put it in a member's holt.local.yml", lit[0])
+	}
+	ws.Secrets = ws.Secrets.Absolute(filepath.Dir(ws.File))
+	if err := ws.Secrets.Check(); err != nil {
 		return err
 	}
 	seen := map[string]bool{}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/gitwt"
@@ -22,6 +24,7 @@ import (
 	"github.com/mbroadhead/holt/internal/ports"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
+	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
 
@@ -50,6 +53,9 @@ type Plan struct {
 	Hosts     map[string]string
 	Network   *driver.Network   // nil: no policy
 	Policy    map[string]string // per member and service, for status
+
+	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
+	Group   string         // the workspace, else the project: names the personal secret store
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -111,7 +117,11 @@ func Resolve(dir string) (Plan, error) {
 	default:
 		return Plan{}, fmt.Errorf("seed strategy %q: use prepare or clone", m.Seed.Strategy)
 	}
-	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed}
+	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
+		Secrets: m.Secrets, Group: project}
+	if err := plan.Secrets.Check(); err != nil {
+		return Plan{}, err
+	}
 
 	ws, member, err := workspace.For(id.CommonDir, m.Workspace)
 	if err != nil || ws == nil {
@@ -132,6 +142,10 @@ func Resolve(dir string) (Plan, error) {
 		plan.Instance = ws.Name + "-" + variant
 	}
 	plan.Workspace, plan.Member = ws, member
+	plan.Secrets, plan.Group = ws.Secrets.Merge(m.Secrets), ws.Name
+	if err := plan.Secrets.Check(); err != nil {
+		return Plan{}, err
+	}
 	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
 	for name, mem := range ws.Members {
 		checkout := id.Root
@@ -202,6 +216,9 @@ func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved) (*driver.Networ
 func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, []envgen.Var, error) {
 	plan, err := Resolve(dir)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := approve(plan); err != nil {
 		return nil, nil, err
 	}
 	// Ports of services already running are ours; only stopped ones are probed.
@@ -296,7 +313,9 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := hooks.Run("before_up", inst.Root, plan.Hooks["before_up"], vars); err != nil {
+	// Secrets reach hooks and bootstrap steps, never .holt/env; resolved only once one runs.
+	hook := lazyHook(ctx, plan, vars)
+	if err := hook("before_up", inst.Root, plan.Hooks["before_up"]); err != nil {
 		return nil, nil, err
 	}
 	apps, err := appsOf(plan, &inst)
@@ -343,11 +362,11 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 			return nil, nil, err
 		}
 	}
-	if err := bootstrap(plan, &inst, vars); err != nil {
+	if err := bootstrap(plan, &inst, vars, hook); err != nil {
 		return nil, nil, err
 	}
 	if !inst.SetUp {
-		if err := hooks.Run("after_create", inst.Root, plan.Hooks["after_create"], vars); err != nil {
+		if err := hook("after_create", inst.Root, plan.Hooks["after_create"]); err != nil {
 			return nil, nil, err
 		}
 		if err := registry.Update(func(r *registry.Registry) error {
@@ -360,7 +379,7 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		}
 		inst.SetUp = true
 	}
-	return &inst, vars, hooks.Run("after_up", inst.Root, plan.Hooks["after_up"], vars)
+	return &inst, vars, hook("after_up", inst.Root, plan.Hooks["after_up"])
 }
 
 // Down stops services and keeps their data.
@@ -491,7 +510,63 @@ func runHook(inst *registry.Instance, name string) error {
 	if err != nil {
 		return err
 	}
-	return hooks.Run(name, inst.Root, plan.Hooks[name], vars)
+	return lazyHook(context.Background(), plan, vars)(name, inst.Root, plan.Hooks[name])
+}
+
+// lazyHook runs hook commands with vars plus the plan's secrets, resolving
+// the secrets the first time a command runs, and only then.
+func lazyHook(ctx context.Context, plan Plan, vars []envgen.Var) func(name, dir string, cmds []string) error {
+	var withSecrets []envgen.Var
+	return func(name, dir string, cmds []string) error {
+		if len(cmds) == 0 {
+			return nil
+		}
+		if withSecrets == nil {
+			sv, err := plan.SecretVars(ctx, name)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			withSecrets = append(slices.Clip(vars), sv...)
+		}
+		return hooks.Run(name, dir, cmds, withSecrets)
+	}
+}
+
+// Resolver resolves the plan's secrets.
+func (p Plan) Resolver() *secrets.Resolver {
+	return &secrets.Resolver{Config: p.Secrets, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir()}
+}
+
+// SecretVars resolves the plan's secrets as env vars, in name order; purpose
+// says what asked, for the audit log.
+func (p Plan) SecretVars(ctx context.Context, purpose string) ([]envgen.Var, error) {
+	if len(p.Secrets.Values) == 0 {
+		return nil, nil
+	}
+	if err := approve(p); err != nil {
+		return nil, err
+	}
+	r := p.Resolver()
+	r.For = purpose
+	m, err := r.Env(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]envgen.Var, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, envgen.Var{Key: k, Value: m[k]})
+	}
+	return out, nil
+}
+
+// SecretEnv resolves the secrets of the checkout at root, for a process holt
+// starts; purpose names it in the audit log.
+func SecretEnv(ctx context.Context, root, purpose string) ([]envgen.Var, error) {
+	plan, err := Resolve(root)
+	if err != nil {
+		return nil, err
+	}
+	return plan.SecretVars(ctx, purpose)
 }
 
 // Target names an instance: by name when Instance is set, else the one whose
@@ -707,7 +782,9 @@ func appsOf(plan Plan, inst *registry.Instance) ([]driver.App, error) {
 // bootstrap runs the workspace's steps in order, in each step's member
 // checkout with this checkout's env. A step marked once is recorded when it
 // succeeds; done_when exiting 0 skips a step.
-func bootstrap(plan Plan, inst *registry.Instance, vars []envgen.Var) error {
+// bootstrap runs the workspace's steps through hook, which adds secrets;
+// done_when checks get vars alone, so a skipped step resolves none.
+func bootstrap(plan Plan, inst *registry.Instance, vars []envgen.Var, hook func(name, dir string, cmds []string) error) error {
 	if plan.Workspace == nil {
 		return nil
 	}
@@ -722,7 +799,7 @@ func bootstrap(plan Plan, inst *registry.Instance, vars []envgen.Var) error {
 		if step.DoneWhen != "" && hooks.Check(dir, step.DoneWhen, vars) {
 			continue
 		}
-		if err := hooks.Run("bootstrap "+step.Name, dir, []string{step.Run}, vars); err != nil {
+		if err := hook("bootstrap "+step.Name, dir, []string{step.Run}); err != nil {
 			return err
 		}
 		if step.Once {

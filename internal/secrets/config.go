@@ -1,0 +1,174 @@
+// Package secrets resolves the secrets a workspace or project names. Each
+// secret comes from a source backend (gcp, 1password, keychain, file, age or
+// a holt-secret-<type> plugin) and may be kept in an age store, so later uses
+// need neither the network nor the source's login. Config holds references
+// only; values exist in memory, in age files, and in the env of the
+// processes holt starts.
+package secrets
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/mbroadhead/holt/internal/config"
+)
+
+type Config struct {
+	Recipients []string                 `yaml:"recipients"` // who team age files are encrypted to
+	Backends   map[string]BackendConfig `yaml:"backends"`
+	Values     map[string]Value         `yaml:"values"` // by env var name
+}
+
+type BackendConfig struct {
+	Type    string `yaml:"type"`    // age, gcp, 1password, keychain, file, or a plugin's type
+	File    string `yaml:"file"`    // age: a team file, relative to the config; none means personal
+	Project string `yaml:"project"` // gcp
+	Account string `yaml:"account"` // 1password
+}
+
+type Value struct {
+	From   string `yaml:"from"`    // backend[:ref]; ref defaults to the value's name
+	Keep   string `yaml:"keep"`    // an age backend that keeps a copy; empty: fetch on every use
+	MaxAge string `yaml:"max_age"` // after this, check the source for a new version
+	Class  string `yaml:"class"`   // production: never kept
+	Value  string `yaml:"value"`   // a literal, for holt.local.yml only
+}
+
+// Builtin backend types; one of these names needs no backends entry.
+var builtin = map[string]bool{"age": true, "gcp": true, "1password": true, "keychain": true, "file": true}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var envRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (c Config) Empty() bool {
+	return len(c.Values) == 0 && len(c.Backends) == 0 && len(c.Recipients) == 0
+}
+
+// HasLiterals names values that hold a literal, which only holt.local.yml may.
+func (c Config) HasLiterals() []string {
+	var names []string
+	for n, v := range c.Values {
+		if v.Value != "" {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Absolute makes team file paths absolute against dir, so configs from
+// different places can merge.
+func (c Config) Absolute(dir string) Config {
+	if len(c.Backends) == 0 {
+		return c
+	}
+	out := c
+	out.Backends = map[string]BackendConfig{}
+	for n, b := range c.Backends {
+		if b.File != "" && !filepath.IsAbs(b.File) {
+			b.File = filepath.Join(dir, b.File)
+		}
+		out.Backends[n] = b
+	}
+	return out
+}
+
+// Merge layers o over c: its recipients replace c's, its backends and values win by name.
+func (c Config) Merge(o Config) Config {
+	out := Config{Recipients: c.Recipients, Backends: map[string]BackendConfig{}, Values: map[string]Value{}}
+	if len(o.Recipients) > 0 {
+		out.Recipients = o.Recipients
+	}
+	for _, m := range []Config{c, o} {
+		for k, v := range m.Backends {
+			out.Backends[k] = v
+		}
+		for k, v := range m.Values {
+			out.Values[k] = v
+		}
+	}
+	return out
+}
+
+// Check validates names, references and rules, so mistakes fail before anything runs.
+func (c Config) Check() error {
+	for name, b := range c.Backends {
+		if !nameRE.MatchString(name) {
+			return fmt.Errorf("secrets backend %q: use lowercase letters, digits and dashes", name)
+		}
+		if !nameRE.MatchString(b.Type) {
+			return fmt.Errorf("secrets backend %s: type %q is not a backend type or plugin name", name, b.Type)
+		}
+		if b.File != "" && b.Type != "age" {
+			return fmt.Errorf("secrets backend %s: only age backends have a file", name)
+		}
+		if b.Type == "age" && b.File != "" && len(c.Recipients) == 0 {
+			return fmt.Errorf("secrets backend %s is a team file, but secrets.recipients is empty", name)
+		}
+	}
+	for _, r := range c.Recipients {
+		if _, err := ParseRecipient(r); err != nil {
+			return fmt.Errorf("secrets recipient %q: %w", short(r), err)
+		}
+	}
+	for name, v := range c.Values {
+		if !envRE.MatchString(name) {
+			return fmt.Errorf("secret %q: the name is an env var name", name)
+		}
+		if v.Value != "" {
+			continue
+		}
+		if v.From == "" {
+			return fmt.Errorf("secret %s: from is required", name)
+		}
+		if _, _, err := c.backendOf(name, v.From); err != nil {
+			return fmt.Errorf("secret %s: %w", name, err)
+		}
+		if v.Keep != "" {
+			if v.Class == "production" {
+				return fmt.Errorf("secret %s: a production secret is never kept, so its source's revocation and audit log stay in force; drop keep", name)
+			}
+			b, _, err := c.backendOf(name, v.Keep)
+			if err != nil {
+				return fmt.Errorf("secret %s keep: %w", name, err)
+			}
+			if b.Type != "age" {
+				return fmt.Errorf("secret %s: keep must name an age backend, not %s", name, b.Type)
+			}
+		}
+		if v.MaxAge != "" {
+			if _, err := config.Duration(v.MaxAge); err != nil {
+				return fmt.Errorf("secret %s max_age: %w", name, err)
+			}
+		}
+		if v.Class != "" && v.Class != "production" {
+			return fmt.Errorf("secret %s: class %q is unknown; the one class is production", name, v.Class)
+		}
+	}
+	return nil
+}
+
+// backendOf splits backend[:ref] and finds the backend; ref defaults to name.
+func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
+	bname, ref, _ := strings.Cut(spec, ":")
+	if ref == "" {
+		ref = name
+	}
+	if b, ok := c.Backends[bname]; ok {
+		return b, ref, nil
+	}
+	if builtin[bname] {
+		return BackendConfig{Type: bname}, ref, nil
+	}
+	return BackendConfig{}, "", fmt.Errorf("no secrets backend %q (secrets.backends names them)", bname)
+}
+
+func short(s string) string {
+	if len(s) > 24 {
+		return s[:24] + "…"
+	}
+	return s
+}
