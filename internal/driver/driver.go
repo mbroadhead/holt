@@ -61,3 +61,21 @@ type Cloner interface {
 	// have yet, and returns the names it copied.
 	CloneDatabases(ctx context.Context, from, to *registry.Instance) ([]string, error)
 }
+
+// Usage is what one resource of an instance costs.
+type Usage struct {
+	Instance string  `json:"instance"` // empty: shared by every instance
+	Service  string  `json:"service"`
+	Kind     string  `json:"kind"` // container, volume, image
+	Bytes    int64   `json:"bytes"`
+	CPU      float64 `json:"cpu,omitempty"` // percent of one core
+}
+
+// Meter measures what instances cost. A driver that cannot leaves it out.
+type Meter interface {
+	// Memory is live memory and CPU per container, and the engine's memory limit.
+	Memory(ctx context.Context) ([]Usage, int64, error)
+	// Disk is disk per volume, container and image holt built for insts, and
+	// everything the engine holds, holt's or not.
+	Disk(ctx context.Context, insts []*registry.Instance) ([]Usage, int64, error)
+}

@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/manifest"
 )
@@ -55,18 +56,8 @@ type Step struct {
 	DoneWhen string `yaml:"done_when"` // shell; exit 0 means skip
 }
 
-// Dir is $HOLT_CONFIG_DIR/workspaces, else $XDG_CONFIG_HOME/holt/workspaces,
-// else ~/.config/holt/workspaces.
-func Dir() string {
-	if d := os.Getenv("HOLT_CONFIG_DIR"); d != "" {
-		return filepath.Join(d, "workspaces")
-	}
-	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
-		return filepath.Join(d, "holt", "workspaces")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "holt", "workspaces")
-}
+// Dir is the workspaces folder of holt's config dir.
+func Dir() string { return filepath.Join(config.Dir(), "workspaces") }
 
 // All reads every workspace file, by name.
 func All() ([]*Workspace, error) {

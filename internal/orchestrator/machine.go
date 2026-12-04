@@ -1,0 +1,354 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+// Scope narrows the machine view to a workspace (or project) or one instance.
+// Empty, it is every instance, plus shared and orphaned resources.
+type Scope struct{ Workspace, Instance string }
+
+func (s Scope) all() bool { return s.Workspace == "" && s.Instance == "" }
+
+func (s Scope) has(inst *registry.Instance) bool {
+	return (s.Workspace == "" || Group(inst) == s.Workspace) && (s.Instance == "" || inst.Name == s.Instance)
+}
+
+// Group is an instance's workspace, or its project when it has none.
+func Group(inst *registry.Instance) string {
+	if inst.Workspace != "" {
+		return inst.Workspace
+	}
+	return inst.Project
+}
+
+// Idle is how long since holt last started, stopped or ran something in inst;
+// zero while a process holt exec or holt run started there still runs.
+func Idle(inst *registry.Instance, now time.Time) time.Duration {
+	for _, p := range inst.Procs {
+		if registry.Alive(p.Pid) {
+			return 0
+		}
+	}
+	return now.Sub(inst.Updated)
+}
+
+// Attach records pid, about to become command, as a host process of the
+// instance, drops dead ones, and marks the instance used now.
+func Attach(name, member string, pid int, command string) error {
+	return registry.Update(func(r *registry.Registry) error {
+		inst := r.Instances[name]
+		if inst == nil {
+			return nil
+		}
+		var live []registry.Proc
+		for _, p := range inst.Procs {
+			if p.Pid != pid && registry.Alive(p.Pid) {
+				live = append(live, p)
+			}
+		}
+		now := time.Now()
+		inst.Procs = append(live, registry.Proc{Pid: pid, Member: member, Command: command, Started: now})
+		inst.Updated = now
+		return nil
+	})
+}
+
+// Row is one line of holt top or holt du.
+type Row struct {
+	Workspace string  `json:"workspace"`
+	Instance  string  `json:"instance"`
+	Service   string  `json:"service"`
+	Bytes     int64   `json:"bytes"`
+	CPU       float64 `json:"cpu,omitempty"`
+	State     string  `json:"state,omitempty"`
+	IdleSecs  int64   `json:"idle_seconds,omitempty"`
+}
+
+type Report struct {
+	Rows  []Row `json:"rows"`
+	Total int64 `json:"total"`
+	Limit int64 `json:"limit,omitempty"` // top: the container engine's memory
+	Host  int64 `json:"host,omitempty"`  // top: memory of host processes
+	Other int64 `json:"other,omitempty"` // du --all: engine disk holt does not own
+}
+
+func (o Orchestrator) meter() (driver.Meter, error) {
+	if m, ok := o.Driver.(driver.Meter); ok {
+		return m, nil
+	}
+	return nil, fmt.Errorf("the %s driver cannot measure usage", o.Driver.Name())
+}
+
+// Top is live memory and CPU per workspace, instance and service: containers,
+// and the process trees holt exec and holt run started on the host.
+func (o Orchestrator) Top(ctx context.Context, s Scope) (Report, error) {
+	m, err := o.meter()
+	if err != nil {
+		return Report{}, err
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return Report{}, err
+	}
+	usages, limit, err := m.Memory(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+	rows := rowsOf(reg, s, usages)
+	ps, err := processes(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+	var host int64
+	for _, inst := range reg.Instances {
+		if !s.has(inst) {
+			continue
+		}
+		for _, p := range inst.Procs {
+			if !registry.Alive(p.Pid) {
+				continue
+			}
+			rss, cpu := treeUsage(ps, p.Pid)
+			host += rss
+			rows = append(rows, Row{Workspace: Group(inst), Instance: inst.Name, Service: p.Member + " (host " + strconv.Itoa(p.Pid) + ")", Bytes: rss, CPU: cpu})
+		}
+	}
+	rep := finish(reg, rows)
+	rep.Limit, rep.Host = limit, host
+	return rep, nil
+}
+
+// Du is disk per workspace, instance and service. With all, Other is the
+// engine's disk that holt does not own, so Total+Other matches docker system df.
+func (o Orchestrator) Du(ctx context.Context, s Scope, all bool) (Report, error) {
+	m, err := o.meter()
+	if err != nil {
+		return Report{}, err
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return Report{}, err
+	}
+	var insts []*registry.Instance
+	for _, inst := range reg.Instances {
+		insts = append(insts, inst)
+	}
+	usages, total, err := m.Disk(ctx, insts)
+	if err != nil {
+		return Report{}, err
+	}
+	rep := finish(reg, rowsOf(reg, s, usages))
+	if all {
+		var ours int64
+		for _, u := range usages {
+			ours += u.Bytes
+		}
+		rep.Other = max(total-ours, 0)
+	}
+	return rep, nil
+}
+
+// rowsOf sums usages per instance and service. Resources of no instance
+// (shared images, orphans) appear only when the scope is everything.
+func rowsOf(reg *registry.Registry, s Scope, usages []driver.Usage) []Row {
+	sum := map[[2]string]*Row{}
+	var order [][2]string
+	for _, u := range usages {
+		r := Row{Instance: u.Instance, Service: u.Service}
+		inst := reg.Instances[u.Instance]
+		switch {
+		case u.Instance == "":
+			if !s.all() {
+				continue
+			}
+			r.Workspace, r.Instance = "(shared)", "images"
+		case inst == nil:
+			if !s.all() {
+				continue
+			}
+			r.Workspace = "(orphan)"
+		case !s.has(inst):
+			continue
+		default:
+			r.Workspace = Group(inst)
+			if u.Kind == "image" {
+				r.Service += " image"
+			}
+		}
+		k := [2]string{r.Instance, r.Service}
+		if sum[k] == nil {
+			sum[k] = &r
+			order = append(order, k)
+		}
+		sum[k].Bytes += u.Bytes
+		sum[k].CPU += u.CPU
+	}
+	rows := make([]Row, 0, len(order))
+	for _, k := range order {
+		rows = append(rows, *sum[k])
+	}
+	return rows
+}
+
+// finish fills instance state and idle time, totals, and sorts largest
+// first: workspaces by their total, instances within, then services.
+func finish(reg *registry.Registry, rows []Row) Report {
+	now := time.Now()
+	ws, in := map[string]int64{}, map[string]int64{}
+	var rep Report
+	for i := range rows {
+		r := &rows[i]
+		ws[r.Workspace] += r.Bytes
+		in[r.Instance] += r.Bytes
+		rep.Total += r.Bytes
+		if inst := reg.Instances[r.Instance]; inst != nil {
+			r.State = inst.State
+			r.IdleSecs = int64(Idle(inst, now).Seconds())
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.Workspace != b.Workspace {
+			if ws[a.Workspace] != ws[b.Workspace] {
+				return ws[a.Workspace] > ws[b.Workspace]
+			}
+			return a.Workspace < b.Workspace
+		}
+		if a.Instance != b.Instance {
+			if in[a.Instance] != in[b.Instance] {
+				return in[a.Instance] > in[b.Instance]
+			}
+			return a.Instance < b.Instance
+		}
+		if a.Bytes != b.Bytes {
+			return a.Bytes > b.Bytes
+		}
+		return a.Service < b.Service
+	})
+	rep.Rows = rows
+	return rep
+}
+
+type proc struct {
+	ppid int
+	rss  int64 // bytes
+	cpu  float64
+}
+
+func processes(ctx context.Context) (map[int]proc, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,rss=,%cpu=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	ps := map[int]proc{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 4 {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		ppid, _ := strconv.Atoi(f[1])
+		kb, _ := strconv.ParseInt(f[2], 10, 64)
+		cpu, _ := strconv.ParseFloat(f[3], 64)
+		ps[pid] = proc{ppid, kb * 1024, cpu}
+	}
+	return ps, nil
+}
+
+// treeUsage sums the memory and CPU of root and every descendant.
+func treeUsage(ps map[int]proc, root int) (int64, float64) {
+	kids := map[int][]int{}
+	for pid, p := range ps {
+		kids[p.ppid] = append(kids[p.ppid], pid)
+	}
+	var rss int64
+	var cpu float64
+	stack := []int{root}
+	for len(stack) > 0 {
+		pid := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		p, ok := ps[pid]
+		if !ok {
+			continue
+		}
+		rss, cpu = rss+p.rss, cpu+p.cpu
+		stack = append(stack, kids[pid]...)
+	}
+	return rss, cpu
+}
+
+// GCItem is one instance gc stops or destroys, or would.
+type GCItem struct {
+	Action   string `json:"action"` // stop, destroy
+	Instance string `json:"instance"`
+	IdleSecs int64  `json:"idle_seconds"`
+}
+
+// GC stops instances that are up and idle longer than idle and, when
+// destroyAfter is set, destroys those down longer than it. Main checkouts'
+// instances are never destroyed. With apply it acts; otherwise it reports.
+// Each action re-reads the registry first, so an instance used meanwhile is kept.
+func (o Orchestrator) GC(ctx context.Context, s Scope, idle, destroyAfter time.Duration, apply bool) ([]GCItem, error) {
+	reg, err := registry.Read()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var items []GCItem
+	for _, inst := range reg.Instances {
+		if !s.has(inst) {
+			continue
+		}
+		if a := gcAction(inst, now, idle, destroyAfter); a != "" {
+			items = append(items, GCItem{a, inst.Name, int64(Idle(inst, now).Seconds())})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Instance < items[j].Instance })
+	if !apply {
+		return items, nil
+	}
+	var done []GCItem
+	for _, it := range items {
+		cur, err := registry.Read()
+		if err != nil {
+			return done, err
+		}
+		inst := cur.Instances[it.Instance]
+		if inst == nil || gcAction(inst, time.Now(), idle, destroyAfter) != it.Action {
+			continue
+		}
+		t := Target{Instance: it.Instance}
+		if it.Action == "stop" {
+			_, err = o.Down(ctx, t)
+		} else {
+			_, err = o.Destroy(ctx, t)
+		}
+		if err != nil {
+			return done, errors.Join(fmt.Errorf("%s %s", it.Action, it.Instance), err)
+		}
+		done = append(done, it)
+	}
+	return done, nil
+}
+
+func gcAction(inst *registry.Instance, now time.Time, idle, destroyAfter time.Duration) string {
+	d := Idle(inst, now)
+	switch {
+	case inst.State == "up" && d > idle:
+		return "stop"
+	case destroyAfter > 0 && inst.State == "down" && d > destroyAfter && !inst.Main:
+		return "destroy"
+	}
+	return ""
+}

@@ -35,6 +35,7 @@ type Instance struct {
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
 	Policy    map[string]string `json:"policy,omitempty"`  // network policy per member and service
+	Procs     []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt run started
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }
@@ -43,6 +44,22 @@ type Member struct {
 	Checkout string            `json:"checkout"`
 	AppPort  int               `json:"app_port,omitempty"` // container port, for a member run by compose
 	Env      map[string]string `json:"env,omitempty"`      // templates from the workspace file
+}
+
+// Proc is a host process started with an instance's env. gc counts an
+// instance with a live one as in use; top counts its memory.
+type Proc struct {
+	Pid     int       `json:"pid"`
+	Member  string    `json:"member,omitempty"`
+	Command string    `json:"command"`
+	Started time.Time `json:"started"`
+}
+
+// Alive reports whether pid still runs.
+// shortcut: a recycled pid reads as alive; record the start time from ps if that bites.
+func Alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // Self is the port key of the checkout holt up ran in: "web", or its member name.

@@ -36,6 +36,22 @@ holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
 holt prune           # dry run: instances whose checkout is gone, orphaned containers and state
 holt prune --yes     # remove them, with their data
+holt top             # memory and CPU per workspace, instance and service, largest first
+holt du [--all]      # disk: volumes, containers, built images; --all adds Docker's non-holt usage
+holt gc [--yes]      # stop instances idle longer than gc.idle (default 12h); data stays
+holt gc --destroy-after 14d --yes   # also destroy worktree instances down that long
+```
+
+`top`, `du` and `gc` cover every instance on the machine; `--workspace <name>`
+(a workspace, or a project outside one) or `--instance <name>` narrows them,
+and `--json` prints JSON. An instance is idle when no `holt up`, `down`, `exec`
+or `run` has touched it for that long and no process `holt exec` or `holt run`
+started there is still running. `gc` never destroys a main checkout's instance.
+Set the threshold in `~/.config/holt/config.yml`:
+
+```yaml
+gc:
+  idle: 12h   # or 90m, 2d
 ```
 
 `--instance <name>` makes `down`, `destroy`, `status`, `env`, `exec` and `open`

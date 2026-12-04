@@ -204,8 +204,11 @@ func Root() *cobra.Command {
 		Short: "Run a command with this checkout's env",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, vars, err := orchestrator.Env(target())
+			inst, vars, err := orchestrator.Env(target())
 			if err != nil {
+				return err
+			}
+			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), strings.Join(args, " ")); err != nil {
 				return err
 			}
 			if memberFlag != "" {
@@ -238,7 +241,7 @@ func Root() *cobra.Command {
 				return fmt.Errorf("run works on the current checkout; cd into it instead of --instance")
 			}
 			t := target() // before any chdir, so it names this checkout's instance
-			_, vars, err := orchestrator.Env(t)
+			inst, vars, err := orchestrator.Env(t)
 			if err != nil {
 				return err
 			}
@@ -251,6 +254,9 @@ func Root() *cobra.Command {
 			}
 			line, err := orchestrator.Process(dir, name)
 			if err != nil {
+				return err
+			}
+			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), line); err != nil {
 				return err
 			}
 			sh, _ := exec.LookPath("sh")
@@ -411,6 +417,7 @@ func Root() *cobra.Command {
 	prune.Flags().BoolVarP(&pruneYes, "yes", "y", false, "remove them")
 	prune.Flags().BoolVar(&pruneJSON, "json", false, "print JSON")
 	root.AddCommand(prune)
+	root.AddCommand(machineCmds(o)...)
 
 	ws := &cobra.Command{Use: "ws", Short: "Workspaces: environments that span several repos"}
 	ws.AddCommand(&cobra.Command{

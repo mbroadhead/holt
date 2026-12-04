@@ -1,0 +1,157 @@
+package orchestrator
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+type meterDriver struct {
+	*fakeDriver
+	disk []driver.Usage
+}
+
+func (m meterDriver) Memory(context.Context) ([]driver.Usage, int64, error) { return m.disk, 8e9, nil }
+func (m meterDriver) Disk(context.Context, []*registry.Instance) ([]driver.Usage, int64, error) {
+	return m.disk, 10e9, nil
+}
+
+// age sets when an instance was last used.
+func age(t *testing.T, name string, d time.Duration) {
+	t.Helper()
+	if err := registry.Update(func(r *registry.Registry) error {
+		r.Instances[name].Updated = time.Now().Add(-d)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGCStopsIdleAndDestroysLongStoppedWorktrees(t *testing.T) {
+	main, wt := setup(t)
+	f := &fakeDriver{ups: map[string][]string{}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	m, _, err := o.Up(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := o.Up(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age(t, m.Name, 13*time.Hour)
+
+	items, _ := o.GC(ctx, Scope{}, 12*time.Hour, 0, false)
+	if len(items) != 1 || items[0] != (GCItem{"stop", m.Name, items[0].IdleSecs}) {
+		t.Fatalf("dry run: %+v", items)
+	}
+	if reg, _ := registry.Read(); reg.Instances[m.Name].State != "up" {
+		t.Fatal("dry run stopped it")
+	}
+
+	// A live process started with holt exec keeps an idle instance up.
+	sleep := exec.Command("sleep", "30")
+	sleep.Start()
+	defer sleep.Process.Kill()
+	Attach(m.Name, "web", sleep.Process.Pid, "sleep 30")
+	age(t, m.Name, 13*time.Hour)
+	if items, _ := o.GC(ctx, Scope{}, 12*time.Hour, 0, true); len(items) != 0 {
+		t.Fatalf("stopped an instance in use: %+v", items)
+	}
+	sleep.Process.Kill()
+	sleep.Wait()
+
+	if items, err := o.GC(ctx, Scope{}, 12*time.Hour, 0, true); err != nil || len(items) != 1 {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if reg, _ := registry.Read(); reg.Instances[m.Name].State != "down" {
+		t.Fatal("not stopped")
+	}
+
+	// Down for 15 days: the worktree's instance goes, the main checkout's stays.
+	if _, err := o.Down(ctx, Target{Instance: w.Name}); err != nil {
+		t.Fatal(err)
+	}
+	age(t, m.Name, 15*24*time.Hour)
+	age(t, w.Name, 15*24*time.Hour)
+	items, err = o.GC(ctx, Scope{}, 12*time.Hour, 14*24*time.Hour, true)
+	if err != nil || len(items) != 1 || items[0].Action != "destroy" || items[0].Instance != w.Name {
+		t.Fatalf("%+v %v", items, err)
+	}
+	reg, _ := registry.Read()
+	if reg.Instances[w.Name] != nil || reg.Instances[m.Name] == nil {
+		t.Fatal("wrong instance destroyed")
+	}
+
+	// Scope narrows it.
+	age(t, m.Name, 13*time.Hour)
+	setState(m.Name, "up")
+	age(t, m.Name, 13*time.Hour)
+	if items, _ := o.GC(ctx, Scope{Workspace: "other"}, 12*time.Hour, 0, false); len(items) != 0 {
+		t.Fatalf("out of scope: %+v", items)
+	}
+}
+
+func TestDuGroupsAndSortsLargestFirst(t *testing.T) {
+	main, wt := setup(t)
+	f := &fakeDriver{ups: map[string][]string{}}
+	ctx := context.Background()
+	m, _, _ := Orchestrator{Driver: f}.Up(ctx, main)
+	w, _, _ := Orchestrator{Driver: f}.Up(ctx, wt)
+	o := Orchestrator{Driver: meterDriver{f, []driver.Usage{
+		{Instance: m.Name, Service: "postgres", Kind: "volume", Bytes: 100},
+		{Instance: m.Name, Service: "postgres", Kind: "container", Bytes: 5},
+		{Instance: m.Name, Service: "redis", Kind: "volume", Bytes: 50},
+		{Instance: w.Name, Service: "postgres", Kind: "volume", Bytes: 500},
+		{Instance: "gone", Service: "postgres", Kind: "volume", Bytes: 7},
+		{Service: "holt-proxy:1", Kind: "image", Bytes: 3},
+	}}}
+	rep, err := o.Du(ctx, Scope{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rep.Rows {
+		got = append(got, r.Workspace+"/"+r.Instance+"/"+r.Service)
+	}
+	want := []string{
+		"myapp/" + w.Name + "/postgres", "myapp/" + m.Name + "/postgres", "myapp/" + m.Name + "/redis",
+		"(orphan)/gone/postgres", "(shared)/images/holt-proxy:1",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v\nwant %v", got, want)
+		}
+	}
+	if rep.Rows[1].Bytes != 105 || rep.Total != 665 || rep.Other != 10e9-665 || rep.Rows[0].State != "up" {
+		t.Fatalf("%+v", rep)
+	}
+	rep, _ = o.Du(ctx, Scope{Instance: m.Name}, false)
+	if len(rep.Rows) != 2 || rep.Total != 155 || rep.Other != 0 {
+		t.Fatalf("scoped: %+v", rep)
+	}
+}
+
+func TestTreeUsageSumsDescendants(t *testing.T) {
+	ps := map[int]proc{
+		10: {1, 100, 1}, 11: {10, 20, 2}, 12: {11, 3, 0}, 13: {1, 1000, 50},
+	}
+	if rss, cpu := treeUsage(ps, 10); rss != 123 || cpu != 3 {
+		t.Fatal(rss, cpu)
+	}
+	if rss, _ := treeUsage(ps, 99); rss != 0 {
+		t.Fatal(rss)
+	}
+	if _, err := processes(context.Background()); err != nil || os.Getpid() == 0 {
+		t.Fatal(err)
+	}
+}
