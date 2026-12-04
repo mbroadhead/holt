@@ -41,6 +41,7 @@ type Vars struct {
 	Version  string
 	Project  string
 	Instance string
+	Database string // what the instance's database names start with
 	Host     string
 	Services map[string]Endpoint // by service name
 	Members  map[string]Endpoint // by member name, in a workspace

@@ -85,14 +85,35 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 	}); err != nil {
 		return nil, err
 	}
-	services := slices.Sorted(maps.Keys(from.Services))
-	copied, err := s.Snapshot(ctx, from, name, services)
-	if err != nil {
-		return nil, err
+	var services []string
+	for _, svc := range slices.Sorted(maps.Keys(from.Services)) {
+		if from.Shared[svc] == "" {
+			services = append(services, svc)
+		}
+	}
+	var copied []string
+	if len(services) > 0 {
+		if copied, err = s.Snapshot(ctx, from, name, services); err != nil {
+			return nil, err
+		}
 	}
 	snap := &registry.Snapshot{Name: name, From: from.Name, Services: map[string]string{}, Done: maps.Clone(from.Done), Created: time.Now()}
 	for _, svc := range copied {
 		snap.Services[svc] = from.Services[svc]
+	}
+	for _, svc := range slices.Sorted(maps.Keys(from.Shared)) {
+		srv := reg.Servers[from.Shared[svc]]
+		n, err := o.snapshotShared(ctx, from, srv, name)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			snap.Services[svc] = from.Services[svc]
+			if snap.Shared == nil {
+				snap.Shared = map[string]string{}
+			}
+			snap.Shared[svc] = srv.Name
+		}
 	}
 	return snap, registry.Update(func(r *registry.Registry) error {
 		r.Snapshots[name] = snap
@@ -102,7 +123,7 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 
 // SnapshotRm deletes a snapshot's record and data. Instances made from it keep theirs.
 func (o Orchestrator) SnapshotRm(ctx context.Context, group, label string) error {
-	s, err := o.snapshotter()
+	_, err := o.snapshotter()
 	if err != nil {
 		return err
 	}
@@ -123,7 +144,7 @@ func (o Orchestrator) SnapshotRm(ctx context.Context, group, label string) error
 	}); err != nil {
 		return err
 	}
-	return s.DeleteSnapshot(ctx, name)
+	return o.deleteSnapshot(ctx, name)
 }
 
 // Snapshots lists the recorded snapshots by name.
@@ -158,10 +179,12 @@ func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
 	}
 	r := &driver.Restore{Name: snap.Name}
 	for _, svc := range slices.Sorted(maps.Keys(snap.Services)) {
-		switch v := inst.Services[svc]; v {
-		case snap.Services[svc]:
+		switch v := inst.Services[svc]; {
+		case inst.Shared[svc] != snap.Shared[svc]:
+			warn("%s starts empty: snapshot %s holds it %s, this instance runs it %s", svc, snap.Name, isolation(snap.Shared[svc]), isolation(inst.Shared[svc]))
+		case v == snap.Services[svc]:
 			r.Services = append(r.Services, svc)
-		case "":
+		case v == "":
 		default:
 			warn("%s starts empty: snapshot %s holds version %s, this instance runs %s", svc, snap.Name, snap.Services[svc], v)
 		}
@@ -176,6 +199,13 @@ func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
 		}
 		return nil
 	})
+}
+
+func isolation(server string) string {
+	if server == "" {
+		return "dedicated"
+	}
+	return "on shared server " + server
 }
 
 func restored(r *driver.Restore) {

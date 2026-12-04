@@ -56,6 +56,11 @@ type Plan struct {
 
 	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
 	Group   string         // the workspace, else the project: names the personal secret store
+
+	ComposeFiles []string // absolute; every member's in a workspace
+	Imported     []string // the services those files define
+
+	Shared map[string]bool // services on a server the workspace or project shares
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -117,15 +122,22 @@ func Resolve(dir string) (Plan, error) {
 	default:
 		return Plan{}, fmt.Errorf("seed strategy %q: use prepare or clone", m.Seed.Strategy)
 	}
+	shared, err := sharedOf(m.Services)
+	if err != nil {
+		return Plan{}, err
+	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
-		Secrets: m.Secrets, Group: project}
+		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, Shared: shared}
 	if err := plan.Secrets.Check(); err != nil {
 		return Plan{}, err
 	}
 
 	ws, member, err := workspace.For(id.CommonDir, m.Workspace)
-	if err != nil || ws == nil {
-		return plan, err
+	if err != nil {
+		return Plan{}, err
+	}
+	if ws == nil {
+		return plan, plan.importCompose(nil)
 	}
 	// The instance is the whole workspace for this branch: its services
 	// (overriding the member's versions) and every member.
@@ -134,6 +146,14 @@ func Resolve(dir string) (Plan, error) {
 	}
 	if plan.Services, err = catalog.Resolve(want); err != nil {
 		return Plan{}, err
+	}
+	if plan.Shared, err = sharedOf(m.Services, ws.Services); err != nil {
+		return Plan{}, err
+	}
+	if len(plan.Shared) > 0 && ws.Network != nil {
+		// shortcut: a policy's containers reach no other compose project; route
+		// the shared server through a gateway if a workspace needs both.
+		return Plan{}, fmt.Errorf("workspace %s: isolation: shared and a network policy do not combine yet", ws.Name)
 	}
 	variant := ""
 	plan.Instance = ws.Name
@@ -158,25 +178,83 @@ func Resolve(dir string) (Plan, error) {
 		}
 		plan.Members[name] = rec
 		plan.Hosts[name] = ws.Host(name, variant)
+		if name != member { // a member's own holt.yml names its compose files
+			mm, err := manifest.Load(checkout)
+			if err != nil {
+				return Plan{}, fmt.Errorf("member %s: %w", name, err)
+			}
+			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
+		}
 	}
-	if plan.Network, plan.Policy, err = networkOf(ws, plan.Services); err != nil {
+	slices.Sort(plan.ComposeFiles)
+	if err := plan.importCompose(ws); err != nil {
+		return Plan{}, err
+	}
+	if plan.Network, plan.Policy, err = networkOf(ws, plan.Services, plan.Imported); err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
 }
 
+// importCompose names the services of the plan's compose files, which must
+// not clash with a catalog service or a member.
+func (p *Plan) importCompose(ws *workspace.Workspace) error {
+	if len(p.ComposeFiles) == 0 {
+		return nil
+	}
+	names, err := manifest.ComposeServices(p.ComposeFiles)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if slices.ContainsFunc(p.Services, func(s catalog.Resolved) bool { return s.Name == n }) {
+			return fmt.Errorf("compose_files service %q has the name of a catalog service; rename one", n)
+		}
+		if _, ok := p.Members[n]; ok {
+			return fmt.Errorf("compose_files service %q has the name of a member; rename one", n)
+		}
+		if n == "web" || strings.HasPrefix(n, "gw-") || strings.HasPrefix(n, "proxy-") {
+			return fmt.Errorf("compose_files service %q: holt uses web and the gw- and proxy- prefixes", n)
+		}
+	}
+	p.Imported = names
+	return nil
+}
+
 // networkOf resolves the workspace's network policy, and says per member and
 // service what it allows and whether holt enforces it: containers are
 // enforced, host processes only told.
-func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved) (*driver.Network, map[string]string, error) {
+func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved, imported []string) (*driver.Network, map[string]string, error) {
 	if ws.Network == nil {
 		return nil, nil, nil
+	}
+	known := map[string]bool{}
+	for n := range ws.Members {
+		known[n] = true
+	}
+	for _, s := range svcs {
+		known[s.Name] = true
+	}
+	for _, n := range imported {
+		known[n] = true
+	}
+	for name := range ws.Network.Egress {
+		if !known[name] {
+			return nil, nil, fmt.Errorf("network egress: no member or service %q", name)
+		}
 	}
 	nw := &driver.Network{Egress: map[string]driver.Egress{}, Host: map[string]bool{}}
 	if len(ws.Network.Links) > 0 {
 		pairs, err := ws.Network.Pairs()
 		if err != nil {
 			return nil, nil, err
+		}
+		for _, pr := range pairs {
+			for _, end := range pr {
+				if !known[end] {
+					return nil, nil, fmt.Errorf("network link %s -> %s: no member or service %q", pr[0], pr[1], end)
+				}
+			}
 		}
 		nw.Links = pairs
 	}
@@ -208,6 +286,9 @@ func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved) (*driver.Networ
 	for _, s := range svcs {
 		describe(s.Name, false)
 	}
+	for _, n := range imported {
+		describe(n, false)
+	}
 	return nw, policy, nil
 }
 
@@ -238,6 +319,17 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			for _, s := range sts {
 				running[s.Service] = s.State == "running"
 			}
+		}
+	}
+
+	var published map[string][]int
+	if len(plan.ComposeFiles) > 0 {
+		imp, ok := o.Driver.(driver.Importer)
+		if !ok {
+			return nil, nil, fmt.Errorf("the %s driver cannot run compose_files", o.Driver.Name())
+		}
+		if published, err = imp.Published(ctx, plan.ComposeFiles); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -275,10 +367,39 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 			slices.Sort(keys)
 		}
+		cur.Shared = nil
+		sharedPorts := map[string]int{}
 		for _, s := range plan.Services {
 			cur.Services[s.Name] = s.Version
+			if plan.Shared[s.Name] {
+				name := serverName(plan.Group, s.Name, s.Version)
+				srv := r.Servers[name]
+				if srv == nil {
+					p, err := ports.Next(taken)
+					if err != nil {
+						return err
+					}
+					taken[p] = true
+					srv = &registry.Server{Name: name, Group: plan.Group, Service: s.Name, Version: s.Version, Port: p, Created: time.Now()}
+					r.Servers[name] = srv
+				}
+				if cur.Shared == nil {
+					cur.Shared = map[string]string{}
+				}
+				cur.Shared[s.Name], sharedPorts[s.Name] = name, srv.Port
+				continue
+			}
 			keys = append(keys, s.Name)
 			probe[s.Name] = true
+		}
+		owner := map[string]string{} // port key -> the service whose port it is
+		cur.Compose = published
+		for _, svc := range slices.Sorted(maps.Keys(published)) {
+			for i, t := range published[svc] {
+				k := driver.PortKey(svc, i, t)
+				keys = append(keys, k)
+				probe[k], owner[k] = true, svc
+			}
 		}
 		if plan.Network != nil {
 			for m := range plan.Network.Host {
@@ -291,7 +412,11 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 		cur.Policy = plan.Policy
 		for _, k := range keys {
 			p := old[k]
-			if p == 0 || (probe[k] && !running[k] && !ports.Free(p)) {
+			svc := k
+			if owner[k] != "" {
+				svc = owner[k]
+			}
+			if p == 0 || (probe[k] && !running[svc] && !ports.Free(p)) {
 				if p, err = ports.Next(taken); err != nil {
 					return err
 				}
@@ -299,6 +424,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 			cur.Ports[k] = p
 		}
+		maps.Copy(cur.Ports, sharedPorts)
 		cur.Updated = time.Now()
 		inst = *cur
 		return nil
@@ -337,13 +463,54 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 	} else if from != "" {
 		return nil, nil, fmt.Errorf("%s already has data, and --from only fills a new instance: holt destroy, then holt up --from %s", inst.Name, from)
 	}
-	if len(plan.Services) > 0 || len(apps) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: plan.Services, Apps: apps, Network: plan.Network, Restore: restore}); err != nil {
+	// Shared services run on their server, restored by template copies.
+	var dedicated []catalog.Resolved
+	for _, s := range plan.Services {
+		if inst.Shared[s.Name] == "" {
+			dedicated = append(dedicated, s)
+		}
+	}
+	var restoreShared []string
+	if restore != nil {
+		r := *restore
+		r.Services = nil
+		for _, svc := range restore.Services {
+			if inst.Shared[svc] != "" {
+				restoreShared = append(restoreShared, svc)
+			} else {
+				r.Services = append(r.Services, svc)
+			}
+		}
+		restore = nil
+		if len(r.Services) > 0 {
+			restore = &r
+		}
+	}
+	if err := o.ensureServers(ctx, &inst); err != nil {
+		return nil, nil, err
+	}
+	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles}); err != nil {
 			return nil, nil, err
 		}
 	}
 	if restore != nil {
 		restored(restore)
+	}
+	if len(restoreShared) > 0 {
+		reg, err := registry.Read()
+		if err != nil {
+			return nil, nil, err
+		}
+		snap, _ := SnapshotID(plan.Group, from)
+		for _, svc := range restoreShared {
+			if err := o.restoreShared(ctx, &inst, reg.Servers[inst.Shared[svc]], snap); err != nil {
+				return nil, nil, err
+			}
+		}
+		if restore == nil {
+			restore = &driver.Restore{Name: snap} // so seed and setup treat it as restored
+		}
 	}
 	if err := envgen.Write(inst.Root, vars); err != nil {
 		return nil, nil, err
@@ -414,6 +581,13 @@ func (o Orchestrator) Destroy(ctx context.Context, t Target) (*registry.Instance
 	}
 	if err := runHook(inst, "before_destroy"); err != nil {
 		return nil, err
+	}
+	// Before the services go, since a revoke may need them.
+	if err := revoke(ctx, inst); err != nil {
+		return nil, err
+	}
+	if err := o.dropShared(ctx, inst); err != nil {
+		return nil, fmt.Errorf("dropping %s's databases on its shared server: %w", inst.Name, err)
 	}
 	if err := o.Driver.Destroy(ctx, inst); err != nil {
 		return nil, err
@@ -530,7 +704,7 @@ func lazyHook(ctx context.Context, plan Plan, vars []envgen.Var) func(name, dir 
 			return nil
 		}
 		if withSecrets == nil {
-			sv, err := plan.SecretVars(ctx, name)
+			sv, err := plan.SecretVars(ctx, name, vars)
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -542,12 +716,13 @@ func lazyHook(ctx context.Context, plan Plan, vars []envgen.Var) func(name, dir 
 
 // Resolver resolves the plan's secrets.
 func (p Plan) Resolver() *secrets.Resolver {
-	return &secrets.Resolver{Config: p.Secrets, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir()}
+	return &secrets.Resolver{Config: p.Secrets, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir(), Dir: p.ID.Root}
 }
 
 // SecretVars resolves the plan's secrets as env vars, in name order; purpose
-// says what asked, for the audit log.
-func (p Plan) SecretVars(ctx context.Context, purpose string) ([]envgen.Var, error) {
+// says what asked, for the audit log. vars is the instance's env, which
+// mint commands see.
+func (p Plan) SecretVars(ctx context.Context, purpose string, vars []envgen.Var) ([]envgen.Var, error) {
 	if len(p.Secrets.Values) == 0 {
 		return nil, nil
 	}
@@ -556,6 +731,7 @@ func (p Plan) SecretVars(ctx context.Context, purpose string) ([]envgen.Var, err
 	}
 	r := p.Resolver()
 	r.For = purpose
+	r.Vars = pairs(vars)
 	m, err := r.Env(ctx)
 	if err != nil {
 		return nil, err
@@ -574,7 +750,51 @@ func SecretEnv(ctx context.Context, root, purpose string) ([]envgen.Var, error) 
 	if err != nil {
 		return nil, err
 	}
-	return plan.SecretVars(ctx, purpose)
+	var vars []envgen.Var
+	if inst, err := Find(Target{Dir: root}); err == nil {
+		if vars, err = envOf(inst, ""); err != nil {
+			return nil, err
+		}
+	}
+	return plan.SecretVars(ctx, purpose, vars)
+}
+
+func pairs(vars []envgen.Var) []string {
+	out := make([]string, 0, len(vars))
+	for _, v := range vars {
+		out = append(out, v.Key+"="+v.Value)
+	}
+	return out
+}
+
+// revoke revokes the credentials minted for inst. A checkout whose config no
+// longer reads cannot say how, so its values stay in the store, with a warning.
+func revoke(ctx context.Context, inst *registry.Instance) error {
+	plan, err := Resolve(inst.Root)
+	if err != nil {
+		warn("minted secrets of %s, if any, were not revoked: %v", inst.Name, err)
+		return nil
+	}
+	minted := false
+	for _, v := range plan.Secrets.Values {
+		minted = minted || v.Mint != ""
+	}
+	if !minted || plan.Instance != inst.Name {
+		return nil
+	}
+	if err := approve(plan); err != nil {
+		return err
+	}
+	r := plan.Resolver()
+	r.For = "destroy"
+	if vars, err := envOf(inst, ""); err == nil {
+		r.Vars = pairs(vars)
+	}
+	names, err := r.Revoke(ctx)
+	for _, n := range names {
+		fmt.Fprintf(os.Stderr, "holt: revoked %s\n", n)
+	}
+	return err
 }
 
 // Target names an instance: by name when Instance is set, else the one whose
@@ -742,6 +962,12 @@ func (o Orchestrator) seed(ctx context.Context, plan Plan, inst *registry.Instan
 	}
 	if from.Name == inst.Name {
 		return nil
+	}
+	if srv := inst.Shared["postgres"]; srv != "" || from.Shared["postgres"] != "" {
+		if from.Shared["postgres"] != srv {
+			return fmt.Errorf("seed strategy clone copies within one shared postgres server, and %s and %s are not on the same one", from.Name, inst.Name)
+		}
+		return o.cloneShared(ctx, from, inst, reg.Servers[srv])
 	}
 	if from.State != "up" {
 		return fmt.Errorf("seed strategy clone needs %s up to copy from: run holt up in %s, then holt up here again", from.Name, from.Root)

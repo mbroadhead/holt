@@ -64,18 +64,31 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 	}
 	orphan := map[string]bool{}
 	for _, name := range owned {
-		if reg.Instances[name] == nil {
+		if reg.Instances[name] == nil && reg.Servers[name] == nil {
 			orphan[name] = true
 			items = append(items, PruneItem{"orphan", name, "containers or volumes with no instance in the registry"})
 		}
 	}
 	dirs, _ := os.ReadDir(filepath.Join(registry.StateDir(), "instances"))
 	for _, d := range dirs {
-		if d.IsDir() && reg.Instances[d.Name()] == nil && !orphan[d.Name()] {
+		if d.IsDir() && reg.Instances[d.Name()] == nil && reg.Servers[d.Name()] == nil && !orphan[d.Name()] {
 			items = append(items, PruneItem{"state", d.Name(), "state dir with no instance in the registry"})
 		}
 	}
 	items = append(items, o.unusedSnapshots(ctx, reg)...)
+	stale := map[string]bool{}
+	for _, inst := range Stale(reg) {
+		stale[inst.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(reg.Servers)) {
+		used := false
+		for _, inst := range reg.Instances {
+			used = used || (!stale[inst.Name] && slices.Contains(slices.Collect(maps.Values(inst.Shared)), name))
+		}
+		if !used {
+			items = append(items, PruneItem{"server", name, "shared server no instance is left to use"})
+		}
+	}
 	if !apply {
 		return items, nil
 	}
@@ -102,10 +115,25 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 			}); err != nil {
 				return items, err
 			}
-			if s, ok := o.Driver.(driver.Snapshotter); ok {
-				if err := s.DeleteSnapshot(ctx, it.Name); err != nil {
-					return items, err
-				}
+			if err := o.deleteSnapshot(ctx, it.Name); err != nil {
+				return items, err
+			}
+		case "server":
+			srv := now.Servers[it.Name]
+			if srv == nil || serverInUse(now, it.Name) {
+				continue
+			}
+			if err := o.Driver.Destroy(ctx, srv.Instance()); err != nil {
+				return items, err
+			}
+			if err := os.RemoveAll(registry.InstanceDir(it.Name)); err != nil {
+				return items, err
+			}
+			if err := registry.Update(func(r *registry.Registry) error {
+				delete(r.Servers, it.Name)
+				return nil
+			}); err != nil {
+				return items, err
 			}
 		case "orphan", "state":
 			if now.Instances[it.Name] != nil {

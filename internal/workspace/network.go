@@ -83,15 +83,9 @@ func (ws *Workspace) checkNetwork() error {
 	if nw == nil {
 		return nil
 	}
-	known := func(name string) bool {
-		_, m := ws.Members[name]
-		_, s := ws.Services[name]
-		return m || s
-	}
+	// Names are checked against the instance's services once its members'
+	// compose files are known, in the orchestrator.
 	for name, e := range nw.Egress {
-		if !known(name) {
-			return fmt.Errorf("network egress: no member or service %q", name)
-		}
 		for _, d := range e.Allow {
 			if !domainRE.MatchString(d) {
 				return fmt.Errorf("network egress %s: %q is not a domain (example.com or *.example.com)", name, d)
@@ -107,9 +101,6 @@ func (ws *Workspace) checkNetwork() error {
 	}
 	for _, p := range pairs {
 		for _, end := range p {
-			if !known(end) {
-				return fmt.Errorf("network link %s -> %s: no member or service %q", p[0], p[1], end)
-			}
 			if m, ok := ws.Members[end]; ok && m.Compose == nil {
 				return fmt.Errorf("network link %s -> %s: %s runs on the host and reaches containers through their published ports, so links are between containers only", p[0], p[1], end)
 			}

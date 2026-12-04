@@ -177,6 +177,12 @@ func rowsOf(reg *registry.Registry, s Scope, usages []driver.Usage) []Row {
 			if label != "" {
 				r.Instance = "(snapshot " + label + ")"
 			}
+		case reg.Servers[u.Instance] != nil:
+			srv := reg.Servers[u.Instance]
+			if s.Instance != "" || (s.Workspace != "" && s.Workspace != srv.Group) {
+				continue
+			}
+			r.Workspace, r.Instance = srv.Group, "(shared)"
 		case u.Instance == "":
 			if !s.all() {
 				continue

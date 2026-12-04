@@ -73,6 +73,14 @@ func cloneOne(ctx context.Context, src, dst, db string) error {
 	return nil
 }
 
+func (Driver) SQL(ctx context.Context, inst *registry.Instance, service, sql string) ([]string, error) {
+	ctr, err := container(ctx, inst, service)
+	if err != nil {
+		return nil, err
+	}
+	return psqlLines(ctx, ctr, sql)
+}
+
 // container is the running container of an instance's service.
 func container(ctx context.Context, inst *registry.Instance, service string) (string, error) {
 	out, err := exec.CommandContext(ctx, "docker", "ps", "-q",

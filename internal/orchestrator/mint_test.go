@@ -1,0 +1,76 @@
+package orchestrator
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/secrets"
+)
+
+func TestMintedSecretLivesUntilDestroy(t *testing.T) {
+	main, _ := setup(t)
+	t.Setenv("HOME", t.TempDir())
+	if _, _, _, err := secrets.Keygen(config.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte(`services:
+  postgres: {}
+secrets:
+  values:
+    GH_TOKEN:
+      mint: "echo minted >> mint.log; echo tok-$HOLT_INSTANCE-$PGPORT"
+      revoke: "echo $GH_TOKEN >> revoked.log"
+`), 0o644)
+	inst, _, err := o.Up(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "tok-" + inst.Name + "-"
+	var first string
+	for range 2 {
+		sv, err := SecretEnv(ctx, main, "test")
+		if err != nil || len(sv) != 1 || !strings.HasPrefix(sv[0].Value, want) || sv[0].Value == want {
+			t.Fatalf("%v %v", sv, err)
+		}
+		first = sv[0].Value
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "mint.log")); strings.Count(string(log), "minted") != 1 {
+		t.Fatalf("minted %q times", log)
+	}
+	if _, err := o.Destroy(ctx, Target{Dir: main}); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "revoked.log")); strings.TrimSpace(string(log)) != first {
+		t.Fatalf("revoked %q, want %q", log, first)
+	}
+	if _, _, err := o.Up(ctx, main); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SecretEnv(ctx, main, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "mint.log")); strings.Count(string(log), "minted") != 2 {
+		t.Fatalf("a new instance did not mint its own: %q", log)
+	}
+
+	// A revoke that fails stops destroy before anything is deleted.
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  postgres: {}\nsecrets:\n  values:\n    GH_TOKEN: { mint: \"echo x\", revoke: \"exit 3\" }\n"), 0o644)
+	if _, err := o.Destroy(ctx, Target{Dir: main}); err == nil || !strings.Contains(err.Error(), "revoke") {
+		t.Fatalf("destroy with a failing revoke: %v", err)
+	}
+	if _, err := Find(Target{Dir: main}); err != nil {
+		t.Fatal("instance gone after a failed revoke")
+	}
+	for _, bad := range []string{"{ mint: x, from: file }", "{ revoke: x, from: file }"} {
+		os.WriteFile(filepath.Join(main, "holt.yml"), []byte("secrets:\n  values:\n    GH_TOKEN: "+bad+"\n"), 0o644)
+		if _, err := Resolve(main); err == nil {
+			t.Fatalf("%s accepted", bad)
+		}
+	}
+}

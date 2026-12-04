@@ -169,6 +169,42 @@ rest run, such as a `done_when` migration step. `holt du` lists snapshots, and
 `holt prune` deletes one once no instance of its workspace is left.
 Compose copies volumes in full, so each copy costs the snapshot's size on disk.
 
+### Shared Postgres
+
+```yaml
+services:
+  postgres: { isolation: shared }   # default: dedicated
+```
+
+Every instance of the workspace (or project) then uses one Postgres server
+per version, `<workspace>--postgres-<version>`, each with databases of its
+own named from `$HOLT_DATABASE` (`shop`, `shop_feat_x`; `DATABASE_URL` uses it).
+The app must name its databases from it, for example in `database.yml`:
+`database: <%= ENV.fetch("HOLT_DATABASE") %>_development`; with fixed names,
+every worktree would share one database. A snapshot is then a set of template
+databases on the server, and a new instance's databases are
+`CREATE DATABASE ... TEMPLATE` copies: seconds, and no volume copy.
+`seed: { strategy: clone }` copies the same way. `holt destroy` drops the
+instance's databases; `holt prune` removes the server once no instance uses
+it. Only Postgres can be shared, and not under a network policy yet.
+
+## Compose files a repo already has
+
+```yaml
+# holt.yml
+compose_files: [docker/compose.dev.yml]
+```
+
+Their services run in the instance's compose project beside the catalog's:
+each published port moves to an allocated port on 127.0.0.1 (the service's
+name is the port key, `<service>-<port>` for further ones), `container_name`
+is dropped, and named volumes belong to the instance. In a workspace, each
+member's `holt.yml` brings its own; templates reach them as
+`.Services.<name>`, and the network policy covers them like any container
+(one published port each under a policy). holt reads the files with
+`docker compose config`, so `.env` interpolation and relative paths work.
+Their volumes are not in snapshots.
+
 ## Secrets
 
 `secrets:` in a workspace file or `holt.yml` names where each secret comes
@@ -186,7 +222,15 @@ secrets:
     SMTP_PASSWORD: { from: team }
     METRICS_KEY:   { from: "file:~/.config/acme/metrics_key" }
     PROD_DB:       { from: "1password:op://Ops/db/password", class: production }  # never kept
+    PARTNER_API_KEY:   # minted per instance, revoked on holt destroy
+      mint: bin/create-test-account                # your script; stdout is the value
+      revoke: bin/delete-test-account "$PARTNER_API_KEY"
 ```
+
+A minted secret's command runs, in the checkout and with the instance's env,
+the first time the instance needs the value; the value stays in your personal
+store under the instance until `holt destroy` runs `revoke` with it in the
+secret's own variable. A failed revoke stops the destroy, so a rerun retries.
 
 Backends: `age`, `gcp`, `1password` (`op`), `keychain` (`service/account`),
 `file`, and any `holt-secret-<type>` plugin on PATH, which answers one JSON

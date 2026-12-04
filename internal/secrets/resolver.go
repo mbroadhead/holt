@@ -21,8 +21,10 @@ type Resolver struct {
 	ConfigDir string // where holt's own age key file is
 	Now       func() time.Time
 	Warn      func(format string, args ...any)
-	Instance  string // for the audit log
-	For       string // what asked: exec <cmd>, run <process>, a hook's name
+	Instance  string   // for the audit log, and the owner of minted values
+	For       string   // what asked: exec <cmd>, run <process>, a hook's name
+	Dir       string   // where mint and revoke commands run
+	Vars      []string // KEY=VALUE added to their env: the instance's
 
 	stores map[string]*AgeStore // by file path, so one decryption serves every backend on it
 	keys   *Keys
@@ -168,6 +170,9 @@ func (r *Resolver) resolve(ctx context.Context, name string, force bool) ([]byte
 		r.audit(name, "holt.local.yml", "literal")
 		return []byte(v.Value), nil
 	}
+	if v.Mint != "" {
+		return r.mint(ctx, name, v)
+	}
 	bc, ref, err := r.Config.backendOf(name, v.From)
 	if err != nil {
 		return nil, err
@@ -231,7 +236,7 @@ func (r *Resolver) Pull(ctx context.Context, names []string) ([]string, error) {
 		if !ok {
 			return pulled, fmt.Errorf("no secret %s in secrets.values", n)
 		}
-		if v.Value != "" || v.Keep == "" {
+		if v.Value != "" || v.Keep == "" || v.Mint != "" {
 			continue // nothing kept, so nothing to pull
 		}
 		if keep, err := r.keepOf(n, v); err != nil || keep == nil {
@@ -333,6 +338,16 @@ func (r *Resolver) List() ([]Status, error) {
 		switch {
 		case v.Value != "":
 			st.State, st.From = "literal", "holt.local.yml"
+		case v.Mint != "":
+			st.From, st.State = "mint", "not minted"
+			if r.Instance != "" {
+				if e, ok, err = r.personal().Entry(mintKey(r.Instance, n)); err != nil {
+					return nil, err
+				}
+				if ok {
+					st.State = "minted"
+				}
+			}
 		case keep != nil:
 			if e, ok, err = keep.Entry(n); err != nil {
 				return nil, err

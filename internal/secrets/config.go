@@ -35,6 +35,11 @@ type Value struct {
 	MaxAge string `yaml:"max_age"` // after this, check the source for a new version
 	Class  string `yaml:"class"`   // production: never kept
 	Value  string `yaml:"value"`   // a literal, for holt.local.yml only
+	// Mint is a shell command whose output is a value of the instance's own,
+	// made on first use and kept in the personal store under the instance;
+	// revoke runs on holt destroy with the value in the secret's env var.
+	Mint   string `yaml:"mint"`
+	Revoke string `yaml:"revoke"`
 }
 
 // Builtin backend types; one of these names needs no backends entry.
@@ -121,8 +126,17 @@ func (c Config) Check() error {
 		if v.Value != "" {
 			continue
 		}
+		if v.Revoke != "" && v.Mint == "" {
+			return fmt.Errorf("secret %s: revoke goes with mint", name)
+		}
+		if v.Mint != "" {
+			if v.From != "" || v.Keep != "" || v.MaxAge != "" {
+				return fmt.Errorf("secret %s: a minted secret has no from, keep or max_age; holt keeps it until holt destroy", name)
+			}
+			continue
+		}
 		if v.From == "" {
-			return fmt.Errorf("secret %s: from is required", name)
+			return fmt.Errorf("secret %s: from is required (or mint)", name)
 		}
 		if _, _, err := c.backendOf(name, v.From); err != nil {
 			return fmt.Errorf("secret %s: %w", name, err)

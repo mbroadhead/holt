@@ -24,6 +24,9 @@ type Manifest struct {
 	Seed      Seed                   `yaml:"seed"`
 	Workspace string                 `yaml:"workspace"` // picks one when the repo is in several; "none" opts out
 	Secrets   secrets.Config         `yaml:"secrets"`
+	// ComposeFiles are compose files the repo already has, relative to its
+	// root; their services run in the instance beside the catalog's.
+	ComposeFiles []string `yaml:"compose_files"`
 }
 
 // Seed is how a new instance's databases start: prepare (empty, left to
@@ -35,6 +38,9 @@ type Seed struct {
 
 type ServiceOpts struct {
 	Version string `yaml:"version"`
+	// Isolation is dedicated (a server per instance, the default) or shared
+	// (one server per workspace or project, a database per instance).
+	Isolation string `yaml:"isolation"`
 }
 
 // Load reads holt.yml then holt.local.yml from root; the local file wins per key.
@@ -63,6 +69,12 @@ func Load(root string) (Manifest, error) {
 			m.Hooks[k] = v
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
+		for _, f := range part.ComposeFiles {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(root, f)
+			}
+			m.ComposeFiles = append(m.ComposeFiles, f)
+		}
 		if part.Workspace != "" {
 			m.Workspace = part.Workspace
 		}

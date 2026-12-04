@@ -40,7 +40,11 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		out = append(out, Var{"NO_PROXY", none}, Var{"no_proxy", none})
 	}
 	for _, s := range svcs {
-		add, err := render(s.Name, s.Env, preset.EnvDrop, vars(inst, inst.Ports[s.Name], s.Version))
+		v := vars(inst, inst.Ports[s.Name], s.Version)
+		if inst.Shared[s.Name] != "" {
+			v.Database = registry.DBPrefix(inst.Name)
+		}
+		add, err := render(s.Name, s.Env, preset.EnvDrop, v)
 		if err != nil {
 			return nil, err
 		}
@@ -61,7 +65,7 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 }
 
 func vars(inst *registry.Instance, port int, version string) catalog.Vars {
-	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Host: router.Host(inst)}
+	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Database: inst.Project, Host: router.Host(inst)}
 }
 
 // Data is what workspace templates see: every service and member of the
@@ -71,10 +75,18 @@ func Data(inst *registry.Instance, svcs []catalog.Resolved) catalog.Vars {
 	v.Services = map[string]catalog.Endpoint{}
 	for _, s := range svcs {
 		p := inst.Ports[s.Name]
-		v.Services[s.Name] = catalog.Endpoint{
-			Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p),
-			Internal: fmt.Sprintf("%s:%d", s.Name, s.Compose.ContainerPort),
+		internal := fmt.Sprintf("%s:%d", s.Name, s.Compose.ContainerPort)
+		if inst.Shared[s.Name] != "" { // another compose project, reached through the host
+			internal = fmt.Sprintf("host.docker.internal:%d", p)
 		}
+		v.Services[s.Name] = catalog.Endpoint{Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p), Internal: internal}
+	}
+	for name, targets := range inst.Compose {
+		if len(targets) == 0 {
+			continue
+		}
+		p := inst.Ports[name]
+		v.Services[name] = catalog.Endpoint{Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p), Internal: fmt.Sprintf("%s:%d", name, targets[0])}
 	}
 	v.Members = map[string]catalog.Endpoint{}
 	for name, m := range inst.Members {

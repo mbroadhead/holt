@@ -46,7 +46,14 @@ func Grants(plan Plan) []string {
 		}
 	}
 	for name, v := range plan.Secrets.Values {
-		if v.Value == "" { // a literal in holt.local.yml grants nothing the writer did not have
+		switch {
+		case v.Value != "": // a literal in holt.local.yml grants nothing the writer did not have
+		case v.Mint != "":
+			g = append(g, "secret "+name+" mint "+v.Mint)
+			if v.Revoke != "" {
+				g = append(g, "secret "+name+" revoke "+v.Revoke)
+			}
+		default:
 			g = append(g, "secret "+name+" from "+v.From)
 		}
 	}

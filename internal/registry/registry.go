@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -16,15 +17,37 @@ import (
 type Registry struct {
 	Instances map[string]*Instance `json:"instances"`
 	Snapshots map[string]*Snapshot `json:"snapshots,omitempty"` // by workspace or project
+	Servers   map[string]*Server   `json:"servers,omitempty"`   // shared servers, by name
 }
+
+// Server is one service server that every instance of a workspace or project
+// shares, each with databases of its own (isolation: shared).
+type Server struct {
+	Name    string    `json:"name"` // <group>--<service>-<version>
+	Group   string    `json:"group"`
+	Service string    `json:"service"`
+	Version string    `json:"version"`
+	Port    int       `json:"port"`
+	Created time.Time `json:"created"`
+}
+
+// Instance is the server as the driver sees it: an instance of one service.
+func (s *Server) Instance() *Instance {
+	return &Instance{Name: s.Name, Project: s.Group, State: "up",
+		Ports: map[string]int{s.Service: s.Port}, Services: map[string]string{s.Service: s.Version}}
+}
+
+// DBPrefix is what an instance's databases on a shared server start with.
+func DBPrefix(instance string) string { return strings.ReplaceAll(instance, "-", "_") }
 
 // Snapshot is a saved copy of a main instance's service data, which new
 // instances of the same workspace or project start from.
 type Snapshot struct {
 	Name     string            `json:"name"`
-	From     string            `json:"from"`           // the instance it was taken from
-	Services map[string]string `json:"services"`       // name -> version, of the volumes copied
-	Done     map[string]bool   `json:"done,omitempty"` // once-steps whose effect the data holds
+	From     string            `json:"from"`             // the instance it was taken from
+	Services map[string]string `json:"services"`         // name -> version, of the volumes copied
+	Done     map[string]bool   `json:"done,omitempty"`   // once-steps whose effect the data holds
+	Shared   map[string]string `json:"shared,omitempty"` // service -> server its template databases are on
 	Created  time.Time         `json:"created"`
 }
 
@@ -47,6 +70,8 @@ type Instance struct {
 	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
 	Policy    map[string]string `json:"policy,omitempty"`  // network policy per member and service
 	Procs     []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt run started
+	Compose   map[string][]int  `json:"compose,omitempty"` // compose_files services -> container ports they publish
+	Shared    map[string]string `json:"shared,omitempty"`  // service -> the shared server it uses
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }
@@ -123,6 +148,9 @@ func (r *Registry) TakenPorts() map[int]bool {
 			taken[p] = true
 		}
 	}
+	for _, s := range r.Servers {
+		taken[s.Port] = true
+	}
 	return taken
 }
 
@@ -142,7 +170,7 @@ func locked(how int, fn func(*Registry) (bool, error)) error {
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 
 	path := filepath.Join(dir, "registry.json")
-	r := &Registry{Instances: map[string]*Instance{}, Snapshots: map[string]*Snapshot{}}
+	r := &Registry{Instances: map[string]*Instance{}, Snapshots: map[string]*Snapshot{}, Servers: map[string]*Server{}}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -157,6 +185,9 @@ func locked(how int, fn func(*Registry) (bool, error)) error {
 		}
 		if r.Snapshots == nil {
 			r.Snapshots = map[string]*Snapshot{}
+		}
+		if r.Servers == nil {
+			r.Servers = map[string]*Server{}
 		}
 	}
 	save, err := fn(r)

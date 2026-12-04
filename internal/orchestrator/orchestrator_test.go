@@ -21,6 +21,12 @@ type fakeDriver struct {
 	clones    []string // from>to
 	apps      []driver.App
 	network   *driver.Network
+	published map[string][]int // what Published reports
+	files     []string         // the last Up's compose files
+}
+
+func (f *fakeDriver) Published(context.Context, []string) (map[string][]int, error) {
+	return f.published, nil
 }
 
 func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instance) ([]string, error) {
@@ -34,7 +40,7 @@ func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instan
 func (*fakeDriver) Name() string { return "fake" }
 func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, spec driver.Spec) error {
 	svcs, apps := spec.Services, spec.Apps
-	f.network = spec.Network
+	f.network, f.files = spec.Network, spec.Files
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {

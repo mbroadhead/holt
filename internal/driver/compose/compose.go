@@ -34,6 +34,11 @@ func file(inst *registry.Instance) string {
 
 // Render builds the compose file. Ports bind to loopback only.
 func Render(inst *registry.Instance, spec driver.Spec) ([]byte, error) {
+	return render(inst, spec, nil)
+}
+
+// render is Render with the compose files' services, as load read them.
+func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) ([]byte, error) {
 	svcs, apps := spec.Services, spec.Apps
 	labels := map[string]string{
 		"dev.holt.project":  inst.Project,
@@ -111,8 +116,21 @@ func Render(inst *registry.Instance, spec driver.Spec) ([]byte, error) {
 		services[a.Name] = app
 	}
 	doc := map[string]any{"name": Project(inst), "services": services}
+	if len(volumes) > 0 {
+		doc["volumes"] = volumes
+	}
+	var gated map[string]int
+	if imported != nil {
+		var err error
+		if gated, err = mergeImported(doc, imported, inst, labels, spec.Network != nil); err != nil {
+			return nil, err
+		}
+	}
 	if spec.Network != nil {
-		ports := map[string]int{}
+		ports := gated
+		if ports == nil {
+			ports = map[string]int{}
+		}
 		for _, s := range svcs {
 			ports[s.Name] = s.Compose.ContainerPort
 		}
@@ -121,14 +139,18 @@ func Render(inst *registry.Instance, spec driver.Spec) ([]byte, error) {
 		}
 		applyPolicy(doc, inst, spec.Network, ports, labels)
 	}
-	if len(volumes) > 0 {
-		doc["volumes"] = volumes
-	}
 	return yaml.Marshal(doc)
 }
 
 func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) error {
-	data, err := Render(inst, spec)
+	var imported map[string]any
+	if len(spec.Files) > 0 {
+		var err error
+		if imported, err = load(ctx, Project(inst), spec.Files); err != nil {
+			return err
+		}
+	}
+	data, err := render(inst, spec, imported)
 	if err != nil {
 		return err
 	}

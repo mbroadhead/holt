@@ -270,6 +270,15 @@ func (s *AgeStore) Names() ([]string, error) {
 // Put sets entries and rewrites the file, encrypted to the store's current
 // recipients, under a lock so parallel sessions never drop each other's writes.
 func (s *AgeStore) Put(set map[string]Entry) error {
+	return s.locked(func() {
+		for k, v := range set {
+			s.entries[k] = v
+		}
+	})
+}
+
+// locked applies change to the freshly loaded entries and rewrites the file.
+func (s *AgeStore) locked(change func()) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
 	}
@@ -285,9 +294,7 @@ func (s *AgeStore) Put(set map[string]Entry) error {
 	if err := s.load(); err != nil { // re-decrypts only if another process wrote meanwhile
 		return err
 	}
-	for k, v := range set {
-		s.entries[k] = v
-	}
+	change()
 	return s.write()
 }
 
@@ -327,6 +334,15 @@ func (s *AgeStore) write() error {
 	}
 	s.stamp = stampOf(s.Path)
 	return nil
+}
+
+// Delete removes entries, under the same lock as Put.
+func (s *AgeStore) Delete(names ...string) error {
+	return s.locked(func() {
+		for _, n := range names {
+			delete(s.entries, n)
+		}
+	})
 }
 
 // Rekey re-encrypts the store to its current recipients.

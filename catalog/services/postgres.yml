@@ -8,7 +8,10 @@ compose:
   volume: /var/lib/postgresql/data
 health: pg_isready -h 127.0.0.1 -p {{.Port}} -U postgres
 env:
-  DATABASE_URL: postgres://postgres:postgres@127.0.0.1:{{.Port}}/{{.Project}}_development
+  DATABASE_URL: postgres://postgres:postgres@127.0.0.1:{{.Port}}/{{.Database}}_development
+  # On a shared server every instance's databases must start with this;
+  # name them from it (database.yml: <%= ENV["HOLT_DATABASE"] %>_development).
+  HOLT_DATABASE: "{{.Database}}"
   PGHOST: 127.0.0.1
   PGPORT: "{{.Port}}"
   PGUSER: postgres

@@ -3,6 +3,7 @@ package driver
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -24,6 +25,24 @@ type Spec struct {
 	Apps     []App
 	Network  *Network // nil: no policy
 	Restore  *Restore // a new instance's data, from a snapshot
+	Files    []string // compose files whose services run beside Services
+}
+
+// Importer runs services from compose files a repo already has. A driver
+// that cannot leaves it out.
+type Importer interface {
+	// Published is, per service of files, the container ports it publishes.
+	// Each gets an allocated loopback port: key the service for the first,
+	// service-<port> for the rest.
+	Published(ctx context.Context, files []string) (map[string][]int, error)
+}
+
+// PortKey is the port key of a compose file service's i-th published port.
+func PortKey(service string, i, target int) string {
+	if i == 0 {
+		return service
+	}
+	return fmt.Sprintf("%s-%d", service, target)
 }
 
 // Restore fills Services' data from snapshot Name before they first start.
@@ -78,6 +97,12 @@ type Cloner interface {
 	// CloneDatabases copies every database on from's postgres that to does not
 	// have yet, and returns the names it copied.
 	CloneDatabases(ctx context.Context, from, to *registry.Instance) ([]string, error)
+}
+
+// SQLRunner runs SQL on an instance's postgres. A driver that cannot leaves it out.
+type SQLRunner interface {
+	// SQL runs one statement as the superuser and returns the output's fields.
+	SQL(ctx context.Context, inst *registry.Instance, service, sql string) ([]string, error)
 }
 
 // Usage is what one resource of an instance costs.

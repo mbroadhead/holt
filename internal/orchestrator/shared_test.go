@@ -1,0 +1,140 @@
+package orchestrator
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+// sqlDriver keeps each shared server's databases and runs the statements
+// shared.go sends.
+type sqlDriver struct {
+	*snapDriver
+	dbs map[string]map[string]bool // server -> database -> is a template
+}
+
+var (
+	createRE = regexp.MustCompile(`^create database "([^"]+)" template "([^"]+)"$`)
+	alterRE  = regexp.MustCompile(`^alter database "([^"]+)" with is_template (true|false)`)
+	dropRE   = regexp.MustCompile(`^drop database if exists "([^"]+)"`)
+)
+
+func (d *sqlDriver) SQL(_ context.Context, inst *registry.Instance, _, sql string) ([]string, error) {
+	dbs := d.dbs[inst.Name]
+	if dbs == nil {
+		dbs = map[string]bool{}
+		d.dbs[inst.Name] = dbs
+	}
+	switch {
+	case sql == listDBs || sql == listTemplates:
+		var out []string
+		for db, tmpl := range dbs {
+			if (sql == listDBs && !tmpl) || (sql == listTemplates && strings.HasPrefix(db, "holtsnap_")) {
+				out = append(out, db)
+			}
+		}
+		slices.Sort(out)
+		return out, nil
+	case createRE.MatchString(sql):
+		m := createRE.FindStringSubmatch(sql)
+		if _, ok := dbs[m[2]]; !ok {
+			return nil, fmt.Errorf("no template %s", m[2])
+		}
+		dbs[m[1]] = false
+	case alterRE.MatchString(sql):
+		m := alterRE.FindStringSubmatch(sql)
+		dbs[m[1]] = m[2] == "true"
+	case dropRE.MatchString(sql):
+		delete(dbs, dropRE.FindStringSubmatch(sql)[1])
+	case strings.HasPrefix(sql, "select pg_terminate_backend"):
+	default:
+		return nil, fmt.Errorf("unexpected sql %q", sql)
+	}
+	return nil, nil
+}
+
+func TestSharedPostgresTemplateClones(t *testing.T) {
+	main, wt := setup(t)
+	d := &sqlDriver{snapDriver: &snapDriver{fakeDriver: &fakeDriver{ups: map[string][]string{}}}, dbs: map[string]map[string]bool{}}
+	o := Orchestrator{Driver: d}
+	ctx := context.Background()
+	cfg := []byte("services:\n  postgres: { isolation: shared }\n  redis: {}\n")
+	for _, dir := range []string{main, wt} {
+		os.WriteFile(filepath.Join(dir, "holt.yml"), cfg, 0o644)
+	}
+
+	m, vars, err := o.Up(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const srv = "myapp--postgres-16"
+	if m.Shared["postgres"] != srv || !slices.Equal(d.ups[srv], []string{"postgres:16"}) || slices.Contains(d.ups[m.Name], "postgres:16") {
+		t.Fatalf("shared %v, ups %v", m.Shared, d.ups)
+	}
+	reg, _ := registry.Read()
+	if m.Ports["postgres"] != reg.Servers[srv].Port {
+		t.Fatalf("instance port %d, server port %d", m.Ports["postgres"], reg.Servers[srv].Port)
+	}
+	if env := fmt.Sprint(vars); !strings.Contains(env, "HOLT_DATABASE myapp}") || !strings.Contains(env, "/myapp_development}") {
+		t.Fatalf("env %s", env)
+	}
+	d.dbs[srv] = map[string]bool{"myapp_development": false, "myapp_test": false}
+
+	if _, err := o.Snapshot(ctx, "myapp", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !d.dbs[srv]["holtsnap_myapp__development"] || !d.dbs[srv]["holtsnap_myapp__test"] {
+		t.Fatalf("templates %v", d.dbs[srv])
+	}
+
+	w, vars, err := o.Up(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(vars), "HOLT_DATABASE myapp_feat_x}") {
+		t.Fatalf("worktree env %v", vars)
+	}
+	for _, db := range []string{"myapp_feat_x_development", "myapp_feat_x_test"} {
+		if _, ok := d.dbs[srv][db]; !ok {
+			t.Fatalf("%s not restored: %v", db, d.dbs[srv])
+		}
+	}
+	if !slices.Equal(d.ups[srv], []string{"postgres:16", "postgres:16"}) {
+		t.Fatalf("server ups %v", d.ups[srv]) // one per holt up; compose up is idempotent
+	}
+
+	// Destroy drops the worktree's databases and leaves main's and the templates.
+	if _, err := o.Destroy(ctx, Target{Instance: w.Name}); err != nil {
+		t.Fatal(err)
+	}
+	for db := range d.dbs[srv] {
+		if strings.HasPrefix(db, "myapp_feat_x") {
+			t.Fatalf("%s survived destroy", db)
+		}
+	}
+	if len(d.dbs[srv]) != 4 {
+		t.Fatalf("dbs %v", d.dbs[srv])
+	}
+
+	// With no instance left, prune drops the snapshot, its templates and the server.
+	o.Destroy(ctx, Target{Instance: m.Name})
+	if _, err := o.Prune(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ = registry.Read()
+	if len(reg.Servers) != 0 || len(reg.Snapshots) != 0 || !slices.Contains(d.destroyed, srv) || len(d.dbs[srv]) != 0 {
+		t.Fatalf("servers %v snapshots %v destroyed %v dbs %v", reg.Servers, reg.Snapshots, d.destroyed, d.dbs[srv])
+	}
+
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  redis: { isolation: shared }\n"), 0o644)
+	if _, err := Resolve(main); err == nil || !strings.Contains(err.Error(), "only postgres") {
+		t.Fatalf("shared redis: %v", err)
+	}
+}

@@ -1,0 +1,80 @@
+package compose
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+// importedDoc is what load returns for a file with two services.
+func importedDoc() map[string]any {
+	return numbers(map[string]any{
+		"services": map[string]any{
+			"db": map[string]any{
+				"image": "mysql:5.7", "container_name": "app-db",
+				"ports":   []any{map[string]any{"target": int64(3306), "published": "3306", "protocol": "tcp"}},
+				"volumes": []any{map[string]any{"type": "volume", "source": "data", "target": "/var/lib/mysql"}},
+				"labels":  map[string]any{"team": "web"},
+			},
+			"web": map[string]any{
+				"image": "nginx",
+				"ports": []any{
+					map[string]any{"target": int64(80), "published": "8080", "protocol": "tcp"},
+					map[string]any{"target": int64(53), "protocol": "udp"},
+				},
+			},
+		},
+		"volumes":  map[string]any{"data": map[string]any{"name": "holt-x_data"}, "ext": map[string]any{"external": true}},
+		"networks": map[string]any{"default": map[string]any{"name": "holt-x_default"}},
+	}).(map[string]any)
+}
+
+func TestImportedServicesMoveToAllocatedPorts(t *testing.T) {
+	inst := &registry.Instance{Name: "x", Ports: map[string]int{"db": 21000, "web": 21001, "web-53": 21002}}
+	doc := map[string]any{"services": map[string]any{}}
+	labels := map[string]string{"dev.holt.instance": "x"}
+	if _, err := mergeImported(doc, importedDoc(), inst, labels, false); err != nil {
+		t.Fatal(err)
+	}
+	svcs := doc["services"].(map[string]any)
+	db, web := svcs["db"].(map[string]any), svcs["web"].(map[string]any)
+	if _, ok := db["container_name"]; ok {
+		t.Fatal("container_name kept; two instances would collide")
+	}
+	if got := strings.Join(web["ports"].([]string), " "); got != "127.0.0.1:21001:80 127.0.0.1:21002:53/udp" {
+		t.Fatalf("web ports %s", got)
+	}
+	if l := db["labels"].(map[string]string); l["dev.holt.instance"] != "x" || l["dev.holt.service"] != "db" || l["team"] != "web" {
+		t.Fatalf("labels %v", l)
+	}
+	vols := doc["volumes"].(map[string]any)
+	if vols["data"].(map[string]any)["labels"] == nil || vols["ext"].(map[string]any)["labels"] != nil {
+		t.Fatalf("volumes %v", vols)
+	}
+	if doc["networks"] == nil {
+		t.Fatal("networks dropped")
+	}
+	if pub := published(importedDoc()); len(pub["web"]) != 2 || pub["db"][0] != 3306 {
+		t.Fatalf("published %v", pub)
+	}
+}
+
+func TestImportedServicesUnderPolicy(t *testing.T) {
+	inst := &registry.Instance{Name: "x", Ports: map[string]int{"db": 21000, "web": 21001, "web-53": 21002}}
+	spec := driver.Spec{Network: &driver.Network{Egress: map[string]driver.Egress{"db": {Mode: "deny"}, "web": {Mode: "deny"}}}}
+	if _, err := render(inst, spec, importedDoc()); err == nil || !strings.Contains(err.Error(), "publishes 2 ports") {
+		t.Fatalf("two ports under a policy: %v", err)
+	}
+	doc := importedDoc()
+	delete(doc["services"].(map[string]any), "web")
+	out, err := render(inst, spec, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "gw-db:") || !strings.Contains(s, "127.0.0.1:21000:21000") || strings.Contains(s, "holt-x_default") {
+		t.Fatalf("db is not behind a gateway on policy networks:\n%s", s)
+	}
+}

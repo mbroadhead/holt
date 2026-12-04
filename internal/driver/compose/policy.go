@@ -75,6 +75,9 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		svc["networks"] = dedupe(nets)
 
 		host := inst.Ports[c]
+		if ports[c] == 0 {
+			continue // publishes nothing, so no gateway
+		}
 		services["gw-"+c] = map[string]any{
 			"image":    "holt-gateway:1",
 			"build":    map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
