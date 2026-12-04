@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
 )
@@ -21,6 +20,7 @@ type fakeDriver struct {
 	destroyed []string
 	clones    []string // from>to
 	apps      []driver.App
+	network   *driver.Network
 }
 
 func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instance) ([]string, error) {
@@ -32,7 +32,9 @@ func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instan
 }
 
 func (*fakeDriver) Name() string { return "fake" }
-func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) error {
+func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, spec driver.Spec) error {
+	svcs, apps := spec.Services, spec.Apps
+	f.network = spec.Network
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {
@@ -212,5 +214,26 @@ func TestDestroyByNameAfterTheWorktreeIsDeleted(t *testing.T) {
 	}
 	if _, err := Find(Target{Instance: "nope"}); err == nil || !strings.Contains(err.Error(), "holt ls") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAddingAServiceNeverReusesTheInstancesOwnPorts(t *testing.T) {
+	main, _ := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  postgres: {}\n"), 0o644)
+	if _, _, err := o.Up(context.Background(), main); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  postgres: {}\n  redis: {}\n"), 0o644)
+	inst, _, err := o.Up(context.Background(), main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[int]string{}
+	for k, p := range inst.Ports {
+		if seen[p] != "" {
+			t.Fatalf("%s and %s share port %d", k, seen[p], p)
+		}
+		seen[p] = k
 	}
 }

@@ -48,6 +48,8 @@ type Plan struct {
 	Member    string
 	Members   map[string]registry.Member
 	Hosts     map[string]string
+	Network   *driver.Network   // nil: no policy
+	Policy    map[string]string // per member and service, for status
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -143,7 +145,56 @@ func Resolve(dir string) (Plan, error) {
 		plan.Members[name] = rec
 		plan.Hosts[name] = ws.Host(name, variant)
 	}
+	if plan.Network, plan.Policy, err = networkOf(ws, plan.Services); err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
+}
+
+// networkOf resolves the workspace's network policy, and says per member and
+// service what it allows and whether holt enforces it: containers are
+// enforced, host processes only told.
+func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved) (*driver.Network, map[string]string, error) {
+	if ws.Network == nil {
+		return nil, nil, nil
+	}
+	nw := &driver.Network{Egress: map[string]driver.Egress{}, Host: map[string]bool{}}
+	if len(ws.Network.Links) > 0 {
+		pairs, err := ws.Network.Pairs()
+		if err != nil {
+			return nil, nil, err
+		}
+		nw.Links = pairs
+	}
+	policy := map[string]string{}
+	describe := func(name string, onHost bool) {
+		e := ws.Network.For(name)
+		nw.Egress[name] = driver.Egress{Mode: e.Mode, Allow: e.Allow}
+		text := "egress " + e.Mode
+		if e.Mode == "allow" {
+			text = "egress " + strings.Join(e.Allow, ", ")
+		}
+		switch {
+		case onHost && e.Mode == "allow":
+			text += " (advisory: HTTP(S)_PROXY set, not enforced on the host)"
+		case onHost && e.Mode == "deny":
+			text += " (advisory: not enforced on the host)"
+		case !onHost:
+			text += " (enforced)"
+		}
+		policy[name] = text
+	}
+	for name, m := range ws.Members {
+		nw.Host[name] = m.Compose == nil
+		if !nw.Host[name] {
+			delete(nw.Host, name)
+		}
+		describe(name, m.Compose == nil)
+	}
+	for _, s := range svcs {
+		describe(s.Name, false)
+	}
+	return nw, policy, nil
 }
 
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
@@ -186,6 +237,9 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		old := cur.Ports
 		cur.Ports = map[string]int{}
 		taken := r.TakenPorts()
+		for _, p := range old { // kept ports are taken too, so a new key never gets one
+			taken[p] = true
+		}
 		// shortcut: the web port is never re-probed, since the app may be the one
 		// holding it; re-probe once holt exec records the app's pid.
 		keys := []string{"web"}
@@ -203,6 +257,15 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 			keys = append(keys, s.Name)
 			probe[s.Name] = true
 		}
+		if plan.Network != nil {
+			for m := range plan.Network.Host {
+				if plan.Network.Egress[m].Mode == "allow" {
+					keys = append(keys, driver.ProxyKey(m))
+					probe[driver.ProxyKey(m)] = true
+				}
+			}
+		}
+		cur.Policy = plan.Policy
 		for _, k := range keys {
 			p := old[k]
 			if p == 0 || (probe[k] && !running[k] && !ports.Free(p)) {
@@ -241,7 +304,7 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		return nil, nil, err
 	}
 	if len(plan.Services) > 0 || len(apps) > 0 {
-		if err := o.Driver.Up(ctx, &inst, plan.Services, apps); err != nil {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: plan.Services, Apps: apps, Network: plan.Network}); err != nil {
 			return nil, nil, err
 		}
 	}

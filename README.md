@@ -94,3 +94,29 @@ from their main checkout. `holt env|exec|run --member api` act on another
 member of the instance; `holt ws ls` lists workspaces, instances and URLs.
 `workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
 `workspace: none` opts out.
+
+### Network policy
+
+A `network:` section turns on policy for the workspace's containers. Each
+then sits on internal networks only, and the host reaches it through a small
+gateway published on `127.0.0.1`, so ports and hostnames stay the same.
+
+```yaml
+network:
+  default: { egress: deny }  # deny (the default) or open
+  egress:
+    api: { allow: [example.com, "*.stripe.com"] }  # HTTPS through a filtering proxy
+    worker: open                                   # straight to the internet
+  links:                     # omit: every container reaches every other
+    - api -> postgres
+```
+
+- `deny`: no route out. `open`: full egress. `allow`: an HTTPS proxy
+  (`HTTP(S)_PROXY` set) that lets CONNECT through to port 443 on the listed
+  domains only.
+- `links` pairs containers that may talk; the rest cannot resolve each other.
+  A link is two-way.
+- Host members cannot be enforced: `allow` gives them a proxy and
+  `HTTP(S)_PROXY`, which a program may ignore. `holt status` marks each rule
+  enforced or advisory.
+- Under policy, containers cannot reach host members (`host.docker.internal`).

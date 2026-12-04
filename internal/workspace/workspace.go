@@ -25,6 +25,7 @@ type Workspace struct {
 	Members   map[string]Member               `yaml:"members"`
 	Services  map[string]manifest.ServiceOpts `yaml:"services"`
 	Bootstrap []Step                          `yaml:"bootstrap"`
+	Network   *Network                        `yaml:"network"`
 	File      string                          `yaml:"-"`
 }
 
@@ -117,8 +118,8 @@ func (ws *Workspace) check() error {
 		return errors.New("no members")
 	}
 	for name, m := range ws.Members {
-		if !nameRE.MatchString(name) {
-			return fmt.Errorf("member %q: use lowercase letters, digits and dashes", name)
+		if !nameRE.MatchString(name) || strings.HasPrefix(name, "gw-") || strings.HasPrefix(name, "proxy-") {
+			return fmt.Errorf("member %q: use lowercase letters, digits and dashes, not starting gw- or proxy-", name)
 		}
 		if _, clash := ws.Services[name]; clash {
 			return fmt.Errorf("%q is both a member and a service", name)
@@ -136,6 +137,9 @@ func (ws *Workspace) check() error {
 		if _, err := catalog.Get(name); err != nil {
 			return err
 		}
+	}
+	if err := ws.checkNetwork(); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for i, s := range ws.Bootstrap {

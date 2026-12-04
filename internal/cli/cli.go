@@ -124,7 +124,21 @@ func Root() *cobra.Command {
 			for _, s := range sts {
 				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", s.Service, inst.Services[s.Service], inst.Ports[s.Service], s.State, s.Health)
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if len(inst.Policy) > 0 {
+				names := make([]string, 0, len(inst.Policy))
+				for n := range inst.Policy {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				fmt.Println("\nNETWORK POLICY")
+				for _, n := range names {
+					fmt.Printf("  %-12s %s\n", n, inst.Policy[n])
+				}
+			}
+			return nil
 		},
 	}
 	status.Flags().BoolVar(&statusJSON, "json", false, "print JSON")

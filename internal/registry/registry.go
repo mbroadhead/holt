@@ -34,6 +34,7 @@ type Instance struct {
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
+	Policy    map[string]string `json:"policy,omitempty"`  // network policy per member and service
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }

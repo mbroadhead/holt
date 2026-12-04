@@ -33,7 +33,8 @@ func file(inst *registry.Instance) string {
 }
 
 // Render builds the compose file. Ports bind to loopback only.
-func Render(inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) ([]byte, error) {
+func Render(inst *registry.Instance, spec driver.Spec) ([]byte, error) {
+	svcs, apps := spec.Services, spec.Apps
 	labels := map[string]string{
 		"dev.holt.project":  inst.Project,
 		"dev.holt.instance": inst.Name,
@@ -110,14 +111,24 @@ func Render(inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App)
 		services[a.Name] = app
 	}
 	doc := map[string]any{"name": Project(inst), "services": services}
+	if spec.Network != nil {
+		ports := map[string]int{}
+		for _, s := range svcs {
+			ports[s.Name] = s.Compose.ContainerPort
+		}
+		for _, a := range apps {
+			ports[a.Name] = a.Port
+		}
+		applyPolicy(doc, inst, spec.Network, ports, labels)
+	}
 	if len(volumes) > 0 {
 		doc["volumes"] = volumes
 	}
 	return yaml.Marshal(doc)
 }
 
-func (Driver) Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) error {
-	data, err := Render(inst, svcs, apps)
+func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) error {
+	data, err := Render(inst, spec)
 	if err != nil {
 		return err
 	}

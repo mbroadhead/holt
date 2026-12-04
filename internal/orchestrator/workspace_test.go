@@ -212,3 +212,47 @@ func TestWorkspaceFileErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceNetworkPolicy(t *testing.T) {
+	web, _ := shop(t)
+	file := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "shop.yml")
+	base, _ := os.ReadFile(file)
+	write := func(network string) {
+		os.WriteFile(file, append(append([]byte{}, base...), []byte(network)...), 0o644)
+	}
+	write("network:\n  egress:\n    web: { allow: [rubygems.org] }\n    api: open\n  links:\n    - api -> postgres\n")
+	f := &fakeDriver{ups: map[string][]string{}}
+	o := Orchestrator{Driver: f}
+	inst, _, err := o.Up(context.Background(), web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nw := f.network
+	if nw == nil || nw.Egress["postgres"].Mode != "deny" || nw.Egress["api"].Mode != "open" || !nw.Host["web"] || nw.Host["api"] ||
+		len(nw.Links) != 1 || nw.Links[0] != [2]string{"api", "postgres"} {
+		t.Fatalf("network %+v", nw)
+	}
+	proxy := inst.Ports["proxy-web"]
+	if proxy == 0 {
+		t.Fatalf("no proxy port: %v", inst.Ports)
+	}
+	if env := envMap(t, web); env["HTTPS_PROXY"] != fmt.Sprintf("http://127.0.0.1:%d", proxy) {
+		t.Fatalf("env %v", env)
+	}
+	if !strings.Contains(inst.Policy["web"], "advisory") || !strings.Contains(inst.Policy["api"], "enforced") {
+		t.Fatalf("policy %v", inst.Policy)
+	}
+
+	for network, want := range map[string]string{
+		"network:\n  links: [web -> postgres]\n":                "runs on the host",
+		"network:\n  egress:\n    api: { allow: [bad_host] }\n": "not a domain",
+		"network:\n  egress:\n    nope: open\n":                 "no member or service",
+		"network:\n  egress:\n    api: sometimes\n":             "use deny, open",
+		"network:\n  links: [api to postgres]\n":                "a -> b",
+	} {
+		write(network)
+		if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", network, err, want)
+		}
+	}
+}

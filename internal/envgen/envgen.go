@@ -29,6 +29,16 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 	if inst.Workspace != "" {
 		out = append(out, Var{"HOLT_WORKSPACE", inst.Workspace}, Var{"HOLT_MEMBER", inst.Member})
 	}
+	// A host member with an egress allow list is pointed at its proxy. Advisory:
+	// nothing stops a host process from ignoring it.
+	if p := inst.Ports["proxy-"+inst.Self()]; p != 0 {
+		url := fmt.Sprintf("http://127.0.0.1:%d", p)
+		none := "localhost,127.0.0.1,.localhost"
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			out = append(out, Var{k, url})
+		}
+		out = append(out, Var{"NO_PROXY", none}, Var{"no_proxy", none})
+	}
 	for _, s := range svcs {
 		add, err := render(s.Name, s.Env, preset.EnvDrop, vars(inst, inst.Ports[s.Name], s.Version))
 		if err != nil {

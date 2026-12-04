@@ -10,13 +10,35 @@ import (
 
 type Driver interface {
 	Name() string
-	Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []App) error
+	Up(ctx context.Context, inst *registry.Instance, spec Spec) error
 	Down(ctx context.Context, inst *registry.Instance) error
 	Destroy(ctx context.Context, inst *registry.Instance) error
 	Status(ctx context.Context, inst *registry.Instance) ([]ServiceStatus, error)
 	// Instances names every instance this driver holds resources for.
 	Instances(ctx context.Context) ([]string, error)
 }
+
+// Spec is everything an instance runs.
+type Spec struct {
+	Services []catalog.Resolved
+	Apps     []App
+	Network  *Network // nil: no policy
+}
+
+// Network is a resolved network policy.
+type Network struct {
+	Egress map[string]Egress // every container and host member
+	Links  [][2]string       // nil: every container reaches every other
+	Host   map[string]bool   // members that run on the host
+}
+
+type Egress struct {
+	Mode  string // deny, open, allow
+	Allow []string
+}
+
+// ProxyKey is the port key of a host member's egress proxy.
+func ProxyKey(member string) string { return "proxy-" + member }
 
 // App is a workspace member the driver builds from its checkout and runs.
 type App struct {

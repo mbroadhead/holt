@@ -1,0 +1,173 @@
+package compose
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+// Network layout under a policy. Docker cannot publish a port from a
+// container that is only on internal networks, and an internal network is
+// what cuts a container off from the internet, so:
+//
+//   - every container is only on internal networks;
+//   - gw-<c>, a socat container on <c>'s own ingress network and on the
+//     outside network, publishes <c>'s port to 127.0.0.1;
+//   - containers reach each other over one internal mesh, or, with links,
+//     over one internal network per linked pair;
+//   - open egress adds the outside network; an allow list adds an internal
+//     network shared with proxy-<c>, a tinyproxy that only connects to the
+//     listed domains, and points HTTP(S)_PROXY at it;
+//   - a host member with an allow list gets the same proxy, published to
+//     127.0.0.1, which the member is told to use but is not made to.
+const (
+	outside           = "outside"
+	proxyPort         = 8888
+	gatewayDockerfile = "FROM alpine:3.20\nRUN apk add --no-cache socat\n"
+	proxyDockerfile   = "FROM alpine:3.20\nRUN apk add --no-cache tinyproxy\n"
+)
+
+func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network, ports map[string]int, labels map[string]string) {
+	services := doc["services"].(map[string]any)
+	networks := map[string]any{outside: map[string]any{}}
+	internal := func(name string) string {
+		networks[name] = map[string]any{"internal": true}
+		return name
+	}
+	configs := map[string]any{}
+	containers := make([]string, 0, len(ports))
+	for c := range ports {
+		containers = append(containers, c)
+	}
+	sort.Strings(containers)
+
+	for _, c := range containers {
+		svc := services[c].(map[string]any)
+		delete(svc, "ports")
+		nets := []string{internal("ingress-" + c)}
+		if nw.Links == nil {
+			nets = append(nets, internal("mesh"))
+		}
+		for _, l := range nw.Links {
+			if l[0] == c || l[1] == c {
+				nets = append(nets, internal(linkNet(l)))
+			}
+		}
+		switch e := nw.Egress[c]; e.Mode {
+		case "open":
+			nets = append(nets, outside)
+		case "allow":
+			nets = append(nets, internal("egress-"+c))
+			env := map[string]string{}
+			if old, ok := svc["environment"].(map[string]string); ok {
+				maps.Copy(env, old)
+			}
+			maps.Copy(env, proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), containers))
+			svc["environment"] = env
+			services["proxy-"+c] = proxy(c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)
+		}
+		sort.Strings(nets)
+		svc["networks"] = dedupe(nets)
+
+		host := inst.Ports[c]
+		services["gw-"+c] = map[string]any{
+			"image":    "holt-gateway:1",
+			"build":    map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
+			"networks": []string{outside, "ingress-" + c},
+			"ports":    []string{fmt.Sprintf("127.0.0.1:%d:%d", host, host)},
+			"command":  []string{"socat", fmt.Sprintf("TCP-LISTEN:%d,fork,reuseaddr", host), fmt.Sprintf("TCP:%s:%d", c, ports[c])},
+			"labels":   with(labels, "dev.holt.service", "gw-"+c),
+		}
+	}
+
+	hosts := make([]string, 0, len(nw.Host))
+	for m := range nw.Host {
+		hosts = append(hosts, m)
+	}
+	sort.Strings(hosts)
+	for _, m := range hosts {
+		if e := nw.Egress[m]; e.Mode == "allow" {
+			published := []string{fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[driver.ProxyKey(m)], proxyPort)}
+			services["proxy-"+m] = proxy(m, e.Allow, []string{outside}, published, labels, configs)
+		}
+	}
+	doc["networks"] = networks
+	if len(configs) > 0 {
+		doc["configs"] = configs
+	}
+}
+
+// proxy is a tinyproxy that only opens connections to allow.
+func proxy(owner string, allow, nets, published []string, labels map[string]string, configs map[string]any) map[string]any {
+	conf, filter := "proxy-"+owner+"-conf", "proxy-"+owner+"-filter"
+	configs[conf] = map[string]any{"content": fmt.Sprintf(
+		"User nobody\nGroup nobody\nPort %d\nListen 0.0.0.0\nTimeout 600\nLogLevel Info\n"+
+			"FilterType ere\nFilterDefaultDeny Yes\nFilter \"/etc/tinyproxy/filter\"\nConnectPort 443\n", proxyPort)}
+	configs[filter] = map[string]any{"content": Filter(allow)}
+	svc := map[string]any{
+		"image":    "holt-proxy:1",
+		"build":    map[string]any{"context": ".", "dockerfile_inline": proxyDockerfile},
+		"networks": nets,
+		"command":  []string{"tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"},
+		"configs": []any{
+			map[string]any{"source": conf, "target": "/etc/tinyproxy/tinyproxy.conf"},
+			map[string]any{"source": filter, "target": "/etc/tinyproxy/filter"},
+		},
+		"labels": with(labels, "dev.holt.service", "proxy-"+owner),
+	}
+	if published != nil {
+		svc["ports"] = published
+	}
+	return svc
+}
+
+// Filter is tinyproxy's allow list: one anchored regexp per domain;
+// *.example.com also matches example.com.
+func Filter(allow []string) string {
+	var b strings.Builder
+	for _, d := range allow {
+		if rest, ok := strings.CutPrefix(d, "*."); ok {
+			fmt.Fprintf(&b, "^(.+\\.)?%s$\n", regexp.QuoteMeta(rest))
+		} else {
+			fmt.Fprintf(&b, "^%s$\n", regexp.QuoteMeta(d))
+		}
+	}
+	return b.String()
+}
+
+func proxyEnv(url string, containers []string) map[string]string {
+	none := strings.Join(append([]string{"localhost", "127.0.0.1"}, containers...), ",")
+	return map[string]string{
+		"HTTP_PROXY": url, "HTTPS_PROXY": url, "http_proxy": url, "https_proxy": url,
+		"NO_PROXY": none, "no_proxy": none,
+	}
+}
+
+func linkNet(l [2]string) string {
+	a, b := l[0], l[1]
+	if b < a {
+		a, b = b, a
+	}
+	return "link-" + a + "--" + b
+}
+
+func with(labels map[string]string, k, v string) map[string]string {
+	out := maps.Clone(labels)
+	out[k] = v
+	return out
+}
+
+func dedupe(s []string) []string {
+	out := s[:0]
+	for i, v := range s {
+		if i == 0 || v != s[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
