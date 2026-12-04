@@ -27,7 +27,11 @@ holt open        # http://myapp.localhost, or http://feat-x.myapp.localhost in a
 holt exec -- sh -c 'bin/rails server -p $PORT'
 holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
+holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
 ```
+
+`--instance <name>` makes `down`, `destroy`, `status`, `env`, `exec` and `open`
+act on any instance, including one whose checkout was deleted.
 
 Load the env into every shell in the checkout with `mise.toml`:
 

@@ -196,12 +196,12 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 }
 
 // Down stops services and keeps their data.
-func (o Orchestrator) Down(ctx context.Context, dir string) (*registry.Instance, error) {
-	inst, err := Find(dir)
+func (o Orchestrator) Down(ctx context.Context, t Target) (*registry.Instance, error) {
+	inst, err := Find(t)
 	if err != nil {
 		return nil, err
 	}
-	if err := runHook(dir, inst, "before_down"); err != nil {
+	if err := runHook(inst, "before_down"); err != nil {
 		return nil, err
 	}
 	if err := o.Driver.Down(ctx, inst); err != nil {
@@ -212,12 +212,12 @@ func (o Orchestrator) Down(ctx context.Context, dir string) (*registry.Instance,
 }
 
 // Destroy stops services, deletes their data, and forgets the instance.
-func (o Orchestrator) Destroy(ctx context.Context, dir string) (*registry.Instance, error) {
-	inst, err := Find(dir)
+func (o Orchestrator) Destroy(ctx context.Context, t Target) (*registry.Instance, error) {
+	inst, err := Find(t)
 	if err != nil {
 		return nil, err
 	}
-	if err := runHook(dir, inst, "before_destroy"); err != nil {
+	if err := runHook(inst, "before_destroy"); err != nil {
 		return nil, err
 	}
 	if err := o.Driver.Destroy(ctx, inst); err != nil {
@@ -234,8 +234,8 @@ func (o Orchestrator) Destroy(ctx context.Context, dir string) (*registry.Instan
 	})
 }
 
-func (o Orchestrator) Status(ctx context.Context, dir string) (*registry.Instance, []driver.ServiceStatus, error) {
-	inst, err := Find(dir)
+func (o Orchestrator) Status(ctx context.Context, t Target) (*registry.Instance, []driver.ServiceStatus, error) {
+	inst, err := Find(t)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -244,23 +244,27 @@ func (o Orchestrator) Status(ctx context.Context, dir string) (*registry.Instanc
 }
 
 // Env renders the env of the instance as recorded, not as holt.yml now says.
-func Env(dir string) (*registry.Instance, []envgen.Var, error) {
-	inst, err := Find(dir)
+func Env(t Target) (*registry.Instance, []envgen.Var, error) {
+	inst, err := Find(t)
 	if err != nil {
 		return nil, nil, err
 	}
+	vars, err := envOf(inst)
+	return inst, vars, err
+}
+
+func envOf(inst *registry.Instance) ([]envgen.Var, error) {
 	svcs, err := catalog.Resolve(inst.Services)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var preset catalog.Preset
 	if inst.Preset != "" {
 		if preset, err = catalog.GetPreset(inst.Preset); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	vars, err := envgen.Build(inst, svcs, preset)
-	return inst, vars, err
+	return envgen.Build(inst, svcs, preset)
 }
 
 // Process is the command of a preset process, such as web.
@@ -276,27 +280,39 @@ func Process(dir, name string) (string, error) {
 	return p.Cmd, nil
 }
 
-// runHook runs a stop-side hook. A checkout whose holt.yml no longer parses
-// can still be stopped, so a failed resolve skips the hook.
-func runHook(dir string, inst *registry.Instance, name string) error {
-	plan, err := Resolve(dir)
+// runHook runs a stop-side hook. A checkout that is gone, or whose holt.yml no
+// longer parses, can still be stopped, so a failed resolve skips the hook.
+func runHook(inst *registry.Instance, name string) error {
+	plan, err := Resolve(inst.Root)
 	if err != nil || len(plan.Hooks[name]) == 0 {
 		return nil
 	}
-	_, vars, err := Env(dir)
+	vars, err := envOf(inst)
 	if err != nil {
 		return err
 	}
 	return hooks.Run(name, inst.Root, plan.Hooks[name], vars)
 }
 
-// Find is the instance whose checkout contains dir.
-func Find(dir string) (*registry.Instance, error) {
-	id, err := gitwt.Identify(dir)
+// Target names an instance: by name when Instance is set, else the one whose
+// checkout contains Dir.
+type Target struct {
+	Dir      string
+	Instance string
+}
+
+func Find(t Target) (*registry.Instance, error) {
+	reg, err := registry.Read()
 	if err != nil {
 		return nil, err
 	}
-	reg, err := registry.Read()
+	if t.Instance != "" {
+		if inst := reg.Instances[t.Instance]; inst != nil {
+			return inst, nil
+		}
+		return nil, fmt.Errorf("no instance %q: holt ls lists them", t.Instance)
+	}
+	id, err := gitwt.Identify(t.Dir)
 	if err != nil {
 		return nil, err
 	}

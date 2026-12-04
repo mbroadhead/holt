@@ -58,7 +58,7 @@ func (r Router) Ensure(ctx context.Context) error {
 	}
 	port := 0
 	for _, p := range []int{80, 8080} {
-		if usable(p) {
+		if Usable(p) {
 			port = p
 			break
 		}
@@ -215,9 +215,9 @@ func caddyRoutes(rs []router.Route) []any {
 	})
 }
 
-// usable: the router can bind port on every address, and nothing already
+// Usable: the router can bind port on every address, and nothing already
 // answers on loopback there (a specific bind can sit beside a wildcard one).
-func usable(port int) bool {
+func Usable(port int) bool {
 	l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return false
@@ -287,3 +287,6 @@ func call(ctx context.Context, method, path string, body []byte) ([]byte, error)
 	}
 	return out, nil
 }
+
+// Port is the port holt's router listens on; router.ErrDown when it is not running.
+func Port(ctx context.Context) (int, error) { return listen(ctx) }

@@ -47,7 +47,7 @@ func TestRailsPresetIsDetected(t *testing.T) {
 	if string(log) != "created\n" {
 		t.Fatalf("after_create should run once, log: %q", log)
 	}
-	_, vars, err := Env(dir)
+	_, vars, err := Env(Target{Dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

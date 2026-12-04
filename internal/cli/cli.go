@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbroadhead/holt/internal/doctor"
 	"github.com/mbroadhead/holt/internal/driver/compose"
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/orchestrator"
@@ -39,11 +40,16 @@ func Root() *cobra.Command {
 		SilenceErrors: true,
 	}
 
+	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
+
 	root.AddCommand(&cobra.Command{
 		Use:   "up",
 		Short: "Start this checkout's services and write .holt/env",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if instanceFlag != "" {
+				return fmt.Errorf("up works on the current checkout; cd into it instead of --instance")
+			}
 			inst, _, err := o.Up(cmd.Context(), cwd())
 			if err != nil {
 				return err
@@ -61,7 +67,7 @@ func Root() *cobra.Command {
 		Short: "Stop this checkout's services; data is kept",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inst, err := o.Down(cmd.Context(), cwd())
+			inst, err := o.Down(cmd.Context(), target())
 			if err != nil {
 				return err
 			}
@@ -76,14 +82,14 @@ func Root() *cobra.Command {
 		Short: "Stop this checkout's services, delete their data, release ports",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inst, err := orchestrator.Find(cwd())
+			inst, err := orchestrator.Find(target())
 			if err != nil {
 				return err
 			}
 			if !yes && !confirm(fmt.Sprintf("Delete all data of %s?", inst.Name)) {
 				return fmt.Errorf("not destroyed")
 			}
-			if _, err := o.Destroy(cmd.Context(), cwd()); err != nil {
+			if _, err := o.Destroy(cmd.Context(), target()); err != nil {
 				return err
 			}
 			fmt.Printf("%s destroyed\n", inst.Name)
@@ -99,7 +105,7 @@ func Root() *cobra.Command {
 		Short: "This checkout's instance: services, ports, health",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inst, sts, err := o.Status(cmd.Context(), cwd())
+			inst, sts, err := o.Status(cmd.Context(), target())
 			if err != nil {
 				return err
 			}
@@ -161,7 +167,7 @@ func Root() *cobra.Command {
 		Short: "Print this checkout's env",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, vars, err := orchestrator.Env(cwd())
+			_, vars, err := orchestrator.Env(target())
 			if err != nil {
 				return err
 			}
@@ -181,7 +187,7 @@ func Root() *cobra.Command {
 		Short: "Run a command with this checkout's env",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, vars, err := orchestrator.Env(cwd())
+			_, vars, err := orchestrator.Env(target())
 			if err != nil {
 				return err
 			}
@@ -202,11 +208,14 @@ func Root() *cobra.Command {
 			if len(args) == 1 {
 				name = args[0]
 			}
+			if instanceFlag != "" {
+				return fmt.Errorf("run works on the current checkout; cd into it instead of --instance")
+			}
 			line, err := orchestrator.Process(cwd(), name)
 			if err != nil {
 				return err
 			}
-			_, vars, err := orchestrator.Env(cwd())
+			_, vars, err := orchestrator.Env(target())
 			if err != nil {
 				return err
 			}
@@ -220,7 +229,7 @@ func Root() *cobra.Command {
 		Short: "Open this checkout's web URL in the browser",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inst, err := orchestrator.Find(cwd())
+			inst, err := orchestrator.Find(target())
 			if err != nil {
 				return err
 			}
@@ -235,6 +244,44 @@ func Root() *cobra.Command {
 			return exec.Command(opener, url).Run()
 		},
 	})
+
+	var doctorJSON bool
+	doc := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check Docker, Caddy, ports, DNS and the registry, and print fixes",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			checks := doctor.Run(cmd.Context(), cwd())
+			failed := 0
+			for _, c := range checks {
+				if c.Status == doctor.Fail {
+					failed++
+				}
+			}
+			if doctorJSON {
+				if err := printJSON(checks); err != nil {
+					return err
+				}
+			} else {
+				w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+				for _, c := range checks {
+					fmt.Fprintf(w, "%s\t%s\t%s\n", c.Status, c.Name, c.Detail)
+				}
+				w.Flush()
+				for _, c := range checks {
+					if c.Fix != "" {
+						fmt.Printf("\n%s (%s):\n  %s\n", c.Name, c.Status, strings.ReplaceAll(c.Fix, "\n", "\n  "))
+					}
+				}
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d %s failed", failed, map[bool]string{true: "check", false: "checks"}[failed == 1])
+			}
+			return nil
+		},
+	}
+	doc.Flags().BoolVar(&doctorJSON, "json", false, "print JSON")
+	root.AddCommand(doc)
 
 	rtr := &cobra.Command{Use: "router", Short: "Manage the shared Caddy router"}
 	rtr.AddCommand(&cobra.Command{
@@ -288,6 +335,13 @@ func printRoutes(cmd *cobra.Command) error {
 		fmt.Fprintf(w, "%s\t%s\n", url, h[1])
 	}
 	return w.Flush()
+}
+
+// instanceFlag is --instance: act on that instance instead of this checkout's.
+var instanceFlag string
+
+func target() orchestrator.Target {
+	return orchestrator.Target{Dir: cwd(), Instance: instanceFlag}
 }
 
 func cwd() string {

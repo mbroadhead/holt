@@ -1,0 +1,189 @@
+// Package doctor checks what holt depends on and says how to fix what is wrong.
+package doctor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
+	"github.com/mbroadhead/holt/internal/router/caddy"
+)
+
+type Status string
+
+const (
+	OK   Status = "ok"
+	Warn Status = "warn"
+	Fail Status = "fail"
+)
+
+type Check struct {
+	Name   string `json:"name"`
+	Status Status `json:"status"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// Run makes every check. dir is the current directory: a checkout adds the
+// check that its shell loads .holt/env.
+func Run(ctx context.Context, dir string) []Check {
+	checks := []Check{
+		tool("git", "git", []string{"--version"}, "install git"),
+		dockerEngine(ctx),
+		tool("docker compose", "docker", []string{"compose", "version", "--short"},
+			"install Docker Desktop or OrbStack; holt needs Compose v2 (docker compose)"),
+		tool("caddy", "caddy", []string{"version"}, "mise use -g caddy, or brew install caddy"),
+		routerCheck(ctx),
+		localhostDNS(ctx),
+	}
+	checks = append(checks, stale()...)
+	if c, ok := envLoaded(ctx, dir); ok {
+		checks = append(checks, c)
+	}
+	return checks
+}
+
+func tool(name, bin string, args []string, fix string) Check {
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return Check{name, Fail, bin + " is not on PATH", fix}
+	}
+	out, err := exec.Command(path, args...).CombinedOutput()
+	if err != nil {
+		return Check{name, Fail, strings.TrimSpace(string(out)), fix}
+	}
+	return Check{name, OK, firstLine(string(out)), ""}
+}
+
+func dockerEngine(ctx context.Context) Check {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}} ({{.Server.Platform.Name}})").CombinedOutput()
+	if err != nil {
+		return Check{"docker engine", Fail, firstLine(string(out)), "start Docker Desktop or OrbStack"}
+	}
+	return Check{"docker engine", OK, strings.TrimSpace(string(out)), ""}
+}
+
+func routerCheck(ctx context.Context) Check {
+	port, err := caddy.Port(ctx)
+	switch {
+	case err == nil && port == 80:
+		return Check{"router", OK, "running on port 80", ""}
+	case err == nil:
+		return Check{"router", Warn, fmt.Sprintf("running on port %d, so URLs carry :%d", port, port),
+			"free port 80, then holt router down && holt router up"}
+	case !errors.Is(err, router.ErrDown):
+		return Check{"router", Fail, err.Error(), "stop the program on " + caddy.Admin + "; holt needs that admin port"}
+	case caddy.Usable(80):
+		return Check{"router", OK, "not running; port 80 is free for it", ""}
+	case caddy.Usable(8080):
+		return Check{"router", Warn, "not running; port 80 is not usable, so it would use 8080", port80Fix()}
+	default:
+		return Check{"router", Fail, "not running; ports 80 and 8080 are both unusable", port80Fix()}
+	}
+}
+
+func port80Fix() string {
+	if runtime.GOOS == "linux" {
+		return "sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80 (persist it in /etc/sysctl.d), or free port 80"
+	}
+	return "free port 80: lsof -nP -iTCP:80 -sTCP:LISTEN shows what holds it"
+}
+
+// localhostDNS checks that a two-level *.localhost name, as a worktree's
+// host is, resolves to loopback through the system resolver.
+func localhostDNS(ctx context.Context) Check {
+	const name = "holt-doctor.check.localhost"
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(ctx, name)
+	if err != nil {
+		return Check{"*.localhost DNS", Fail, err.Error(),
+			"browsers still resolve *.localhost; for command-line tools add 127.0.0.1 lines to /etc/hosts per host, or use a resolver that answers *.localhost (systemd-resolved does)"}
+	}
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip == nil || !ip.IsLoopback() {
+			return Check{"*.localhost DNS", Fail, name + " resolves to " + a + ", not loopback",
+				"remove the DNS entry or search domain that answers *.localhost"}
+		}
+	}
+	return Check{"*.localhost DNS", OK, name + " -> " + strings.Join(addrs, ", "), ""}
+}
+
+// stale finds registry entries whose checkout directory is gone.
+func stale() []Check {
+	reg, err := registry.Read()
+	if err != nil {
+		return []Check{{"registry", Fail, err.Error(), "check " + registry.StateDir()}}
+	}
+	gone := Gone(reg)
+	if len(gone) == 0 {
+		return []Check{{"registry", OK, fmt.Sprintf("%d instances, none stale", len(reg.Instances)), ""}}
+	}
+	var out []Check
+	for _, inst := range gone {
+		out = append(out, Check{"registry", Warn,
+			fmt.Sprintf("%s: checkout %s is gone, but its ports and data are kept", inst.Name, inst.Root),
+			fmt.Sprintf("holt destroy --instance %s", inst.Name)})
+	}
+	return out
+}
+
+// Gone lists instances whose checkout directory no longer exists, by name.
+func Gone(reg *registry.Registry) []*registry.Instance {
+	var gone []*registry.Instance
+	for _, inst := range reg.Instances {
+		if _, err := os.Stat(inst.Root); errors.Is(err, os.ErrNotExist) {
+			gone = append(gone, inst)
+		}
+	}
+	sort.Slice(gone, func(i, j int) bool { return gone[i].Name < gone[j].Name })
+	return gone
+}
+
+// envLoaded checks, inside an instance's checkout, that mise loads .holt/env,
+// so every shell and agent there sees the instance's env without holt exec.
+func envLoaded(ctx context.Context, dir string) (Check, bool) {
+	reg, err := registry.Read()
+	if err != nil {
+		return Check{}, false
+	}
+	var inst *registry.Instance
+	for _, i := range reg.Instances {
+		if dir == i.Root || strings.HasPrefix(dir, i.Root+string(os.PathSeparator)) {
+			inst = i
+		}
+	}
+	if inst == nil {
+		return Check{}, false
+	}
+	const fix = "add to mise.toml (or mise.local.toml):\n  [env]\n  _.file = \".holt/env\""
+	if _, err := exec.LookPath("mise"); err != nil {
+		return Check{"env loading", Warn, "mise is not on PATH; use holt exec or holt env", fix}, true
+	}
+	cmd := exec.CommandContext(ctx, "mise", "env", "--json")
+	cmd.Dir = inst.Root
+	out, err := cmd.Output()
+	if err != nil || !strings.Contains(string(out), `"HOLT_INSTANCE": "`+inst.Name+`"`) {
+		return Check{"env loading", Warn, "mise does not load .holt/env in " + inst.Root, fix}, true
+	}
+	return Check{"env loading", OK, "mise loads .holt/env for " + inst.Name, ""}, true
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}

@@ -113,10 +113,10 @@ func TestTwoWorktreesGetSeparateInstances(t *testing.T) {
 		}
 	}
 
-	if _, err := o.Destroy(ctx, wt); err != nil {
+	if _, err := o.Destroy(ctx, Target{Dir: wt}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Find(wt); err != ErrNoInstance {
+	if _, err := Find(Target{Dir: wt}); err != ErrNoInstance {
 		t.Fatalf("after destroy: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(wt, ".holt")); !os.IsNotExist(err) {
@@ -169,6 +169,25 @@ func TestUnknownVersionIsRejected(t *testing.T) {
 	main, _ := setup(t)
 	os.WriteFile(filepath.Join(main, "holt.local.yml"), []byte("services:\n  postgres: { version: \"9\" }\n"), 0o644)
 	if _, err := Resolve(main); err == nil || !strings.Contains(err.Error(), "postgres version") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDestroyByNameAfterTheWorktreeIsDeleted(t *testing.T) {
+	_, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	if _, _, err := o.Up(context.Background(), wt); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(wt)
+	if _, err := o.Destroy(context.Background(), Target{Instance: "myapp-feat-x"}); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := registry.Read()
+	if len(reg.Instances) != 0 {
+		t.Fatalf("left %v", reg.Instances)
+	}
+	if _, err := Find(Target{Instance: "nope"}); err == nil || !strings.Contains(err.Error(), "holt ls") {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -51,7 +51,7 @@ func TestUpRoutesEachWorktreeByHost(t *testing.T) {
 	if !strings.Contains(string(env), "HOLT_HOST=feat-x.myapp.localhost") {
 		t.Fatalf("env:\n%s", env)
 	}
-	if _, err := o.Down(ctx, wt); err != nil {
+	if _, err := o.Down(ctx, Target{Dir: wt}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := rt.routes["holt-myapp-feat-x-web"]; ok || len(rt.routes) != 1 {
