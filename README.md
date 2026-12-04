@@ -55,3 +55,42 @@ port 80, or 8080 when 80 is taken, and answers loopback clients only.
 from the registry.
 
 State lives in `~/.local/state/holt` (`$HOLT_STATE_DIR` overrides it).
+
+## Workspaces
+
+A workspace is one environment spanning several repos, declared outside all of
+them in `~/.config/holt/workspaces/<name>.yml`. `holt up` in a checkout of any
+member brings up the whole workspace for that branch: `<name>` for main
+checkouts, `<name>-<branch>` for a worktree, each with its own services,
+ports and hostnames (`<member>.<name>.localhost`,
+`<member>.<branch>.<name>.localhost`).
+
+```yaml
+name: shop
+members:
+  web:                       # runs on the host, like a project of its own
+    path: ~/src/shop-web     # its main checkout
+    env:
+      API_URL: "{{ .Members.api.URL }}"
+  api:                       # built from its checkout and run by compose
+    path: ~/src/shop-api
+    compose:
+      build: docker
+      port: 8000
+      env:
+        DB_HOST: "{{ .Services.postgres.Internal }}"   # postgres:5432
+        WEB: "{{ .Members.web.Internal }}"              # host.docker.internal:<port>
+services:
+  postgres: { version: "16" }
+bootstrap:                   # after services are up, before after_create
+  - name: load-fixtures
+    in: api
+    run: ./bin/load-fixtures
+    once: true               # or done_when: <shell test>
+```
+
+Other members run from a worktree on the same branch when one exists, else
+from their main checkout. `holt env|exec|run --member api` act on another
+member of the instance; `holt ws ls` lists workspaces, instances and URLs.
+`workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
+`workspace: none` opts out.

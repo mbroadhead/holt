@@ -20,6 +20,7 @@ type Manifest struct {
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
+	Workspace string                 `yaml:"workspace"` // picks one when the repo is in several; "none" opts out
 }
 
 // Seed is how a new instance's databases start: prepare (empty, left to
@@ -59,6 +60,9 @@ func Load(root string) (Manifest, error) {
 			m.Hooks[k] = v
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
+		if part.Workspace != "" {
+			m.Workspace = part.Workspace
+		}
 		if part.Seed.Strategy != "" {
 			m.Seed.Strategy = part.Seed.Strategy
 		}

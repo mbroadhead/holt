@@ -33,7 +33,7 @@ func file(inst *registry.Instance) string {
 }
 
 // Render builds the compose file. Ports bind to loopback only.
-func Render(inst *registry.Instance, svcs []catalog.Resolved) ([]byte, error) {
+func Render(inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) ([]byte, error) {
 	labels := map[string]string{
 		"dev.holt.project":  inst.Project,
 		"dev.holt.instance": inst.Name,
@@ -76,6 +76,39 @@ func Render(inst *registry.Instance, svcs []catalog.Resolved) ([]byte, error) {
 		}
 		services[s.Name] = svc
 	}
+	for _, a := range apps {
+		build := map[string]any{"context": a.Context}
+		if a.Dockerfile != "" {
+			build["dockerfile"] = a.Dockerfile
+		}
+		appLabels := map[string]string{"dev.holt.service": a.Name}
+		for k, v := range labels {
+			appLabels[k] = v
+		}
+		app := map[string]any{
+			"build":  build,
+			"ports":  []string{fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[a.Name], a.Port)},
+			"labels": appLabels,
+			// Host processes of the workspace, from inside the container.
+			"extra_hosts": []string{"host.docker.internal:host-gateway"},
+		}
+		if len(a.Env) > 0 {
+			app["environment"] = a.Env
+		}
+		// Apps start once the services they may need are healthy.
+		deps := map[string]any{}
+		for _, s := range svcs {
+			cond := "service_started"
+			if s.Health != "" {
+				cond = "service_healthy"
+			}
+			deps[s.Name] = map[string]string{"condition": cond}
+		}
+		if len(deps) > 0 {
+			app["depends_on"] = deps
+		}
+		services[a.Name] = app
+	}
 	doc := map[string]any{"name": Project(inst), "services": services}
 	if len(volumes) > 0 {
 		doc["volumes"] = volumes
@@ -83,8 +116,8 @@ func Render(inst *registry.Instance, svcs []catalog.Resolved) ([]byte, error) {
 	return yaml.Marshal(doc)
 }
 
-func (Driver) Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved) error {
-	data, err := Render(inst, svcs)
+func (Driver) Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) error {
+	data, err := Render(inst, svcs, apps)
 	if err != nil {
 		return err
 	}
@@ -94,7 +127,7 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Re
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {
 		return err
 	}
-	return run(ctx, inst, "up", "-d", "--wait", "--remove-orphans")
+	return run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans")
 }
 
 // Down stops and removes containers; named volumes, and so data, stay.

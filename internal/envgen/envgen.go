@@ -24,7 +24,10 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		{"HOLT_INSTANCE", inst.Name},
 		{"HOLT_PROJECT", inst.Project},
 		{"HOLT_HOST", router.Host(inst)},
-		{"PORT", fmt.Sprint(inst.Ports["web"])},
+		{"PORT", fmt.Sprint(inst.Ports[inst.Self()])},
+	}
+	if inst.Workspace != "" {
+		out = append(out, Var{"HOLT_WORKSPACE", inst.Workspace}, Var{"HOLT_MEMBER", inst.Member})
 	}
 	for _, s := range svcs {
 		add, err := render(s.Name, s.Env, preset.EnvDrop, vars(inst, inst.Ports[s.Name], s.Version))
@@ -33,12 +36,61 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		}
 		out = append(out, add...)
 	}
-	add, err := render("preset "+preset.Name, preset.Env, nil, vars(inst, inst.Ports["web"], ""))
-	return append(out, add...), err
+	add, err := render("preset "+preset.Name, preset.Env, nil, vars(inst, inst.Ports[inst.Self()], ""))
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, add...)
+	if inst.Member != "" {
+		v := Data(inst, svcs)
+		v.Port = inst.Ports[inst.Member]
+		add, err = render("member "+inst.Member, inst.Members[inst.Member].Env, nil, v)
+		out = append(out, add...)
+	}
+	return out, err
 }
 
 func vars(inst *registry.Instance, port int, version string) catalog.Vars {
 	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Host: router.Host(inst)}
+}
+
+// Data is what workspace templates see: every service and member of the
+// instance, reachable from the host and from inside its containers.
+func Data(inst *registry.Instance, svcs []catalog.Resolved) catalog.Vars {
+	v := vars(inst, 0, "")
+	v.Services = map[string]catalog.Endpoint{}
+	for _, s := range svcs {
+		p := inst.Ports[s.Name]
+		v.Services[s.Name] = catalog.Endpoint{
+			Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p),
+			Internal: fmt.Sprintf("%s:%d", s.Name, s.Compose.ContainerPort),
+		}
+	}
+	v.Members = map[string]catalog.Endpoint{}
+	for name, m := range inst.Members {
+		p := inst.Ports[name]
+		e := catalog.Endpoint{Port: p, Host: inst.Hosts[name], URL: fmt.Sprintf("http://127.0.0.1:%d", p),
+			// A host process, as seen from a container.
+			Internal: fmt.Sprintf("host.docker.internal:%d", p)}
+		if m.AppPort != 0 {
+			e.Internal = fmt.Sprintf("%s:%d", name, m.AppPort)
+		}
+		v.Members[name] = e
+	}
+	return v
+}
+
+// Render fills a set of templates with v, for compose apps' env.
+func Render(owner string, env map[string]string, v catalog.Vars) (map[string]string, error) {
+	list, err := render(owner, env, nil, v)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, kv := range list {
+		out[kv.Key] = kv.Value
+	}
+	return out, nil
 }
 
 func render(owner string, env map[string]string, drop []string, v catalog.Vars) ([]Var, error) {

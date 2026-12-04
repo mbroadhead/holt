@@ -20,6 +20,7 @@ type fakeDriver struct {
 	owned     []string // what Instances reports
 	destroyed []string
 	clones    []string // from>to
+	apps      []driver.App
 }
 
 func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instance) ([]string, error) {
@@ -31,11 +32,15 @@ func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instan
 }
 
 func (*fakeDriver) Name() string { return "fake" }
-func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, svcs []catalog.Resolved) error {
+func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []driver.App) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {
 		f.ups[inst.Name] = append(f.ups[inst.Name], s.Name+":"+s.Version)
+	}
+	for _, a := range apps {
+		f.ups[inst.Name] = append(f.ups[inst.Name], "app:"+a.Name)
+		f.apps = append(f.apps, a)
 	}
 	return nil
 }
@@ -64,6 +69,7 @@ func git(t *testing.T, dir string, args ...string) {
 func setup(t *testing.T) (main, wt string) {
 	t.Helper()
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	t.Setenv("HOLT_CONFIG_DIR", t.TempDir()) // no workspaces unless a test writes one
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	main = filepath.Join(base, "myapp")
 	wt = filepath.Join(base, "myapp-feat")

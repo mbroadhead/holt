@@ -23,6 +23,7 @@ import (
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
 	"github.com/mbroadhead/holt/internal/router/caddy"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 func Root() *cobra.Command {
@@ -42,6 +43,7 @@ func Root() *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
+	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")
 
 	root.AddCommand(&cobra.Command{
 		Use:   "up",
@@ -192,6 +194,15 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if memberFlag != "" {
+				dir, err := orchestrator.Dir(target())
+				if err != nil {
+					return err
+				}
+				if err := os.Chdir(dir); err != nil {
+					return err
+				}
+			}
 			path, err := exec.LookPath(args[0])
 			if err != nil {
 				return err
@@ -212,11 +223,19 @@ func Root() *cobra.Command {
 			if instanceFlag != "" {
 				return fmt.Errorf("run works on the current checkout; cd into it instead of --instance")
 			}
-			line, err := orchestrator.Process(cwd(), name)
+			t := target() // before any chdir, so it names this checkout's instance
+			_, vars, err := orchestrator.Env(t)
 			if err != nil {
 				return err
 			}
-			_, vars, err := orchestrator.Env(target())
+			dir, err := orchestrator.Dir(t)
+			if err != nil {
+				return err
+			}
+			if err := os.Chdir(dir); err != nil {
+				return err
+			}
+			line, err := orchestrator.Process(dir, name)
 			if err != nil {
 				return err
 			}
@@ -379,6 +398,68 @@ func Root() *cobra.Command {
 	prune.Flags().BoolVar(&pruneJSON, "json", false, "print JSON")
 	root.AddCommand(prune)
 
+	ws := &cobra.Command{Use: "ws", Short: "Workspaces: environments that span several repos"}
+	ws.AddCommand(&cobra.Command{
+		Use:   "ls",
+		Short: "Every workspace, its members, and its instances with their URLs",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			all, err := workspace.All()
+			if err != nil {
+				return err
+			}
+			if len(all) == 0 {
+				fmt.Printf("no workspaces in %s\n", workspace.Dir())
+				return nil
+			}
+			reg, err := registry.Read()
+			if err != nil {
+				return err
+			}
+			for i, w := range all {
+				if i > 0 {
+					fmt.Println()
+				}
+				fmt.Printf("%s  (%s)\n", w.Name, w.File)
+				tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+				names := make([]string, 0, len(w.Members))
+				for n := range w.Members {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				for _, n := range names {
+					kind := "host"
+					if w.Members[n].Compose != nil {
+						kind = "compose"
+					}
+					fmt.Fprintf(tw, "  member\t%s\t%s\t%s\n", n, kind, w.Members[n].Path)
+				}
+				var insts []string
+				for name, inst := range reg.Instances {
+					if inst.Workspace == w.Name {
+						insts = append(insts, name)
+					}
+				}
+				sort.Strings(insts)
+				for _, name := range insts {
+					inst := reg.Instances[name]
+					fmt.Fprintf(tw, "  instance\t%s\t%s\t%s\n", name, inst.State, inst.Root)
+					if inst.State != "up" {
+						continue
+					}
+					for _, n := range names {
+						if url, err := rt.URL(cmd.Context(), inst.Hosts[n]); err == nil {
+							fmt.Fprintf(tw, "  \t  %s\t%s\t127.0.0.1:%d\n", n, url, inst.Ports[n])
+						}
+					}
+				}
+				tw.Flush()
+			}
+			return nil
+		},
+	})
+	root.AddCommand(ws)
+
 	var doctorJSON bool
 	doc := &cobra.Command{
 		Use:   "doctor",
@@ -472,10 +553,10 @@ func printRoutes(cmd *cobra.Command) error {
 }
 
 // instanceFlag is --instance: act on that instance instead of this checkout's.
-var instanceFlag string
+var instanceFlag, memberFlag string
 
 func target() orchestrator.Target {
-	return orchestrator.Target{Dir: cwd(), Instance: instanceFlag}
+	return orchestrator.Target{Dir: cwd(), Instance: instanceFlag, Member: memberFlag}
 }
 
 func cwd() string {

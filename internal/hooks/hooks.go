@@ -23,3 +23,11 @@ func Run(name, dir string, cmds []string, vars []envgen.Var) error {
 	}
 	return nil
 }
+
+// Check runs a shell test in dir with vars and reports whether it exited 0.
+func Check(dir, test string, vars []envgen.Var) bool {
+	cmd := exec.Command("sh", "-c", test)
+	cmd.Dir = dir
+	cmd.Env = envgen.Environ(vars)
+	return cmd.Run() == nil
+}

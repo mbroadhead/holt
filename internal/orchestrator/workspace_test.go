@@ -1,0 +1,214 @@
+package orchestrator
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
+)
+
+// repo makes a git repo with one commit at dir.
+func repo(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
+	git(t, dir, "init", "-q", "-b", "main")
+	for name, body := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-qm", "init")
+}
+
+func shop(t *testing.T) (web, api string) {
+	t.Helper()
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	web, api = filepath.Join(base, "shop-web"), filepath.Join(base, "shop-api")
+	repo(t, web, map[string]string{"README": "web"})
+	repo(t, api, map[string]string{"docker/Dockerfile": "FROM scratch\n"})
+	os.MkdirAll(filepath.Join(cfg, "workspaces"), 0o755)
+	os.WriteFile(filepath.Join(cfg, "workspaces", "shop.yml"), []byte(fmt.Sprintf(`name: shop
+members:
+  web:
+    path: %s
+    env:
+      API_URL: "{{ .Members.api.URL }}"
+  api:
+    path: %s
+    compose:
+      build: docker
+      port: 80
+      env:
+        DB: "{{ .Services.postgres.Internal }}"
+        WEB: "{{ .Members.web.Internal }}"
+services:
+  postgres: {}
+bootstrap:
+  - name: seed
+    in: api
+    run: echo seeded >> seeded.log
+    once: true
+  - name: marker
+    run: touch marker
+    done_when: test -f marker
+`, web, api)), 0o644)
+	return web, api
+}
+
+func envMap(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, ".holt", "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		m[k] = v
+	}
+	return m
+}
+
+func TestWorkspaceInstance(t *testing.T) {
+	web, api := shop(t)
+	f := &fakeDriver{ups: map[string][]string{}}
+	rt := &fakeRouter{routes: map[string]router.Route{}}
+	o := Orchestrator{Driver: f, Router: rt}
+	ctx := context.Background()
+
+	inst, _, err := o.Up(ctx, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Name != "shop" || inst.Workspace != "shop" || inst.Member != "web" {
+		t.Fatalf("instance %+v", inst)
+	}
+	p := inst.Ports
+	if p["web"] == 0 || p["api"] == 0 || p["postgres"] == 0 || p["web"] == p["api"] || p["api"] == p["postgres"] {
+		t.Fatalf("ports %v", p)
+	}
+	env := envMap(t, web)
+	want := map[string]string{
+		"HOLT_WORKSPACE": "shop", "HOLT_MEMBER": "web", "HOLT_HOST": "web.shop.localhost",
+		"PORT":    fmt.Sprint(p["web"]),
+		"API_URL": fmt.Sprintf("http://127.0.0.1:%d", p["api"]),
+		"PGPORT":  fmt.Sprint(p["postgres"]),
+	}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s=%q, want %q", k, env[k], v)
+		}
+	}
+	if len(f.apps) != 1 || f.apps[0].Name != "api" || f.apps[0].Context != filepath.Join(api, "docker") ||
+		f.apps[0].Env["DB"] != "postgres:5432" || f.apps[0].Env["WEB"] != fmt.Sprintf("host.docker.internal:%d", p["web"]) {
+		t.Fatalf("apps %+v", f.apps)
+	}
+	if rt.routes["holt-shop-web"].Host != "web.shop.localhost" || rt.routes["holt-shop-api"].Host != "api.shop.localhost" {
+		t.Fatalf("routes %+v", rt.routes)
+	}
+
+	// Bootstrap: once runs one time, done_when skips.
+	if _, _, err := o.Up(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(api, "seeded.log")); string(log) != "seeded\n" {
+		t.Fatalf("seed log %q", log)
+	}
+	if _, err := os.Stat(filepath.Join(web, "marker")); err != nil {
+		t.Fatal("marker step did not run in the checkout")
+	}
+
+	// Another member's env, from this instance.
+	_, vars, err := Env(Target{Dir: web, Member: "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, v := range vars {
+		got[v.Key] = v.Value
+	}
+	if got["PORT"] != fmt.Sprint(p["api"]) || got["HOLT_HOST"] != "api.shop.localhost" || got["HOLT_MEMBER"] != "api" {
+		t.Fatalf("api env %v", got)
+	}
+	if dir, err := Dir(Target{Dir: web, Member: "api"}); err != nil || dir != api {
+		t.Fatalf("api dir %s %v", dir, err)
+	}
+
+	// A worktree of web is its own instance; api follows the branch when it has one.
+	wt := web + "-feat"
+	git(t, web, "worktree", "add", "-q", "-b", "feat", wt)
+	apiWt := api + "-feat"
+	git(t, api, "worktree", "add", "-q", "-b", "feat", apiWt)
+	feat, _, err := o.Up(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feat.Name != "shop-feat" || feat.Members["api"].Checkout != apiWt || feat.Hosts["web"] != "web.feat.shop.localhost" {
+		t.Fatalf("feat %+v", feat)
+	}
+	for k, v := range feat.Ports {
+		for k2, v2 := range p {
+			if v == v2 {
+				t.Fatalf("feat %s shares port %d with main %s", k, v, k2)
+			}
+		}
+	}
+	if log, _ := os.ReadFile(filepath.Join(apiWt, "seeded.log")); string(log) != "seeded\n" {
+		t.Fatalf("feat seed log %q", log)
+	}
+
+	if _, err := o.Down(ctx, Target{Dir: wt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rt.routes["holt-shop-feat-api"]; ok {
+		t.Fatal("down left the api route")
+	}
+	reg, _ := registry.Read()
+	if len(reg.Instances) != 2 {
+		t.Fatalf("instances %v", reg.Instances)
+	}
+}
+
+func TestRepoInTwoWorkspaces(t *testing.T) {
+	web, _ := shop(t)
+	cfg := os.Getenv("HOLT_CONFIG_DIR")
+	os.WriteFile(filepath.Join(cfg, "workspaces", "other.yml"),
+		[]byte(fmt.Sprintf("name: other\nmembers:\n  site:\n    path: %s\n", web)), 0o644)
+	if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), "several workspaces") {
+		t.Fatalf("got %v", err)
+	}
+	os.WriteFile(filepath.Join(web, "holt.local.yml"), []byte("workspace: other\n"), 0o644)
+	plan, err := Resolve(web)
+	if err != nil || plan.Workspace.Name != "other" || plan.Member != "site" {
+		t.Fatalf("plan %+v %v", plan.Workspace, err)
+	}
+	os.WriteFile(filepath.Join(web, "holt.local.yml"), []byte("workspace: none\n"), 0o644)
+	if plan, err := Resolve(web); err != nil || plan.Workspace != nil {
+		t.Fatalf("none: %+v %v", plan.Workspace, err)
+	}
+}
+
+func TestWorkspaceFileErrors(t *testing.T) {
+	web, _ := shop(t)
+	cfg := os.Getenv("HOLT_CONFIG_DIR")
+	for body, want := range map[string]string{
+		"name: wrong\nmembers:\n  a: { path: /tmp }\n":                        "must be \"bad\"",
+		"name: bad\nmembers:\n  a: { path: /tmp }\nservices:\n  a: {}\n":      "both a member and a service",
+		"name: bad\nmembers:\n  a: { path: /tmp, compose: { build: . } }\n":   "compose.port is required",
+		"name: bad\nmembers:\n  a: { path: /tmp }\nbootstrap:\n  - name: x\n": "name and run are required",
+		"name: bad\nmembers:\n  a: { path: /tmp, colour: red }\n":             "colour",
+	} {
+		os.WriteFile(filepath.Join(cfg, "workspaces", "bad.yml"), []byte(body), 0o644)
+		if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+}

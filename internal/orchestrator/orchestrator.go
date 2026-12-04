@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
@@ -21,6 +22,7 @@ import (
 	"github.com/mbroadhead/holt/internal/ports"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 var ErrNoInstance = errors.New("no holt instance for this checkout: run holt up first")
@@ -40,6 +42,12 @@ type Plan struct {
 	Hooks    map[string][]string
 	Links    []string // link_files globs, preset's then the manifest's
 	Seed     manifest.Seed
+
+	// Set when the checkout's repo is a workspace member.
+	Workspace *workspace.Workspace
+	Member    string
+	Members   map[string]registry.Member
+	Hosts     map[string]string
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -101,7 +109,41 @@ func Resolve(dir string) (Plan, error) {
 	default:
 		return Plan{}, fmt.Errorf("seed strategy %q: use prepare or clone", m.Seed.Strategy)
 	}
-	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed}, nil
+	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed}
+
+	ws, member, err := workspace.For(id.CommonDir, m.Workspace)
+	if err != nil || ws == nil {
+		return plan, err
+	}
+	// The instance is the whole workspace for this branch: its services
+	// (overriding the member's versions) and every member.
+	for name, opts := range ws.Services {
+		want[name] = opts.Version
+	}
+	if plan.Services, err = catalog.Resolve(want); err != nil {
+		return Plan{}, err
+	}
+	variant := ""
+	plan.Instance = ws.Name
+	if !id.Main {
+		variant = gitwt.Slug(id.Branch)
+		plan.Instance = ws.Name + "-" + variant
+	}
+	plan.Workspace, plan.Member = ws, member
+	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
+	for name, mem := range ws.Members {
+		checkout := id.Root
+		if name != member {
+			checkout = ws.Checkout(name, id.Branch)
+		}
+		rec := registry.Member{Checkout: checkout, Env: mem.Env}
+		if mem.Compose != nil {
+			rec.AppPort = mem.Compose.Port
+		}
+		plan.Members[name] = rec
+		plan.Hosts[name] = ws.Host(name, variant)
+	}
+	return plan, nil
 }
 
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
@@ -136,6 +178,10 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		}
 		cur.Project, cur.Root, cur.Main, cur.Branch = plan.Project, plan.ID.Root, plan.ID.Main, plan.ID.Branch
 		cur.Preset = plan.Preset.Name
+		cur.Workspace, cur.Member, cur.Members, cur.Hosts = "", plan.Member, plan.Members, plan.Hosts
+		if plan.Workspace != nil {
+			cur.Workspace = plan.Workspace.Name
+		}
 		cur.Services = map[string]string{}
 		old := cur.Ports
 		cur.Ports = map[string]int{}
@@ -143,13 +189,23 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		// shortcut: the web port is never re-probed, since the app may be the one
 		// holding it; re-probe once holt exec records the app's pid.
 		keys := []string{"web"}
+		probe := map[string]bool{} // keys a container binds
+		if plan.Workspace != nil {
+			keys = nil
+			for name, m := range plan.Members {
+				keys = append(keys, name)
+				probe[name] = m.AppPort != 0
+			}
+			slices.Sort(keys)
+		}
 		for _, s := range plan.Services {
 			cur.Services[s.Name] = s.Version
 			keys = append(keys, s.Name)
+			probe[s.Name] = true
 		}
 		for _, k := range keys {
 			p := old[k]
-			if p == 0 || (k != "web" && !running[k] && !ports.Free(p)) {
+			if p == 0 || (probe[k] && !running[k] && !ports.Free(p)) {
 				if p, err = ports.Next(taken); err != nil {
 					return err
 				}
@@ -180,8 +236,12 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	if err := hooks.Run("before_up", inst.Root, plan.Hooks["before_up"], vars); err != nil {
 		return nil, nil, err
 	}
-	if len(plan.Services) > 0 {
-		if err := o.Driver.Up(ctx, &inst, plan.Services); err != nil {
+	apps, err := appsOf(plan, &inst)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(plan.Services) > 0 || len(apps) > 0 {
+		if err := o.Driver.Up(ctx, &inst, plan.Services, apps); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -196,8 +256,12 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		// Services are up either way; a missing route is a warning with its fix.
 		if err := o.Router.Ensure(ctx); err != nil {
 			warn("no route for %s: %v", inst.Name, err)
-		} else if err := o.Router.Upsert(ctx, router.WebRoute(&inst)); err != nil {
-			warn("no route for %s: %v", inst.Name, err)
+		} else {
+			for _, rt := range router.InstanceRoutes(&inst) {
+				if err := o.Router.Upsert(ctx, rt); err != nil {
+					warn("no route for %s: %v", rt.Host, err)
+				}
+			}
 		}
 	}
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
@@ -205,6 +269,11 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		if err := o.seed(ctx, plan, &inst); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := bootstrap(plan, &inst, vars); err != nil {
+		return nil, nil, err
+	}
+	if !inst.SetUp {
 		if err := hooks.Run("after_create", inst.Root, plan.Hooks["after_create"], vars); err != nil {
 			return nil, nil, err
 		}
@@ -275,22 +344,54 @@ func Env(t Target) (*registry.Instance, []envgen.Var, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	vars, err := envOf(inst)
+	vars, err := envOf(inst, t.Member)
 	return inst, vars, err
 }
 
-func envOf(inst *registry.Instance) ([]envgen.Var, error) {
+// envOf is the env of one member of the instance; "" is the checkout holt up
+// ran in. Another member gets its own port, host and env, and the preset its
+// own checkout detects.
+func envOf(inst *registry.Instance, member string) ([]envgen.Var, error) {
 	svcs, err := catalog.Resolve(inst.Services)
 	if err != nil {
 		return nil, err
 	}
 	var preset catalog.Preset
+	if member != "" && member != inst.Member {
+		m, ok := inst.Members[member]
+		if !ok {
+			return nil, fmt.Errorf("%s has no member %q", inst.Name, member)
+		}
+		other := *inst
+		other.Member = member
+		if name, err := catalog.Detect(m.Checkout); err == nil && name != "" {
+			preset, _ = catalog.GetPreset(name)
+		}
+		return envgen.Build(&other, svcs, preset)
+	}
 	if inst.Preset != "" {
 		if preset, err = catalog.GetPreset(inst.Preset); err != nil {
 			return nil, err
 		}
 	}
 	return envgen.Build(inst, svcs, preset)
+}
+
+// Dir is the checkout a target's command runs in: its member's, else the
+// instance's own.
+func Dir(t Target) (string, error) {
+	inst, err := Find(t)
+	if err != nil {
+		return "", err
+	}
+	if t.Member == "" {
+		return inst.Root, nil
+	}
+	m, ok := inst.Members[t.Member]
+	if !ok {
+		return "", fmt.Errorf("%s has no member %q", inst.Name, t.Member)
+	}
+	return m.Checkout, nil
 }
 
 // Process is the command of a preset process, such as web.
@@ -313,7 +414,7 @@ func runHook(inst *registry.Instance, name string) error {
 	if err != nil || len(plan.Hooks[name]) == 0 {
 		return nil
 	}
-	vars, err := envOf(inst)
+	vars, err := envOf(inst, "")
 	if err != nil {
 		return err
 	}
@@ -325,6 +426,7 @@ func runHook(inst *registry.Instance, name string) error {
 type Target struct {
 	Dir      string
 	Instance string
+	Member   string // a workspace member other than the checkout's own
 }
 
 func Find(t Target) (*registry.Instance, error) {
@@ -355,8 +457,13 @@ func (o Orchestrator) unroute(ctx context.Context, inst *registry.Instance) {
 	if o.Router == nil {
 		return
 	}
-	if err := o.Router.Remove(ctx, router.WebRoute(inst).ID); err != nil && !errors.Is(err, router.ErrDown) {
-		warn("route for %s not removed: %v", inst.Name, err)
+	for _, rt := range router.InstanceRoutes(inst) {
+		if err := o.Router.Remove(ctx, rt.ID); err != nil {
+			if !errors.Is(err, router.ErrDown) {
+				warn("route for %s not removed: %v", rt.Host, err)
+			}
+			return
+		}
 	}
 }
 
@@ -469,7 +576,7 @@ func (o Orchestrator) seed(ctx context.Context, plan Plan, inst *registry.Instan
 			return nil
 		}
 		for _, i := range reg.Instances {
-			if i.Project == inst.Project && i.Main {
+			if i.Main && i.Workspace == inst.Workspace && (inst.Workspace != "" || i.Project == inst.Project) {
 				from = i
 			}
 		}
@@ -492,4 +599,72 @@ func (o Orchestrator) seed(ctx context.Context, plan Plan, inst *registry.Instan
 		fmt.Fprintf(os.Stderr, "holt: cloned %s from %s\n", db, from.Name)
 	}
 	return err
+}
+
+// appsOf builds the compose apps of a workspace instance, their env
+// rendered now that ports are known.
+func appsOf(plan Plan, inst *registry.Instance) ([]driver.App, error) {
+	if plan.Workspace == nil {
+		return nil, nil
+	}
+	data := envgen.Data(inst, plan.Services)
+	var apps []driver.App
+	for name, m := range plan.Workspace.Members {
+		if m.Compose == nil {
+			continue
+		}
+		v := data
+		v.Port = inst.Ports[name]
+		env, err := envgen.Render("member "+name, m.Compose.Env, v)
+		if err != nil {
+			return nil, err
+		}
+		apps = append(apps, driver.App{
+			Name:       name,
+			Context:    filepath.Join(plan.Members[name].Checkout, m.Compose.Build),
+			Dockerfile: m.Compose.Dockerfile,
+			Port:       m.Compose.Port,
+			Env:        env,
+		})
+	}
+	slices.SortFunc(apps, func(a, b driver.App) int { return strings.Compare(a.Name, b.Name) })
+	return apps, nil
+}
+
+// bootstrap runs the workspace's steps in order, in each step's member
+// checkout with this checkout's env. A step marked once is recorded when it
+// succeeds; done_when exiting 0 skips a step.
+func bootstrap(plan Plan, inst *registry.Instance, vars []envgen.Var) error {
+	if plan.Workspace == nil {
+		return nil
+	}
+	for _, step := range plan.Workspace.Bootstrap {
+		if step.Once && inst.Done[step.Name] {
+			continue
+		}
+		dir := inst.Root
+		if step.In != "" {
+			dir = inst.Members[step.In].Checkout
+		}
+		if step.DoneWhen != "" && hooks.Check(dir, step.DoneWhen, vars) {
+			continue
+		}
+		if err := hooks.Run("bootstrap "+step.Name, dir, []string{step.Run}, vars); err != nil {
+			return err
+		}
+		if step.Once {
+			if err := registry.Update(func(r *registry.Registry) error {
+				if cur := r.Instances[inst.Name]; cur != nil {
+					if cur.Done == nil {
+						cur.Done = map[string]bool{}
+					}
+					cur.Done[step.Name] = true
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

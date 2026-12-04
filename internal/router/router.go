@@ -27,9 +27,13 @@ type Router interface {
 	URL(ctx context.Context, host string) (string, error)
 }
 
-// Host is <project>.localhost for the main checkout and
+// Host is the hostname of the checkout holt up ran in: its workspace member's,
+// else <project>.localhost for the main checkout and
 // <branch>.<project>.localhost for a worktree.
 func Host(inst *registry.Instance) string {
+	if h := inst.Hosts[inst.Self()]; h != "" {
+		return h
+	}
 	if inst.Main {
 		return inst.Project + ".localhost"
 	}
@@ -45,13 +49,29 @@ func WebRoute(inst *registry.Instance) Route {
 	}
 }
 
-// Routes are the web routes of every instance that is up: the registry, not
-// the router, is the source of truth.
+// InstanceRoutes are an instance's routes: one per workspace member, or its web route.
+func InstanceRoutes(inst *registry.Instance) []Route {
+	if len(inst.Hosts) == 0 {
+		return []Route{WebRoute(inst)}
+	}
+	var rs []Route
+	for key, host := range inst.Hosts {
+		rs = append(rs, Route{
+			ID:       "holt-" + inst.Name + "-" + key,
+			Host:     host,
+			Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports[key]),
+		})
+	}
+	return rs
+}
+
+// Routes are the routes of every instance that is up: the registry, not the
+// router, is the source of truth.
 func Routes(reg *registry.Registry) []Route {
 	var rs []Route
 	for _, inst := range reg.Instances {
 		if inst.State == "up" {
-			rs = append(rs, WebRoute(inst))
+			rs = append(rs, InstanceRoutes(inst)...)
 		}
 	}
 	return rs

@@ -28,8 +28,28 @@ type Instance struct {
 	Services map[string]string `json:"services"` // name -> version
 	Preset   string            `json:"preset,omitempty"`
 	SetUp    bool              `json:"set_up"` // after_create hooks have succeeded
-	Created  time.Time         `json:"created"`
-	Updated  time.Time         `json:"updated"`
+	// Set for a workspace instance.
+	Workspace string            `json:"workspace,omitempty"`
+	Member    string            `json:"member,omitempty"`  // the member this checkout is
+	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
+	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
+	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
+	Created   time.Time         `json:"created"`
+	Updated   time.Time         `json:"updated"`
+}
+
+type Member struct {
+	Checkout string            `json:"checkout"`
+	AppPort  int               `json:"app_port,omitempty"` // container port, for a member run by compose
+	Env      map[string]string `json:"env,omitempty"`      // templates from the workspace file
+}
+
+// Self is the port key of the checkout holt up ran in: "web", or its member name.
+func (i *Instance) Self() string {
+	if i.Member != "" {
+		return i.Member
+	}
+	return "web"
 }
 
 // StateDir is $HOLT_STATE_DIR, else $XDG_STATE_HOME/holt, else ~/.local/state/holt.

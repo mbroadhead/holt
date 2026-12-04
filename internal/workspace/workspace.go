@@ -1,0 +1,233 @@
+// Package workspace reads workspace files: one environment spanning several
+// repos, kept outside all of them in ~/.config/holt/workspaces/<name>.yml.
+package workspace
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/manifest"
+)
+
+type Workspace struct {
+	Name      string                          `yaml:"name"`
+	Members   map[string]Member               `yaml:"members"`
+	Services  map[string]manifest.ServiceOpts `yaml:"services"`
+	Bootstrap []Step                          `yaml:"bootstrap"`
+	File      string                          `yaml:"-"`
+}
+
+// Member is one repo of the workspace. Without compose it runs on the host,
+// as a project of its own would; with compose holt builds and runs it.
+type Member struct {
+	Path    string            `yaml:"path"` // its main checkout
+	Env     map[string]string `yaml:"env"`  // templated: .Services, .Members
+	Compose *App              `yaml:"compose"`
+}
+
+// App is a member that runs in a container built from its checkout.
+type App struct {
+	Build      string            `yaml:"build"`      // context dir, relative to the checkout
+	Dockerfile string            `yaml:"dockerfile"` // relative to the context; default Dockerfile
+	Port       int               `yaml:"port"`       // container port it serves on
+	Env        map[string]string `yaml:"env"`        // templated; .Services.x.Internal reaches a service
+}
+
+// Step is one bootstrap step: a shell command run in a member's checkout
+// with the instance's env, after services are up and before after_create.
+type Step struct {
+	Name     string `yaml:"name"`
+	In       string `yaml:"in"` // member; default the checkout holt up ran in
+	Run      string `yaml:"run"`
+	Once     bool   `yaml:"once"`      // never again once it has succeeded
+	DoneWhen string `yaml:"done_when"` // shell; exit 0 means skip
+}
+
+// Dir is $HOLT_CONFIG_DIR/workspaces, else $XDG_CONFIG_HOME/holt/workspaces,
+// else ~/.config/holt/workspaces.
+func Dir() string {
+	if d := os.Getenv("HOLT_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "workspaces")
+	}
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "holt", "workspaces")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "holt", "workspaces")
+}
+
+// All reads every workspace file, by name.
+func All() ([]*Workspace, error) {
+	files, err := filepath.Glob(filepath.Join(Dir(), "*.yml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var out []*Workspace
+	for _, f := range files {
+		ws, err := Load(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ws)
+	}
+	return out, nil
+}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// Load reads and checks one workspace file. Unknown keys are rejected.
+func Load(file string) (*Workspace, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var ws Workspace
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&ws); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	ws.File = file
+	if want := strings.TrimSuffix(filepath.Base(file), ".yml"); ws.Name != want {
+		return nil, fmt.Errorf("%s: name must be %q, the file's name", file, want)
+	}
+	if err := ws.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return &ws, nil
+}
+
+func (ws *Workspace) check() error {
+	if !nameRE.MatchString(ws.Name) {
+		return fmt.Errorf("name %q: use lowercase letters, digits and dashes", ws.Name)
+	}
+	if len(ws.Members) == 0 {
+		return errors.New("no members")
+	}
+	for name, m := range ws.Members {
+		if !nameRE.MatchString(name) {
+			return fmt.Errorf("member %q: use lowercase letters, digits and dashes", name)
+		}
+		if _, clash := ws.Services[name]; clash {
+			return fmt.Errorf("%q is both a member and a service", name)
+		}
+		if m.Path == "" {
+			return fmt.Errorf("member %s: path is required", name)
+		}
+		m.Path = expand(m.Path)
+		ws.Members[name] = m
+		if m.Compose != nil && m.Compose.Port == 0 {
+			return fmt.Errorf("member %s: compose.port is required", name)
+		}
+	}
+	for name := range ws.Services {
+		if _, err := catalog.Get(name); err != nil {
+			return err
+		}
+	}
+	seen := map[string]bool{}
+	for i, s := range ws.Bootstrap {
+		if s.Name == "" || s.Run == "" {
+			return fmt.Errorf("bootstrap step %d: name and run are required", i+1)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("bootstrap step %q appears twice", s.Name)
+		}
+		seen[s.Name] = true
+		if _, ok := ws.Members[s.In]; s.In != "" && !ok {
+			return fmt.Errorf("bootstrap step %s: no member %q", s.Name, s.In)
+		}
+	}
+	return nil
+}
+
+func expand(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	if abs, err := filepath.EvalSymlinks(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// For finds the workspace and member whose repo is the one at commonDir.
+// name, from holt.yml's workspace key, picks one when several match, and
+// "none" turns workspaces off. No match returns nil.
+func For(commonDir, name string) (*Workspace, string, error) {
+	if name == "none" {
+		return nil, "", nil
+	}
+	all, err := All()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	type hit struct {
+		ws     *Workspace
+		member string
+	}
+	var hits []hit
+	for _, ws := range all {
+		if name != "" && ws.Name != name {
+			continue
+		}
+		for mname, m := range ws.Members {
+			id, err := gitwt.Identify(m.Path)
+			if err == nil && id.CommonDir == commonDir {
+				hits = append(hits, hit{ws, mname})
+			}
+		}
+	}
+	switch {
+	case len(hits) == 1:
+		return hits[0].ws, hits[0].member, nil
+	case len(hits) == 0 && name != "":
+		return nil, "", fmt.Errorf("workspace %q has no member for this repo (workspaces live in %s)", name, Dir())
+	case len(hits) == 0:
+		return nil, "", nil
+	}
+	var names []string
+	for _, h := range hits {
+		names = append(names, h.ws.Name+" (member "+h.member+")")
+	}
+	return nil, "", fmt.Errorf("this repo is in several workspaces: %s; set workspace: <name> in holt.local.yml", strings.Join(names, ", "))
+}
+
+// Checkout is where a member runs in the variant on branch: a worktree of its
+// repo on the same branch when there is one, else its main checkout.
+func (ws *Workspace) Checkout(member, branch string) string {
+	m := ws.Members[member]
+	if list, err := gitwt.Worktrees(m.Path); err == nil {
+		for _, wt := range list {
+			if wt.Branch == branch {
+				return wt.Path
+			}
+		}
+	}
+	return m.Path
+}
+
+// Host is <member>.<workspace>.localhost for the main variant and
+// <member>.<variant>.<workspace>.localhost for others.
+func (ws *Workspace) Host(member, variant string) string {
+	if variant == "" {
+		return member + "." + ws.Name + ".localhost"
+	}
+	return member + "." + variant + "." + ws.Name + ".localhost"
+}

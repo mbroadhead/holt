@@ -10,12 +10,21 @@ import (
 
 type Driver interface {
 	Name() string
-	Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved) error
+	Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved, apps []App) error
 	Down(ctx context.Context, inst *registry.Instance) error
 	Destroy(ctx context.Context, inst *registry.Instance) error
 	Status(ctx context.Context, inst *registry.Instance) ([]ServiceStatus, error)
 	// Instances names every instance this driver holds resources for.
 	Instances(ctx context.Context) ([]string, error)
+}
+
+// App is a workspace member the driver builds from its checkout and runs.
+type App struct {
+	Name       string
+	Context    string // absolute build context
+	Dockerfile string // relative to Context; empty means Dockerfile
+	Port       int    // container port
+	Env        map[string]string
 }
 
 type ServiceStatus struct {

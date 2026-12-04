@@ -42,6 +42,17 @@ type Vars struct {
 	Project  string
 	Instance string
 	Host     string
+	Services map[string]Endpoint // by service name
+	Members  map[string]Endpoint // by member name, in a workspace
+}
+
+// Endpoint is how to reach a service or member: Port and URL from the host,
+// Host through the router, Internal from inside the instance's containers.
+type Endpoint struct {
+	Port     int
+	Host     string
+	URL      string
+	Internal string
 }
 
 // Get returns the built-in definition of name.
