@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/hooks"
 	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/ports"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -31,7 +33,9 @@ type Plan struct {
 	ID       gitwt.Identity
 	Project  string
 	Instance string
+	Preset   catalog.Preset // zero when none applies
 	Services []catalog.Resolved
+	Hooks    map[string][]string
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -47,15 +51,40 @@ func Resolve(dir string) (Plan, error) {
 	if project == "" {
 		project = id.DefaultProject()
 	}
+	// Merge order, last wins: preset, then holt.yml and holt.local.yml.
+	name := m.Preset
+	if name == "" {
+		if name, err = catalog.Detect(id.Root); err != nil {
+			return Plan{}, err
+		}
+	}
+	var preset catalog.Preset
+	if name != "" && name != "none" {
+		if preset, err = catalog.GetPreset(name); err != nil {
+			return Plan{}, err
+		}
+	}
 	want := map[string]string{}
-	for name, opts := range m.Services {
-		want[name] = opts.Version
+	for _, svc := range preset.Services {
+		want[svc] = ""
+	}
+	for svc, opts := range m.Services {
+		want[svc] = opts.Version
 	}
 	svcs, err := catalog.Resolve(want)
 	if err != nil {
 		return Plan{}, err
 	}
-	return Plan{ID: id, Project: project, Instance: id.Instance(project), Services: svcs}, nil
+	hookSet := map[string][]string{}
+	for _, src := range []map[string][]string{preset.Hooks, m.Hooks} {
+		for k, v := range src {
+			if !slices.Contains(catalog.HookNames, k) {
+				return Plan{}, fmt.Errorf("unknown hook %q (have: %v)", k, catalog.HookNames)
+			}
+			hookSet[k] = v
+		}
+	}
+	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet}, nil
 }
 
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
@@ -89,6 +118,7 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 			return fmt.Errorf("instance %s already belongs to %s; set a different project: in holt.local.yml", plan.Instance, cur.Root)
 		}
 		cur.Project, cur.Root, cur.Main, cur.Branch = plan.Project, plan.ID.Root, plan.ID.Main, plan.ID.Branch
+		cur.Preset = plan.Preset.Name
 		cur.Services = map[string]string{}
 		old := cur.Ports
 		cur.Ports = map[string]int{}
@@ -118,8 +148,11 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		return nil, nil, err
 	}
 
-	vars, err := envgen.Build(&inst, plan.Services)
+	vars, err := envgen.Build(&inst, plan.Services, plan.Preset.EnvDrop)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := hooks.Run("before_up", inst.Root, plan.Hooks["before_up"], vars); err != nil {
 		return nil, nil, err
 	}
 	if len(plan.Services) > 0 {
@@ -130,13 +163,35 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	if err := envgen.Write(inst.Root, vars); err != nil {
 		return nil, nil, err
 	}
-	return &inst, vars, setState(inst.Name, "up")
+	if err := setState(inst.Name, "up"); err != nil {
+		return nil, nil, err
+	}
+	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
+	if !inst.SetUp {
+		if err := hooks.Run("after_create", inst.Root, plan.Hooks["after_create"], vars); err != nil {
+			return nil, nil, err
+		}
+		if err := registry.Update(func(r *registry.Registry) error {
+			if cur := r.Instances[inst.Name]; cur != nil {
+				cur.SetUp = true
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+		inst.SetUp = true
+	}
+	inst.State = "up"
+	return &inst, vars, hooks.Run("after_up", inst.Root, plan.Hooks["after_up"], vars)
 }
 
 // Down stops services and keeps their data.
 func (o Orchestrator) Down(ctx context.Context, dir string) (*registry.Instance, error) {
 	inst, err := Find(dir)
 	if err != nil {
+		return nil, err
+	}
+	if err := runHook(dir, inst, "before_down"); err != nil {
 		return nil, err
 	}
 	if err := o.Driver.Down(ctx, inst); err != nil {
@@ -149,6 +204,9 @@ func (o Orchestrator) Down(ctx context.Context, dir string) (*registry.Instance,
 func (o Orchestrator) Destroy(ctx context.Context, dir string) (*registry.Instance, error) {
 	inst, err := Find(dir)
 	if err != nil {
+		return nil, err
+	}
+	if err := runHook(dir, inst, "before_destroy"); err != nil {
 		return nil, err
 	}
 	if err := o.Driver.Destroy(ctx, inst); err != nil {
@@ -183,8 +241,43 @@ func Env(dir string) (*registry.Instance, []envgen.Var, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	vars, err := envgen.Build(inst, svcs)
+	var drop []string
+	if inst.Preset != "" {
+		p, err := catalog.GetPreset(inst.Preset)
+		if err != nil {
+			return nil, nil, err
+		}
+		drop = p.EnvDrop
+	}
+	vars, err := envgen.Build(inst, svcs, drop)
 	return inst, vars, err
+}
+
+// Process is the command of a preset process, such as web.
+func Process(dir, name string) (string, error) {
+	plan, err := Resolve(dir)
+	if err != nil {
+		return "", err
+	}
+	p, ok := plan.Preset.Processes[name]
+	if !ok {
+		return "", fmt.Errorf("no process %q in preset %q", name, plan.Preset.Name)
+	}
+	return p.Cmd, nil
+}
+
+// runHook runs a stop-side hook. A checkout whose holt.yml no longer parses
+// can still be stopped, so a failed resolve skips the hook.
+func runHook(dir string, inst *registry.Instance, name string) error {
+	plan, err := Resolve(dir)
+	if err != nil || len(plan.Hooks[name]) == 0 {
+		return nil
+	}
+	_, vars, err := Env(dir)
+	if err != nil {
+		return err
+	}
+	return hooks.Run(name, inst.Root, plan.Hooks[name], vars)
 }
 
 // Find is the instance whose checkout contains dir.

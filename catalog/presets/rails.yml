@@ -1,0 +1,15 @@
+name: rails
+detect:
+  any_file_matches: { Gemfile: "gem\\s+[\"']rails[\"']" }
+services: [postgres, redis]
+# Rails merges DATABASE_URL into every environment, so the test suite would
+# run against the development database. Without it, database.yml's names
+# (<app>_development, <app>_test) are used and libpq finds the server
+# through PGHOST and PGPORT.
+env_drop: [DATABASE_URL]
+processes:
+  web:
+    cmd: bin/rails server -b 127.0.0.1 -p $PORT
+hooks:
+  after_create:
+    - bin/rails db:prepare

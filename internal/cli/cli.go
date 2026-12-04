@@ -178,6 +178,28 @@ func Root() *cobra.Command {
 		},
 	})
 
+	root.AddCommand(&cobra.Command{
+		Use:   "run [process]",
+		Short: "Run a preset process (default web) with this checkout's env",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := "web"
+			if len(args) == 1 {
+				name = args[0]
+			}
+			line, err := orchestrator.Process(cwd(), name)
+			if err != nil {
+				return err
+			}
+			_, vars, err := orchestrator.Env(cwd())
+			if err != nil {
+				return err
+			}
+			sh, _ := exec.LookPath("sh")
+			return syscall.Exec(sh, []string{"sh", "-c", "exec " + line}, envgen.Environ(vars))
+		},
+	})
+
 	return root
 }
 

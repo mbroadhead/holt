@@ -15,7 +15,9 @@ import (
 
 type Manifest struct {
 	Project  string                 `yaml:"project"`
+	Preset   string                 `yaml:"preset"` // "none" turns detection off
 	Services map[string]ServiceOpts `yaml:"services"`
+	Hooks    map[string][]string    `yaml:"hooks"` // replaces the preset's list per hook
 }
 
 type ServiceOpts struct {
@@ -25,7 +27,7 @@ type ServiceOpts struct {
 // Load reads holt.yml then holt.local.yml from root; the local file wins per key.
 // Neither file is required.
 func Load(root string) (Manifest, error) {
-	m := Manifest{Services: map[string]ServiceOpts{}}
+	m := Manifest{Services: map[string]ServiceOpts{}, Hooks: map[string][]string{}}
 	for _, name := range []string{"holt.yml", "holt.local.yml"} {
 		var part Manifest
 		ok, err := read(filepath.Join(root, name), &part)
@@ -38,8 +40,14 @@ func Load(root string) (Manifest, error) {
 		if part.Project != "" {
 			m.Project = part.Project
 		}
+		if part.Preset != "" {
+			m.Preset = part.Preset
+		}
 		for k, v := range part.Services {
 			m.Services[k] = v
+		}
+		for k, v := range part.Hooks {
+			m.Hooks[k] = v
 		}
 	}
 	return m, nil

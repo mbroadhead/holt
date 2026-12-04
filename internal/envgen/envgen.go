@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,8 +16,9 @@ import (
 
 type Var struct{ Key, Value string }
 
-// Build is HOLT_INSTANCE, HOLT_PROJECT and PORT, then each service's env in name order.
-func Build(inst *registry.Instance, svcs []catalog.Resolved) ([]Var, error) {
+// Build is HOLT_INSTANCE, HOLT_PROJECT and PORT, then each service's env in
+// name order, leaving out the keys in drop.
+func Build(inst *registry.Instance, svcs []catalog.Resolved, drop []string) ([]Var, error) {
 	vars := []Var{
 		{"HOLT_INSTANCE", inst.Name},
 		{"HOLT_PROJECT", inst.Project},
@@ -29,6 +31,9 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved) ([]Var, error) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
+			if slices.Contains(drop, k) {
+				continue
+			}
 			v, err := catalog.Render(s.Env[k], catalog.Vars{
 				Port: inst.Ports[s.Name], Version: s.Version, Project: inst.Project, Instance: inst.Name,
 			})

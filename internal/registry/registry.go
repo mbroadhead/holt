@@ -23,9 +23,11 @@ type Instance struct {
 	Root     string            `json:"root"`
 	Main     bool              `json:"main"`
 	Branch   string            `json:"branch"`
-	State    string            `json:"state"` // adopted, up, down
-	Ports    map[string]int    `json:"ports"` // "web" and one per service
+	State    string            `json:"state"`    // adopted, up, down
+	Ports    map[string]int    `json:"ports"`    // "web" and one per service
 	Services map[string]string `json:"services"` // name -> version
+	Preset   string            `json:"preset,omitempty"`
+	SetUp    bool              `json:"set_up"` // after_create hooks have succeeded
 	Created  time.Time         `json:"created"`
 	Updated  time.Time         `json:"updated"`
 }
