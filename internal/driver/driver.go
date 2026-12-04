@@ -1,0 +1,23 @@
+// Package driver is the interface every service backend implements.
+package driver
+
+import (
+	"context"
+
+	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+type Driver interface {
+	Name() string
+	Up(ctx context.Context, inst *registry.Instance, svcs []catalog.Resolved) error
+	Down(ctx context.Context, inst *registry.Instance) error
+	Destroy(ctx context.Context, inst *registry.Instance) error
+	Status(ctx context.Context, inst *registry.Instance) ([]ServiceStatus, error)
+}
+
+type ServiceStatus struct {
+	Service string `json:"service"`
+	State   string `json:"state"`  // running, exited, ...
+	Health  string `json:"health"` // healthy, starting, unhealthy, or empty
+}

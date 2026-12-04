@@ -1,0 +1,15 @@
+name: postgres
+versions: ["14", "15", "16", "17"]
+default_version: "16"
+compose:
+  image: postgres:{{.Version}}
+  container_port: 5432
+  env: { POSTGRES_PASSWORD: postgres }
+  volume: /var/lib/postgresql/data
+health: pg_isready -h 127.0.0.1 -p {{.Port}} -U postgres
+env:
+  DATABASE_URL: postgres://postgres:postgres@127.0.0.1:{{.Port}}/{{.Project}}_development
+  PGHOST: 127.0.0.1
+  PGPORT: "{{.Port}}"
+  PGUSER: postgres
+  PGPASSWORD: postgres

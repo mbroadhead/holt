@@ -1,0 +1,70 @@
+// Package gitwt finds which project and instance a checkout belongs to.
+package gitwt
+
+import (
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Identity is what git says about one checkout.
+type Identity struct {
+	Root      string // top level of this checkout
+	CommonDir string // the .git dir every worktree of the repo shares
+	Main      bool   // the main checkout, not a linked worktree
+	Branch    string
+}
+
+// Identify reads the checkout that contains dir.
+func Identify(dir string) (Identity, error) {
+	root, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return Identity{}, fmt.Errorf("%s is not inside a git checkout: %w", dir, err)
+	}
+	common, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return Identity{}, err
+	}
+	branch, err := git(dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil || branch == "HEAD" {
+		// Detached or unborn: name it by commit, else by directory.
+		if branch, err = git(dir, "rev-parse", "--short", "HEAD"); err != nil {
+			branch = filepath.Base(root)
+		}
+	}
+	root, _ = filepath.EvalSymlinks(root)
+	common, _ = filepath.EvalSymlinks(common)
+	return Identity{
+		Root:      root,
+		CommonDir: common,
+		Main:      filepath.Join(root, ".git") == common,
+		Branch:    branch,
+	}, nil
+}
+
+// DefaultProject is the main checkout's directory name, the same from every worktree.
+func (id Identity) DefaultProject() string {
+	return Slug(filepath.Base(filepath.Dir(id.CommonDir)))
+}
+
+// Instance is <project> for the main checkout and <project>-<branch> for others.
+func (id Identity) Instance(project string) string {
+	if id.Main {
+		return project
+	}
+	return project + "-" + Slug(id.Branch)
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug makes a name safe for Compose project names, hostnames and database names.
+func Slug(s string) string {
+	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+}
+
+func git(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), err
+}

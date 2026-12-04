@@ -1,0 +1,216 @@
+// Package cli is the cobra command tree. It parses flags and prints; the
+// orchestrator does the work.
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mbroadhead/holt/internal/driver/compose"
+	"github.com/mbroadhead/holt/internal/envgen"
+	"github.com/mbroadhead/holt/internal/orchestrator"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+func Root() *cobra.Command {
+	o := orchestrator.Orchestrator{Driver: compose.Driver{}}
+	root := &cobra.Command{
+		Use:           "holt",
+		Short:         "Isolated dev infrastructure for every checkout",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+
+	root.AddCommand(&cobra.Command{
+		Use:   "up",
+		Short: "Start this checkout's services and write .holt/env",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, _, err := o.Up(cmd.Context(), cwd())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
+			return nil
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "down",
+		Short: "Stop this checkout's services; data is kept",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, err := o.Down(cmd.Context(), cwd())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s is down\n", inst.Name)
+			return nil
+		},
+	})
+
+	var yes bool
+	destroy := &cobra.Command{
+		Use:   "destroy",
+		Short: "Stop this checkout's services, delete their data, release ports",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, err := orchestrator.Find(cwd())
+			if err != nil {
+				return err
+			}
+			if !yes && !confirm(fmt.Sprintf("Delete all data of %s?", inst.Name)) {
+				return fmt.Errorf("not destroyed")
+			}
+			if _, err := o.Destroy(cmd.Context(), cwd()); err != nil {
+				return err
+			}
+			fmt.Printf("%s destroyed\n", inst.Name)
+			return nil
+		},
+	}
+	destroy.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask first")
+	root.AddCommand(destroy)
+
+	var statusJSON bool
+	status := &cobra.Command{
+		Use:   "status",
+		Short: "This checkout's instance: services, ports, health",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, sts, err := o.Status(cmd.Context(), cwd())
+			if err != nil {
+				return err
+			}
+			if statusJSON {
+				return printJSON(map[string]any{"instance": inst, "services": sts})
+			}
+			fmt.Printf("%s  %s  %s\nweb port %d\n", inst.Name, inst.State, inst.Root, inst.Ports["web"])
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "SERVICE\tVERSION\tPORT\tSTATE\tHEALTH")
+			for _, s := range sts {
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", s.Service, inst.Services[s.Service], inst.Ports[s.Service], s.State, s.Health)
+			}
+			return w.Flush()
+		},
+	}
+	status.Flags().BoolVar(&statusJSON, "json", false, "print JSON")
+	root.AddCommand(status)
+
+	var lsJSON bool
+	ls := &cobra.Command{
+		Use:   "ls",
+		Short: "Every instance on this machine",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			reg, err := registry.Read()
+			if err != nil {
+				return err
+			}
+			names := make([]string, 0, len(reg.Instances))
+			for n := range reg.Instances {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			if lsJSON {
+				list := make([]*registry.Instance, 0, len(names))
+				for _, n := range names {
+					list = append(list, reg.Instances[n])
+				}
+				return printJSON(list)
+			}
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "INSTANCE\tSTATE\tPORTS\tCHECKOUT")
+			for _, n := range names {
+				inst := reg.Instances[n]
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", inst.Name, inst.State, portList(inst), inst.Root)
+			}
+			return w.Flush()
+		},
+	}
+	ls.Flags().BoolVar(&lsJSON, "json", false, "print JSON")
+	root.AddCommand(ls)
+
+	var format string
+	env := &cobra.Command{
+		Use:   "env",
+		Short: "Print this checkout's env",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, vars, err := orchestrator.Env(cwd())
+			if err != nil {
+				return err
+			}
+			out, err := envgen.Format(vars, format)
+			if err != nil {
+				return err
+			}
+			fmt.Print(out)
+			return nil
+		},
+	}
+	env.Flags().StringVar(&format, "format", "sh", "sh, dotenv or json")
+	root.AddCommand(env)
+
+	root.AddCommand(&cobra.Command{
+		Use:   "exec -- <command> [args...]",
+		Short: "Run a command with this checkout's env",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, vars, err := orchestrator.Env(cwd())
+			if err != nil {
+				return err
+			}
+			path, err := exec.LookPath(args[0])
+			if err != nil {
+				return err
+			}
+			return syscall.Exec(path, args, envgen.Environ(vars))
+		},
+	})
+
+	return root
+}
+
+func cwd() string {
+	d, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "holt:", err)
+		os.Exit(1)
+	}
+	return d
+}
+
+func portList(inst *registry.Instance) string {
+	keys := make([]string, 0, len(inst.Ports))
+	for k := range inst.Ports {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s:%d", k, inst.Ports[k])
+	}
+	return strings.Join(parts, " ")
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func confirm(q string) bool {
+	fmt.Fprintf(os.Stderr, "%s [y/N] ", q)
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "y")
+}

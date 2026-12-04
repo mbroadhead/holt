@@ -1,0 +1,122 @@
+// Package registry is the machine-wide record of instances and their ports:
+// one JSON file, read and written under an advisory lock, because parallel
+// sessions in different worktrees run holt at the same moment.
+package registry
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+type Registry struct {
+	Instances map[string]*Instance `json:"instances"`
+}
+
+type Instance struct {
+	Name     string            `json:"name"`
+	Project  string            `json:"project"`
+	Root     string            `json:"root"`
+	Main     bool              `json:"main"`
+	Branch   string            `json:"branch"`
+	State    string            `json:"state"` // adopted, up, down
+	Ports    map[string]int    `json:"ports"` // "web" and one per service
+	Services map[string]string `json:"services"` // name -> version
+	Created  time.Time         `json:"created"`
+	Updated  time.Time         `json:"updated"`
+}
+
+// StateDir is $HOLT_STATE_DIR, else $XDG_STATE_HOME/holt, else ~/.local/state/holt.
+func StateDir() string {
+	if d := os.Getenv("HOLT_STATE_DIR"); d != "" {
+		return d
+	}
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+		return filepath.Join(d, "holt")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "holt")
+}
+
+// InstanceDir holds an instance's generated files (compose.yml and later data and logs).
+func InstanceDir(name string) string {
+	return filepath.Join(StateDir(), "instances", name)
+}
+
+// Read returns a snapshot under a shared lock.
+func Read() (*Registry, error) {
+	var out *Registry
+	err := locked(syscall.LOCK_SH, func(r *Registry) (bool, error) {
+		out = r
+		return false, nil
+	})
+	return out, err
+}
+
+// Update runs fn under an exclusive lock and saves what it leaves, unless it errs.
+func Update(fn func(*Registry) error) error {
+	return locked(syscall.LOCK_EX, func(r *Registry) (bool, error) {
+		return true, fn(r)
+	})
+}
+
+// TakenPorts is every port any instance holds.
+func (r *Registry) TakenPorts() map[int]bool {
+	taken := map[int]bool{}
+	for _, inst := range r.Instances {
+		for _, p := range inst.Ports {
+			taken[p] = true
+		}
+	}
+	return taken
+}
+
+func locked(how int, fn func(*Registry) (bool, error)) error {
+	dir := StateDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "registry.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), how); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+
+	path := filepath.Join(dir, "registry.json")
+	r := &Registry{Instances: map[string]*Instance{}}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if err := json.Unmarshal(data, r); err != nil {
+			return err
+		}
+		if r.Instances == nil {
+			r.Instances = map[string]*Instance{}
+		}
+	}
+	save, err := fn(r)
+	if err != nil || !save {
+		return err
+	}
+	out, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	// Write then rename, so a crash never leaves half a registry.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
