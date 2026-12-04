@@ -91,3 +91,26 @@ func TestPresetNoneAndUnknownHook(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestRailsWorktreeLinksTheMasterKeyBeforeSetup(t *testing.T) {
+	main := railsApp(t, "hooks:\n  after_create: [\"cat config/master.key > seen.txt\"]\n")
+	os.WriteFile(filepath.Join(main, ".gitignore"), []byte("config/master.key\n"), 0o644)
+	os.MkdirAll(filepath.Join(main, "config"), 0o755)
+	os.WriteFile(filepath.Join(main, "config", "master.key"), []byte("secret"), 0o600)
+	git(t, main, "add", "Gemfile", "holt.yml", ".gitignore")
+	git(t, main, "commit", "-qm", "rails")
+	wt := filepath.Join(filepath.Dir(main), "myapp-two")
+	git(t, main, "worktree", "add", "-q", "-b", "two", wt)
+
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	if _, _, err := o.Up(context.Background(), wt); err != nil {
+		t.Fatal(err)
+	}
+	if seen, _ := os.ReadFile(filepath.Join(wt, "seen.txt")); string(seen) != "secret" {
+		t.Fatalf("after_create saw %q", seen)
+	}
+	os.WriteFile(filepath.Join(main, "holt.local.yml"), []byte("link_files: [../outside]\n"), 0o644)
+	if _, err := Resolve(main); err == nil {
+		t.Fatal("a link_files path outside the checkout was accepted")
+	}
+}

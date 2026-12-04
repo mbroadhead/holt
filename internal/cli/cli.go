@@ -18,6 +18,7 @@ import (
 	"github.com/mbroadhead/holt/internal/doctor"
 	"github.com/mbroadhead/holt/internal/driver/compose"
 	"github.com/mbroadhead/holt/internal/envgen"
+	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
@@ -245,6 +246,139 @@ func Root() *cobra.Command {
 		},
 	})
 
+	wt := &cobra.Command{Use: "wt", Short: "Worktrees, each with its own instance"}
+	var wtPath, wtBase string
+	wtNew := &cobra.Command{
+		Use:   "new <branch>",
+		Short: "Add a worktree for a branch (new or existing) and bring its instance up",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, inst, err := o.WorktreeNew(cmd.Context(), cwd(), args[0], wtPath, wtBase)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s is up in %s: %s\n", inst.Name, path, portList(inst))
+			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil {
+				fmt.Println(url)
+			}
+			return nil
+		},
+	}
+	wtNew.Flags().StringVar(&wtPath, "path", "", "where to check it out (default: beside the main checkout, <main>-<branch>)")
+	wtNew.Flags().StringVar(&wtBase, "base", "", "where a new branch starts (default: this checkout's HEAD)")
+	wt.AddCommand(wtNew)
+
+	var wtForce, wtYes bool
+	wtRm := &cobra.Command{
+		Use:   "rm <branch|path>",
+		Short: "Destroy a worktree's instance and data, then remove the worktree (the branch stays)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			w, err := orchestrator.WorktreeFind(cwd(), args[0])
+			if err != nil {
+				return err
+			}
+			if !wtYes && !confirm(fmt.Sprintf("Remove worktree %s and delete its instance's data?", w.Path)) {
+				return fmt.Errorf("not removed")
+			}
+			if err := o.WorktreeRm(cmd.Context(), cwd(), w, wtForce); err != nil {
+				return err
+			}
+			fmt.Printf("removed %s\n", w.Path)
+			return nil
+		},
+	}
+	wtRm.Flags().BoolVar(&wtForce, "force", false, "remove even with local changes, which are lost")
+	wtRm.Flags().BoolVarP(&wtYes, "yes", "y", false, "do not ask first")
+	wt.AddCommand(wtRm)
+
+	var wtJSON bool
+	wtLs := &cobra.Command{
+		Use:   "ls",
+		Short: "This repo's checkouts and their instances",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			list, err := gitwt.Worktrees(cwd())
+			if err != nil {
+				return err
+			}
+			reg, err := registry.Read()
+			if err != nil {
+				return err
+			}
+			type row struct {
+				gitwt.Worktree
+				Instance string `json:"instance,omitempty"`
+				State    string `json:"state,omitempty"`
+				URL      string `json:"url,omitempty"`
+			}
+			var rows []row
+			for _, w := range list {
+				r := row{Worktree: w}
+				for _, inst := range reg.Instances {
+					if inst.Root == w.Path {
+						r.Instance, r.State = inst.Name, inst.State
+						if inst.State == "up" {
+							r.URL, _ = rt.URL(cmd.Context(), router.Host(inst))
+						}
+					}
+				}
+				rows = append(rows, r)
+			}
+			if wtJSON {
+				return printJSON(rows)
+			}
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "BRANCH\tINSTANCE\tSTATE\tURL\tPATH")
+			for _, r := range rows {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", or(r.Branch, "(detached)"), or(r.Instance, "-"), or(r.State, "-"), or(r.URL, "-"), r.Path)
+			}
+			return w.Flush()
+		},
+	}
+	wtLs.Flags().BoolVar(&wtJSON, "json", false, "print JSON")
+	wt.AddCommand(wtLs)
+	root.AddCommand(wt)
+
+	var pruneYes, pruneJSON bool
+	prune := &cobra.Command{
+		Use:   "prune",
+		Short: "Remove instances whose checkout is gone, and Docker resources and state no instance owns",
+		Long:  "Shows what it would remove. Nothing is removed without --yes.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			items, err := o.Prune(cmd.Context(), pruneYes)
+			if pruneJSON {
+				if jerr := printJSON(items); jerr != nil {
+					return jerr
+				}
+				return err
+			}
+			if len(items) == 0 {
+				fmt.Println("nothing to prune")
+				return err
+			}
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "KIND\tNAME\tREASON")
+			for _, it := range items {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", it.Kind, it.Name, it.Reason)
+			}
+			w.Flush()
+			if err != nil {
+				return err
+			}
+			if pruneYes {
+				fmt.Printf("removed %d\n", len(items))
+			} else {
+				fmt.Println("\ndry run: holt prune --yes removes these, with their data")
+			}
+			return nil
+		},
+	}
+	prune.Flags().BoolVarP(&pruneYes, "yes", "y", false, "remove them")
+	prune.Flags().BoolVar(&pruneJSON, "json", false, "print JSON")
+	root.AddCommand(prune)
+
 	var doctorJSON bool
 	doc := &cobra.Command{
 		Use:   "doctor",
@@ -364,6 +498,13 @@ func portList(inst *registry.Instance) string {
 		parts[i] = fmt.Sprintf("%s:%d", k, inst.Ports[k])
 	}
 	return strings.Join(parts, " ")
+}
+
+func or(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 func printJSON(v any) error {

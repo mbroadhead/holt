@@ -4,7 +4,8 @@ Isolated dev infrastructure for every checkout, main or worktree: `holt up` star
 that checkout's own services on allocated ports and writes `.holt/env`.
 
 A Rails app needs no `holt.yml`: the `rails` preset is detected from the Gemfile,
-brings postgres and redis, runs `bin/rails db:prepare` on the first `up`, and
+brings postgres and redis, links `config/master.key` and `config/credentials/*.key`
+from the main checkout into a worktree, runs `bin/rails db:prepare` on the first `up`, and
 leaves `DATABASE_URL` out so the test suite never reaches the development
 database. Anything else lists its services:
 
@@ -17,6 +18,7 @@ services:
   redis: {}
 hooks:                  # replaces the preset's list per hook
   after_create: [bin/setup]
+link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
 YML
 holt up          # adopt, allocate ports, start, wait for health, write .holt/env
 holt status      # this instance
@@ -28,6 +30,11 @@ holt exec -- sh -c 'bin/rails server -p $PORT'
 holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
+holt wt new feat/x   # worktree beside the main checkout (<main>-feat-x), linked files, holt up
+holt wt ls           # checkouts with their instance, state and URL
+holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
+holt prune           # dry run: instances whose checkout is gone, orphaned containers and state
+holt prune --yes     # remove them, with their data
 ```
 
 `--instance <name>` makes `down`, `destroy`, `status`, `env`, `exec` and `open`

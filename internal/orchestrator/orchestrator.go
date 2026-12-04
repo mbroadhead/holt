@@ -38,6 +38,7 @@ type Plan struct {
 	Preset   catalog.Preset // zero when none applies
 	Services []catalog.Resolved
 	Hooks    map[string][]string
+	Links    []string // link_files globs, preset's then the manifest's
 }
 
 func Resolve(dir string) (Plan, error) {
@@ -86,7 +87,11 @@ func Resolve(dir string) (Plan, error) {
 			hookSet[k] = v
 		}
 	}
-	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet}, nil
+	links := append(slices.Clone(preset.LinkFiles), m.LinkFiles...)
+	if err := gitwt.CheckPatterns(links); err != nil {
+		return Plan{}, err
+	}
+	return Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links}, nil
 }
 
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
@@ -151,6 +156,14 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	}
 
 	vars, err := envgen.Build(&inst, plan.Services, plan.Preset)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Before any hook: setup such as db:prepare may need config/master.key.
+	linked, err := gitwt.LinkFiles(plan.ID.MainRoot(), plan.ID.Root, plan.Links)
+	for _, rel := range linked {
+		fmt.Fprintf(os.Stderr, "holt: linked %s from the main checkout\n", rel)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -345,4 +358,79 @@ func setState(name, state string) error {
 		}
 		return nil
 	})
+}
+
+// WorktreeNew adds a worktree for branch and brings its instance up. path
+// defaults to a sibling of the main checkout: <main>-<branch slug>. base is
+// where a new branch starts (default: the current checkout's HEAD).
+func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base string) (string, *registry.Instance, error) {
+	id, err := gitwt.Identify(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if path == "" {
+		main := id.MainRoot()
+		if main == "" {
+			return "", nil, errors.New("a bare repo has no main checkout to put the worktree beside: pass --path")
+		}
+		path = main + "-" + gitwt.Slug(branch)
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", nil, err
+	}
+	if _, err := os.Stat(path); err == nil {
+		return "", nil, fmt.Errorf("%s already exists", path)
+	}
+	if base == "" {
+		base = "HEAD"
+	}
+	if err := gitwt.AddWorktree(id.Root, path, branch, base); err != nil {
+		return "", nil, err
+	}
+	inst, _, err := o.Up(ctx, path)
+	if err != nil {
+		return path, nil, fmt.Errorf("worktree %s is checked out, but its instance did not come up: %w; fix it and run holt up there", path, err)
+	}
+	return path, inst, nil
+}
+
+// WorktreeFind is the linked worktree named by branch or path.
+func WorktreeFind(dir, name string) (gitwt.Worktree, error) {
+	list, err := gitwt.Worktrees(dir)
+	if err != nil {
+		return gitwt.Worktree{}, err
+	}
+	abs, _ := filepath.Abs(name)
+	if p, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = p
+	}
+	for _, wt := range list {
+		if wt.Branch == name || wt.Path == abs {
+			if wt.Main {
+				return wt, errors.New("that is the main checkout; holt wt rm removes linked worktrees only")
+			}
+			return wt, nil
+		}
+	}
+	return gitwt.Worktree{}, fmt.Errorf("no worktree for %q: holt wt ls lists them", name)
+}
+
+// WorktreeRm destroys the worktree's instance, then removes the worktree.
+// Local changes stop it before anything is deleted, unless force.
+func (o Orchestrator) WorktreeRm(ctx context.Context, dir string, wt gitwt.Worktree, force bool) error {
+	if !force {
+		dirty, err := gitwt.Dirty(wt.Path)
+		if err != nil {
+			return err
+		}
+		if dirty != "" {
+			return fmt.Errorf("%s has changes or untracked files, so nothing was removed:\n%s\ncommit or discard them, or pass --force", wt.Path, dirty)
+		}
+	}
+	if _, err := o.Destroy(ctx, Target{Dir: wt.Path}); err != nil && !errors.Is(err, ErrNoInstance) {
+		return err
+	}
+	// The instance is gone, so its .holt dir is too; force only covers what
+	// the caller already agreed to lose.
+	return gitwt.RemoveWorktree(dir, wt.Path, force)
 }

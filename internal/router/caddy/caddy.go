@@ -136,6 +136,9 @@ func (Router) Remove(ctx context.Context, id string) error {
 }
 
 func (Router) Rebuild(ctx context.Context, rs []router.Route) error {
+	if _, err := listen(ctx); err != nil {
+		return err
+	}
 	body, _ := json.Marshal(caddyRoutes(rs))
 	_, err := call(ctx, http.MethodPatch, "/config/apps/http/servers/"+server+"/routes", body)
 	return err

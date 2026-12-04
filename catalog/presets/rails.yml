@@ -11,6 +11,8 @@ env:
   # The default .localhost entry allows one subdomain level; a worktree's
   # host (feat-x.myapp.localhost) has two.
   RAILS_DEVELOPMENT_HOSTS: "{{.Host}}"
+# Keys git does not carry; a worktree links the main checkout's.
+link_files: [config/master.key, config/credentials/*.key]
 processes:
   web:
     cmd: bin/rails server -b 127.0.0.1 -p $PORT

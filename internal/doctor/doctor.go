@@ -9,10 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
 	"github.com/mbroadhead/holt/internal/router/caddy"
@@ -126,7 +126,7 @@ func stale() []Check {
 	if err != nil {
 		return []Check{{"registry", Fail, err.Error(), "check " + registry.StateDir()}}
 	}
-	gone := Gone(reg)
+	gone := orchestrator.Stale(reg)
 	if len(gone) == 0 {
 		return []Check{{"registry", OK, fmt.Sprintf("%d instances, none stale", len(reg.Instances)), ""}}
 	}
@@ -134,21 +134,9 @@ func stale() []Check {
 	for _, inst := range gone {
 		out = append(out, Check{"registry", Warn,
 			fmt.Sprintf("%s: checkout %s is gone, but its ports and data are kept", inst.Name, inst.Root),
-			fmt.Sprintf("holt destroy --instance %s", inst.Name)})
+			"holt prune shows what it would remove; holt prune --yes removes it"})
 	}
 	return out
-}
-
-// Gone lists instances whose checkout directory no longer exists, by name.
-func Gone(reg *registry.Registry) []*registry.Instance {
-	var gone []*registry.Instance
-	for _, inst := range reg.Instances {
-		if _, err := os.Stat(inst.Root); errors.Is(err, os.ErrNotExist) {
-			gone = append(gone, inst)
-		}
-	}
-	sort.Slice(gone, func(i, j int) bool { return gone[i].Name < gone[j].Name })
-	return gone
 }
 
 // envLoaded checks, inside an instance's checkout, that mise loads .holt/env,

@@ -14,10 +14,11 @@ import (
 )
 
 type Manifest struct {
-	Project  string                 `yaml:"project"`
-	Preset   string                 `yaml:"preset"` // "none" turns detection off
-	Services map[string]ServiceOpts `yaml:"services"`
-	Hooks    map[string][]string    `yaml:"hooks"` // replaces the preset's list per hook
+	Project   string                 `yaml:"project"`
+	Preset    string                 `yaml:"preset"` // "none" turns detection off
+	Services  map[string]ServiceOpts `yaml:"services"`
+	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
+	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 }
 
 type ServiceOpts struct {
@@ -49,6 +50,7 @@ func Load(root string) (Manifest, error) {
 		for k, v := range part.Hooks {
 			m.Hooks[k] = v
 		}
+		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
 	}
 	return m, nil
 }

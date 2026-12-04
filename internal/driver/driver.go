@@ -14,6 +14,8 @@ type Driver interface {
 	Down(ctx context.Context, inst *registry.Instance) error
 	Destroy(ctx context.Context, inst *registry.Instance) error
 	Status(ctx context.Context, inst *registry.Instance) ([]ServiceStatus, error)
+	// Instances names every instance this driver holds resources for.
+	Instances(ctx context.Context) ([]string, error)
 }
 
 type ServiceStatus struct {

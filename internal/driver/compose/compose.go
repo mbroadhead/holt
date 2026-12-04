@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -36,6 +37,8 @@ func Render(inst *registry.Instance, svcs []catalog.Resolved) ([]byte, error) {
 	labels := map[string]string{
 		"dev.holt.project":  inst.Project,
 		"dev.holt.instance": inst.Name,
+		// Which registry owns it, so prune never touches another state dir's.
+		"dev.holt.state": registry.StateDir(),
 	}
 	services := map[string]any{}
 	volumes := map[string]any{}
@@ -102,11 +105,43 @@ func (Driver) Down(ctx context.Context, inst *registry.Instance) error {
 	return run(ctx, inst, "down", "--remove-orphans")
 }
 
+// Destroy also works with no compose file, from the project's labels, so an
+// instance the registry has lost can still be cleaned up.
 func (Driver) Destroy(ctx context.Context, inst *registry.Instance) error {
-	if !exists(inst) {
-		return nil
+	if exists(inst) {
+		return run(ctx, inst, "down", "--volumes", "--remove-orphans")
 	}
-	return run(ctx, inst, "down", "--volumes", "--remove-orphans")
+	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project(inst), "down", "--volumes", "--remove-orphans")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker compose down for %s: %w", inst.Name, err)
+	}
+	return nil
+}
+
+// Instances names every instance that has containers or volumes from this
+// state dir's registry, whether or not the registry still knows it.
+func (Driver) Instances(ctx context.Context) ([]string, error) {
+	filter := "label=dev.holt.state=" + registry.StateDir()
+	seen := map[string]bool{}
+	for _, args := range [][]string{
+		{"ps", "--all", "--filter", filter, "--format", `{{.Label "dev.holt.instance"}}`},
+		{"volume", "ls", "--filter", filter, "--format", `{{.Label "dev.holt.instance"}}`},
+	} {
+		out, err := exec.CommandContext(ctx, "docker", args...).Output()
+		if err != nil {
+			return nil, fmt.Errorf("docker %s: %w", args[0], err)
+		}
+		for _, name := range strings.Fields(string(out)) {
+			seen[name] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func (Driver) Status(ctx context.Context, inst *registry.Instance) ([]driver.ServiceStatus, error) {

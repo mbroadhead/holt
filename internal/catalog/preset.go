@@ -25,6 +25,7 @@ type Preset struct {
 	Env       map[string]string   `yaml:"env"` // templated like a service's env
 	Processes map[string]Process  `yaml:"processes"`
 	Hooks     map[string][]string `yaml:"hooks"`
+	LinkFiles []string            `yaml:"link_files"`
 }
 
 type Process struct {

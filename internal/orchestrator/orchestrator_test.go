@@ -15,8 +15,10 @@ import (
 )
 
 type fakeDriver struct {
-	mu  sync.Mutex
-	ups map[string][]string
+	mu        sync.Mutex
+	ups       map[string][]string
+	owned     []string // what Instances reports
+	destroyed []string
 }
 
 func (*fakeDriver) Name() string { return "fake" }
@@ -28,11 +30,17 @@ func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, svcs []catal
 	}
 	return nil
 }
-func (*fakeDriver) Down(context.Context, *registry.Instance) error    { return nil }
-func (*fakeDriver) Destroy(context.Context, *registry.Instance) error { return nil }
+func (*fakeDriver) Down(context.Context, *registry.Instance) error { return nil }
+func (f *fakeDriver) Destroy(_ context.Context, inst *registry.Instance) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.destroyed = append(f.destroyed, inst.Name)
+	return nil
+}
 func (*fakeDriver) Status(context.Context, *registry.Instance) ([]driver.ServiceStatus, error) {
 	return nil, nil
 }
+func (f *fakeDriver) Instances(context.Context) ([]string, error) { return f.owned, nil }
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
