@@ -214,6 +214,12 @@ func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved) (*driver.Networ
 // Up adopts the checkout if new, allocates or re-verifies ports, starts and
 // waits for services, then writes .holt/env.
 func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, []envgen.Var, error) {
+	return o.UpFrom(ctx, dir, "")
+}
+
+// UpFrom is Up with a new instance's data from its workspace's snapshot
+// named from instead of the default one.
+func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.Instance, []envgen.Var, error) {
 	plan, err := Resolve(dir)
 	if err != nil {
 		return nil, nil, err
@@ -325,9 +331,11 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	// An instance whose services never came up yet starts from its workspace's snapshot.
 	var restore *driver.Restore
 	if inst.State == "adopted" {
-		if restore, err = restoreOf(&inst); err != nil {
+		if restore, err = restoreOf(&inst, from); err != nil {
 			return nil, nil, err
 		}
+	} else if from != "" {
+		return nil, nil, fmt.Errorf("%s already has data, and --from only fills a new instance: holt destroy, then holt up --from %s", inst.Name, from)
 	}
 	if len(plan.Services) > 0 || len(apps) > 0 {
 		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: plan.Services, Apps: apps, Network: plan.Network, Restore: restore}); err != nil {

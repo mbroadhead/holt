@@ -49,7 +49,8 @@ func Root() *cobra.Command {
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
 	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")
 
-	root.AddCommand(&cobra.Command{
+	var from string
+	up := &cobra.Command{
 		Use:   "up",
 		Short: "Start this checkout's services and write .holt/env",
 		Args:  cobra.NoArgs,
@@ -57,7 +58,7 @@ func Root() *cobra.Command {
 			if instanceFlag != "" {
 				return fmt.Errorf("up works on the current checkout; cd into it instead of --instance")
 			}
-			inst, _, err := o.Up(cmd.Context(), cwd())
+			inst, _, err := o.UpFrom(cmd.Context(), cwd(), from)
 			if err != nil {
 				return err
 			}
@@ -67,7 +68,9 @@ func Root() *cobra.Command {
 			}
 			return nil
 		},
-	})
+	}
+	up.Flags().StringVar(&from, "from", "", "a new instance's data from the workspace's snapshot of this name")
+	root.AddCommand(up)
 
 	root.AddCommand(&cobra.Command{
 		Use:   "down",
@@ -278,7 +281,8 @@ func Root() *cobra.Command {
 		},
 	})
 
-	root.AddCommand(&cobra.Command{
+	var openHTTPS bool
+	open := &cobra.Command{
 		Use:   "open",
 		Short: "Open this checkout's web URL in the browser",
 		Args:  cobra.NoArgs,
@@ -291,13 +295,20 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if openHTTPS {
+				if url = caddy.TLSURL(cmd.Context(), router.Host(inst)); url == "" {
+					return fmt.Errorf("the router serves no HTTPS: holt router status says why")
+				}
+			}
 			opener := "open"
 			if _, err := exec.LookPath(opener); err != nil {
 				opener = "xdg-open"
 			}
 			return exec.Command(opener, url).Run()
 		},
-	})
+	}
+	open.Flags().BoolVar(&openHTTPS, "https", false, "open the https:// URL")
+	root.AddCommand(open)
 
 	wt := &cobra.Command{Use: "wt", Short: "Worktrees, each with its own instance"}
 	var wtPath, wtBase string
@@ -563,7 +574,12 @@ func Root() *cobra.Command {
 		Short: "Start the router, or rebuild its routes from the registry",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if caddy.Running(cmd.Context()) {
+			running := caddy.Running(cmd.Context())
+			// Ensure also adds HTTPS to a router that runs without it.
+			if err := rt.Ensure(cmd.Context()); err != nil {
+				return err
+			}
+			if running {
 				routes, err := rt.Routes()
 				if err != nil {
 					return err
@@ -571,8 +587,6 @@ func Root() *cobra.Command {
 				if err := rt.Rebuild(cmd.Context(), routes); err != nil {
 					return err
 				}
-			} else if err := rt.Ensure(cmd.Context()); err != nil {
-				return err
 			}
 			return printRoutes(cmd)
 		},
@@ -589,6 +603,18 @@ func Root() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return printRoutes(cmd) },
 	})
+	rtr.AddCommand(&cobra.Command{
+		Use:   "trust",
+		Short: "Trust the router's HTTPS certificates: add its root to the system keychain (asks for your password)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := caddy.Trust(cmd.Context()); err != nil {
+				return err
+			}
+			fmt.Printf("trusted; tools that ignore the keychain can use %s (NODE_EXTRA_CA_CERTS, curl --cacert)\n", caddy.RootCert())
+			return nil
+		},
+	})
 	root.AddCommand(rtr)
 
 	return root
@@ -603,12 +629,18 @@ func printRoutes(cmd *cobra.Command) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "URL\tUPSTREAM")
+	fmt.Fprintln(w, "URL\tHTTPS\tUPSTREAM")
 	for _, h := range hosts {
 		url, _ := caddy.Router{}.URL(cmd.Context(), h[0])
-		fmt.Fprintf(w, "%s\t%s\n", url, h[1])
+		fmt.Fprintf(w, "%s\t%s\t%s\n", url, or(caddy.TLSURL(cmd.Context(), h[0]), "-"), h[1])
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if caddy.TLSPort(cmd.Context()) == 0 {
+		fmt.Println("\nHTTPS is off: ports 443, 8443 and 9443 are taken; free one, then holt router up")
+	}
+	return nil
 }
 
 // instanceFlag is --instance: act on that instance instead of this checkout's.

@@ -49,17 +49,17 @@ func TestSnapshotRestoresNewInstances(t *testing.T) {
 		r.Instances[m.Name].Done = map[string]bool{"load-dump": true}
 		return nil
 	})
-	if _, err := o.Snapshot(ctx, "nope", false); err == nil {
+	if _, err := o.Snapshot(ctx, "nope", "", false); err == nil {
 		t.Fatal("snapshot of a workspace with no instance")
 	}
-	snap, err := o.Snapshot(ctx, "myapp", false)
+	snap, err := o.Snapshot(ctx, "myapp", "", false)
 	if err != nil || snap.From != m.Name || snap.Services["postgres"] != "15" || !snap.Done["load-dump"] {
 		t.Fatalf("%+v %v", snap, err)
 	}
-	if _, err := o.Snapshot(ctx, "myapp", false); err == nil || !strings.Contains(err.Error(), "--refresh") {
+	if _, err := o.Snapshot(ctx, "myapp", "", false); err == nil || !strings.Contains(err.Error(), "--refresh") {
 		t.Fatalf("second snapshot without --refresh: %v", err)
 	}
-	if _, err := o.Snapshot(ctx, "myapp", true); err != nil {
+	if _, err := o.Snapshot(ctx, "myapp", "", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,6 +75,29 @@ func TestSnapshotRestoresNewInstances(t *testing.T) {
 	}
 	if _, _, err := o.Up(ctx, wt); err != nil || len(d.restores) != 1 {
 		t.Fatalf("restored again on a later up: %v %v", d.restores, err)
+	}
+
+	// A named snapshot restores only with --from, and only into a new instance.
+	if _, err := o.Snapshot(ctx, "myapp", "Bad.Name", false); err == nil {
+		t.Fatal("bad snapshot name accepted")
+	}
+	if _, err := o.Snapshot(ctx, "myapp", "seeded", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := o.UpFrom(ctx, wt, "seeded"); err == nil || !strings.Contains(err.Error(), "already has data") {
+		t.Fatalf("--from on an instance with data: %v", err)
+	}
+	if _, err := o.Destroy(ctx, Target{Instance: w.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := o.UpFrom(ctx, wt, "nope"); err == nil || !strings.Contains(err.Error(), "no snapshot myapp.nope") {
+		t.Fatalf("--from a missing snapshot: %v", err)
+	}
+	if _, _, err := o.UpFrom(ctx, wt, "seeded"); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.restores[len(d.restores)-1]; got != w.Name+"<myapp.seeded:postgres,redis" {
+		t.Fatalf("got %s", got)
 	}
 
 	// A different postgres version starts empty; redis still restores.
@@ -102,7 +125,7 @@ func TestSnapshotRestoresNewInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(d.deleted)
-	if reg, _ := registry.Read(); len(reg.Snapshots) != 0 || !slices.Equal(d.deleted, []string{"ghost", "myapp"}) {
+	if reg, _ := registry.Read(); len(reg.Snapshots) != 0 || !slices.Equal(d.deleted, []string{"ghost", "myapp", "myapp.seeded"}) {
 		t.Fatalf("left %v, deleted %v", reg.Snapshots, d.deleted)
 	}
 }

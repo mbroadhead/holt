@@ -71,6 +71,14 @@ port 80, or 8080 when 80 is taken, and answers loopback clients only.
 `holt router up|down|status` manages it; `holt router up` rebuilds every route
 from the registry.
 
+The router also serves HTTPS on 443 (else 8443 or 9443) with certificates from
+its own local CA, issued on demand for `*.localhost` names and loopback clients
+only; the app sees `X-Forwarded-Proto: https`. `holt open --https` opens it.
+Browsers trust it after `holt router trust` (once; asks for an administrator's
+password). Tools that skip the keychain take the root from
+`$HOLT_STATE_DIR/router/data/pki/authorities/local/root.crt`
+(`NODE_EXTRA_CA_CERTS`, `curl --cacert`). `holt doctor` checks both.
+
 State lives in `~/.local/state/holt` (`$HOLT_STATE_DIR` overrides it).
 
 ## Workspaces
@@ -148,10 +156,13 @@ holt snapshot shop             # copy the main instance's service data (services
 holt snapshot shop --refresh   # replace it, e.g. after loading a new dump
 holt snapshot ls
 holt snapshot rm shop          # instances made from it keep their data
+holt snapshot shop seeded      # a named one, beside the default
+holt up --from seeded          # a new instance starts from it instead
+holt snapshot rm shop seeded
 ```
 
-An instance's first `holt up` fills its volumes from the snapshot of its
-workspace (or project) before its services start, for each service whose
+An instance's first `holt up` fills its volumes from the default snapshot of its
+workspace (or project), or from a named one with `--from`, before its services start, for each service whose
 version matches; others start empty, with a warning. Bootstrap steps marked
 `once` that had run when the snapshot was taken count as done, so only the
 rest run, such as a `done_when` migration step. `holt du` lists snapshots, and

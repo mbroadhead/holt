@@ -186,16 +186,20 @@ func since(secs int64) string {
 func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 	var refresh, asJSON bool
 	cmd := &cobra.Command{
-		Use:   "snapshot [workspace]",
+		Use:   "snapshot [workspace] [name]",
 		Short: "Save the main instance's data; new instances of the workspace start from it",
 		Long: "Copies the service data of the workspace's (or project's) main-checkout instance,\n" +
 			"stopping its services meanwhile. An instance's first holt up restores from the\n" +
 			"snapshot, skips bootstrap steps the snapshot marks done, and runs the rest.\n" +
-			"With no argument it is this checkout's workspace or project.",
-		Args: cobra.MaximumNArgs(1),
+			"With no argument it is this checkout's workspace or project. A second argument\n" +
+			"names the snapshot; only holt up --from <name> restores a named one.",
+		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := ""
-			if len(args) == 1 {
+			name, label := "", ""
+			if len(args) == 2 {
+				label = args[1]
+			}
+			if len(args) > 0 {
 				name = args[0]
 			} else {
 				inst, err := orchestrator.Find(target())
@@ -204,7 +208,7 @@ func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 				}
 				name = orchestrator.Group(inst)
 			}
-			snap, err := o.Snapshot(cmd.Context(), name, refresh)
+			snap, err := o.Snapshot(cmd.Context(), name, label, refresh)
 			if err != nil {
 				return err
 			}
@@ -226,27 +230,35 @@ func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 				return printJSON(list)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "SNAPSHOT\tFROM\tSERVICES\tCREATED")
+			fmt.Fprintln(w, "WORKSPACE\tNAME\tFROM\tSERVICES\tCREATED")
 			for _, s := range list {
 				var svcs []string
 				for _, k := range slices.Sorted(maps.Keys(s.Services)) {
 					svcs = append(svcs, k+":"+s.Services[k])
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Name, s.From, strings.Join(svcs, " "), s.Created.Format("2006-01-02 15:04"))
+				group, label := orchestrator.SnapshotGroup(s.Name)
+				if label == "" {
+					label = "(default)"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", group, label, s.From, strings.Join(svcs, " "), s.Created.Format("2006-01-02 15:04"))
 			}
 			return w.Flush()
 		},
 	}
 	ls.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.AddCommand(ls, &cobra.Command{
-		Use:   "rm <workspace>",
-		Short: "Delete a snapshot; instances made from it keep their data",
-		Args:  cobra.ExactArgs(1),
+		Use:   "rm <workspace> [name]",
+		Short: "Delete a snapshot, the default one without a name; instances made from it keep their data",
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := o.SnapshotRm(cmd.Context(), args[0]); err != nil {
+			label := ""
+			if len(args) == 2 {
+				label = args[1]
+			}
+			if err := o.SnapshotRm(cmd.Context(), args[0], label); err != nil {
 				return err
 			}
-			fmt.Printf("snapshot %s deleted\n", args[0])
+			fmt.Printf("snapshot %s deleted\n", strings.Join(args, " "))
 			return nil
 		},
 	})

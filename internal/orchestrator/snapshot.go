@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mbroadhead/holt/internal/driver"
@@ -30,10 +32,35 @@ func mainOf(reg *registry.Registry, group string) *registry.Instance {
 	return nil
 }
 
+var labelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// SnapshotID is a snapshot's key and data name: the group alone for its
+// default snapshot, group.label for a named one. Group names have no dots.
+func SnapshotID(group, label string) (string, error) {
+	if label == "" {
+		return group, nil
+	}
+	if !labelRE.MatchString(label) {
+		return "", fmt.Errorf("snapshot name %q: use lowercase letters, digits and dashes", label)
+	}
+	return group + "." + label, nil
+}
+
+// SnapshotGroup splits a snapshot id into its workspace or project and its label.
+func SnapshotGroup(id string) (group, label string) {
+	group, label, _ = strings.Cut(id, ".")
+	return group, label
+}
+
 // Snapshot saves the data of a workspace's (or project's) main instance, so
-// new instances start from it instead of from empty. refresh replaces one.
-func (o Orchestrator) Snapshot(ctx context.Context, name string, refresh bool) (*registry.Snapshot, error) {
+// new instances start from it instead of from empty: by default with no
+// label, or with holt up --from label. refresh replaces one.
+func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh bool) (*registry.Snapshot, error) {
 	s, err := o.snapshotter()
+	if err != nil {
+		return nil, err
+	}
+	name, err := SnapshotID(group, label)
 	if err != nil {
 		return nil, err
 	}
@@ -42,11 +69,11 @@ func (o Orchestrator) Snapshot(ctx context.Context, name string, refresh bool) (
 		return nil, err
 	}
 	if reg.Snapshots[name] != nil && !refresh {
-		return nil, fmt.Errorf("%s already has a snapshot; holt snapshot %s --refresh replaces it", name, name)
+		return nil, fmt.Errorf("snapshot %s already exists; holt snapshot %s %s --refresh replaces it", name, group, label)
 	}
-	from := mainOf(reg, name)
+	from := mainOf(reg, group)
 	if from == nil {
-		return nil, fmt.Errorf("%s has no main-checkout instance to snapshot: holt up in its main checkout first", name)
+		return nil, fmt.Errorf("%s has no main-checkout instance to snapshot: holt up in its main checkout first", group)
 	}
 	if !from.SetUp {
 		return nil, fmt.Errorf("%s is not set up yet: its first holt up has not finished", from.Name)
@@ -74,8 +101,12 @@ func (o Orchestrator) Snapshot(ctx context.Context, name string, refresh bool) (
 }
 
 // SnapshotRm deletes a snapshot's record and data. Instances made from it keep theirs.
-func (o Orchestrator) SnapshotRm(ctx context.Context, name string) error {
+func (o Orchestrator) SnapshotRm(ctx context.Context, group, label string) error {
 	s, err := o.snapshotter()
+	if err != nil {
+		return err
+	}
+	name, err := SnapshotID(group, label)
 	if err != nil {
 		return err
 	}
@@ -106,16 +137,23 @@ func Snapshots() ([]*registry.Snapshot, error) {
 	return list, nil
 }
 
-// restoreOf is what a new instance restores from its workspace's snapshot:
-// each service whose version matches. It also gives the instance the
-// snapshot's finished once-steps.
-func restoreOf(inst *registry.Instance) (*driver.Restore, error) {
+// restoreOf is what a new instance restores from its workspace's snapshot,
+// the default one or the one labeled: each service whose version matches.
+// It also gives the instance the snapshot's finished once-steps.
+func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
+	name, err := SnapshotID(Group(inst), label)
+	if err != nil {
+		return nil, err
+	}
 	reg, err := registry.Read()
 	if err != nil {
 		return nil, err
 	}
-	snap := reg.Snapshots[Group(inst)]
+	snap := reg.Snapshots[name]
 	if snap == nil {
+		if label != "" {
+			return nil, fmt.Errorf("no snapshot %s: holt snapshot ls lists them", name)
+		}
 		return nil, nil
 	}
 	r := &driver.Restore{Name: snap.Name}

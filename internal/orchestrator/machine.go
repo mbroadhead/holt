@@ -162,17 +162,21 @@ func (o Orchestrator) Du(ctx context.Context, s Scope, all bool) (Report, error)
 // rowsOf sums usages per instance and service. Resources of no instance
 // (shared images, orphans) appear only when the scope is everything.
 func rowsOf(reg *registry.Registry, s Scope, usages []driver.Usage) []Row {
-	sum := map[[2]string]*Row{}
-	var order [][2]string
+	sum := map[[3]string]*Row{}
+	var order [][3]string
 	for _, u := range usages {
 		r := Row{Instance: u.Instance, Service: u.Service}
 		inst := reg.Instances[u.Instance]
 		switch {
 		case u.Snapshot != "":
-			if s.Instance != "" || (s.Workspace != "" && s.Workspace != u.Snapshot) {
+			g, label := SnapshotGroup(u.Snapshot)
+			if s.Instance != "" || (s.Workspace != "" && s.Workspace != g) {
 				continue
 			}
-			r.Workspace, r.Instance = u.Snapshot, "(snapshot)"
+			r.Workspace, r.Instance = g, "(snapshot)"
+			if label != "" {
+				r.Instance = "(snapshot " + label + ")"
+			}
 		case u.Instance == "":
 			if !s.all() {
 				continue
@@ -191,7 +195,7 @@ func rowsOf(reg *registry.Registry, s Scope, usages []driver.Usage) []Row {
 				r.Service += " image"
 			}
 		}
-		k := [2]string{r.Instance, r.Service}
+		k := [3]string{r.Workspace, r.Instance, r.Service}
 		if sum[k] == nil {
 			sum[k] = &r
 			order = append(order, k)

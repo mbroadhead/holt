@@ -71,7 +71,7 @@ func git(t *testing.T, dir string, args ...string) {
 func setup(t *testing.T) (main, wt string) {
 	t.Helper()
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
-	t.Setenv("HOLT_CONFIG_DIR", t.TempDir()) // no workspaces unless a test writes one
+	t.Setenv("HOLT_CONFIG_DIR", t.TempDir())    // no workspaces unless a test writes one
 	Confirm = func(string) bool { return true } // a person approves; grants_test checks refusal
 	t.Cleanup(func() { Confirm = nil })
 	base, _ := filepath.EvalSymlinks(t.TempDir())

@@ -3,6 +3,8 @@ package doctor
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -43,6 +45,7 @@ func Run(ctx context.Context, dir string) []Check {
 			"install Docker Desktop or OrbStack; holt needs Compose v2 (docker compose)"),
 		tool("caddy", "caddy", []string{"version"}, "mise use -g caddy, or brew install caddy"),
 		routerCheck(ctx),
+		httpsCheck(ctx),
 		localhostDNS(ctx),
 	}
 	checks = append(checks, stale()...)
@@ -72,6 +75,45 @@ func dockerEngine(ctx context.Context) Check {
 		return Check{"docker engine", Fail, firstLine(string(out)), "start Docker Desktop or OrbStack"}
 	}
 	return Check{"docker engine", OK, strings.TrimSpace(string(out)), ""}
+}
+
+// httpsCheck reports whether the router serves HTTPS and whether its root
+// certificate is in the system keychain, where browsers look.
+func httpsCheck(ctx context.Context) Check {
+	if !caddy.Running(ctx) {
+		return Check{"https", OK, "router not running; it serves HTTPS on 443 (else 8443 or 9443) once up", ""}
+	}
+	port := caddy.TLSPort(ctx)
+	if port == 0 {
+		return Check{"https", Warn, "the router serves no HTTPS: 443, 8443 and 9443 were taken", "free one, then holt router up"}
+	}
+	pem, err := os.ReadFile(caddy.RootCert())
+	if err != nil {
+		return Check{"https", Warn, fmt.Sprintf("on port %d; its root certificate is not written yet", port), "open any https://<name>.localhost once, then run holt doctor again"}
+	}
+	if !trusted(ctx, pem) {
+		return Check{"https", Warn, fmt.Sprintf("on port %d, but browsers will not trust it", port), "holt router trust (asks for your password)"}
+	}
+	return Check{"https", OK, fmt.Sprintf("on port %d, root trusted", port), ""}
+}
+
+// trusted looks for the certificate's SHA-1 among the System keychain's, where caddy trust puts it.
+func trusted(ctx context.Context, data []byte) bool {
+	block, _ := pemDecode(data)
+	if block == nil {
+		return false
+	}
+	sum := fmt.Sprintf("%X", sha1.Sum(block))
+	out, err := exec.CommandContext(ctx, "security", "find-certificate", "-a", "-Z", "/Library/Keychains/System.keychain").Output()
+	return err == nil && strings.Contains(string(out), sum)
+}
+
+func pemDecode(data []byte) ([]byte, error) {
+	b, _ := pem.Decode(data)
+	if b == nil {
+		return nil, fmt.Errorf("not PEM")
+	}
+	return b.Bytes, nil
 }
 
 func routerCheck(ctx context.Context) Check {

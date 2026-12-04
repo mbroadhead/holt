@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	Admin  = "localhost:2019"
-	server = "holt"
+	Admin     = "localhost:2019"
+	server    = "holt"
+	tlsServer = "holt-tls"
 )
 
 // ErrNoCaddy means the binary is missing.
@@ -48,7 +49,7 @@ func Running(ctx context.Context) bool {
 
 func (r Router) Ensure(ctx context.Context) error {
 	if _, err := listen(ctx); err == nil {
-		return nil
+		return upgrade(ctx)
 	} else if !errors.Is(err, router.ErrDown) {
 		return err
 	}
@@ -83,6 +84,7 @@ func (r Router) Ensure(ctx context.Context) error {
 			"automatic_https": map[string]any{"disable": true},
 		}}}},
 	}
+	addTLS(cfg, port)
 	if err := os.MkdirAll(dir(), 0o755); err != nil {
 		return err
 	}
@@ -216,6 +218,121 @@ func caddyRoutes(rs []router.Route) []any {
 			"body": "No holt instance answers for {http.request.host}: run holt up in its checkout, or holt router status.\n",
 		}},
 	})
+}
+
+// TLSPorts are tried in order for HTTPS.
+var TLSPorts = []int{443, 8443, 9443}
+
+// addTLS adds HTTPS: a second server that terminates TLS with certificates
+// from Caddy's own CA, issued on demand for *.localhost names only, to
+// loopback clients only, and forwards to the HTTP server with
+// X-Forwarded-Proto: https, which the HTTP server trusts from loopback.
+// Caddy never installs its root by itself; holt router trust does, once.
+func addTLS(cfg map[string]any, httpPort int) {
+	tlsPort := 0
+	for _, p := range TLSPorts {
+		if Usable(p) {
+			tlsPort = p
+			break
+		}
+	}
+	apps := cfg["apps"].(map[string]any)
+	servers := apps["http"].(map[string]any)["servers"].(map[string]any)
+	servers[server].(map[string]any)["trusted_proxies"] = map[string]any{"source": "static", "ranges": loopback["ranges"]}
+	if tlsPort == 0 {
+		return // HTTP still works; holt router status says HTTPS is off
+	}
+	cfg["storage"] = map[string]any{"module": "file_system", "root": filepath.Join(dir(), "data")}
+	apps["pki"] = map[string]any{"certificate_authorities": map[string]any{"local": map[string]any{"install_trust": false}}}
+	apps["tls"] = map[string]any{"automation": map[string]any{"policies": []any{map[string]any{
+		"subjects":  []string{"localhost", "*.localhost", "*.*.localhost", "*.*.*.localhost", "*.*.*.*.localhost"},
+		"issuers":   []any{map[string]any{"module": "internal"}},
+		"on_demand": true,
+	}}}}
+	servers[tlsServer] = map[string]any{
+		"listen":                  []string{fmt.Sprintf(":%d", tlsPort)},
+		"automatic_https":         map[string]any{"disable": true},
+		"tls_connection_policies": []any{map[string]any{"match": map[string]any{"remote_ip": loopback}}},
+		"routes": []any{map[string]any{
+			"match":  []any{map[string]any{"remote_ip": loopback}},
+			"handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": fmt.Sprintf("127.0.0.1:%d", httpPort)}}}},
+		}},
+	}
+}
+
+// TLSPort is the HTTPS port, 0 when the running router serves no HTTPS.
+func TLSPort(ctx context.Context) int {
+	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+tlsServer+"/listen", nil)
+	if err != nil {
+		return 0
+	}
+	var addrs []string
+	if json.Unmarshal(out, &addrs) != nil || len(addrs) == 0 {
+		return 0
+	}
+	_, p, _ := net.SplitHostPort(addrs[0])
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+// TLSURL is https://host, with the port when it is not 443; empty without HTTPS.
+func TLSURL(ctx context.Context, host string) string {
+	switch p := TLSPort(ctx); p {
+	case 0:
+		return ""
+	case 443:
+		return "https://" + host
+	default:
+		return fmt.Sprintf("https://%s:%d", host, p)
+	}
+}
+
+// RootCert is the CA certificate the HTTPS server's certificates chain to,
+// for clients that do not read the keychain (NODE_EXTRA_CA_CERTS, curl --cacert).
+func RootCert() string {
+	return filepath.Join(dir(), "data", "pki", "authorities", "local", "root.crt")
+}
+
+// upgrade adds HTTPS to a router started by a holt that had none, by
+// reloading its whole config with the TLS parts added; routes are kept.
+func upgrade(ctx context.Context) error {
+	if TLSPort(ctx) != 0 {
+		return nil
+	}
+	port, err := listen(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := call(ctx, http.MethodGet, "/config/", nil)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		return err
+	}
+	addTLS(cfg, port)
+	if cfg["storage"] == nil {
+		return nil // no free HTTPS port
+	}
+	body, _ := json.Marshal(cfg)
+	_, err = call(ctx, http.MethodPost, "/load", body)
+	return err
+}
+
+// Trust adds the router's root certificate to the system trust store, with
+// caddy trust; macOS asks for an administrator's password.
+func Trust(ctx context.Context) error {
+	if _, err := listen(ctx); err != nil {
+		return fmt.Errorf("the router is not running: holt router up first")
+	}
+	bin, err := exec.LookPath("caddy")
+	if err != nil {
+		return ErrNoCaddy
+	}
+	cmd := exec.CommandContext(ctx, bin, "trust", "--address", Admin)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
+	return cmd.Run()
 }
 
 // Usable: the router can bind port on every address, and nothing already

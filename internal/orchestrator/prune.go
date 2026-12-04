@@ -138,7 +138,8 @@ func (o Orchestrator) unusedSnapshots(ctx context.Context, reg *registry.Registr
 	var items []PruneItem
 	for _, name := range slices.Sorted(maps.Keys(reg.Snapshots)) {
 		if !inUse(reg, name) {
-			items = append(items, PruneItem{"snapshot", name, "no instance of " + name + " is left to use it"})
+			g, _ := SnapshotGroup(name)
+			items = append(items, PruneItem{"snapshot", name, "no instance of " + g + " is left to use it"})
 		}
 	}
 	s, ok := o.Driver.(driver.Snapshotter)
@@ -159,7 +160,7 @@ func (o Orchestrator) unusedSnapshots(ctx context.Context, reg *registry.Registr
 
 func inUse(reg *registry.Registry, name string) bool {
 	for _, inst := range reg.Instances {
-		if Group(inst) == name && staleReason(inst) == "" {
+		if g, _ := SnapshotGroup(name); Group(inst) == g && staleReason(inst) == "" {
 			return true
 		}
 	}
