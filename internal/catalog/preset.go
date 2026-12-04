@@ -22,6 +22,7 @@ type Preset struct {
 	} `yaml:"detect"`
 	Services  []string            `yaml:"services"`
 	EnvDrop   []string            `yaml:"env_drop"`
+	Env       map[string]string   `yaml:"env"` // templated like a service's env
 	Processes map[string]Process  `yaml:"processes"`
 	Hooks     map[string][]string `yaml:"hooks"`
 }

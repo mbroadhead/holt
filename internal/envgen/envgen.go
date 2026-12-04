@@ -12,38 +12,53 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
 )
 
 type Var struct{ Key, Value string }
 
-// Build is HOLT_INSTANCE, HOLT_PROJECT and PORT, then each service's env in
-// name order, leaving out the keys in drop.
-func Build(inst *registry.Instance, svcs []catalog.Resolved, drop []string) ([]Var, error) {
-	vars := []Var{
+// Build is HOLT_INSTANCE, HOLT_PROJECT, HOLT_HOST and PORT, then each service's
+// env in name order without the preset's env_drop keys, then the preset's env.
+func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Preset) ([]Var, error) {
+	out := []Var{
 		{"HOLT_INSTANCE", inst.Name},
 		{"HOLT_PROJECT", inst.Project},
+		{"HOLT_HOST", router.Host(inst)},
 		{"PORT", fmt.Sprint(inst.Ports["web"])},
 	}
 	for _, s := range svcs {
-		keys := make([]string, 0, len(s.Env))
-		for k := range s.Env {
-			keys = append(keys, k)
+		add, err := render(s.Name, s.Env, preset.EnvDrop, vars(inst, inst.Ports[s.Name], s.Version))
+		if err != nil {
+			return nil, err
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if slices.Contains(drop, k) {
-				continue
-			}
-			v, err := catalog.Render(s.Env[k], catalog.Vars{
-				Port: inst.Ports[s.Name], Version: s.Version, Project: inst.Project, Instance: inst.Name,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("%s env %s: %w", s.Name, k, err)
-			}
-			vars = append(vars, Var{k, v})
-		}
+		out = append(out, add...)
 	}
-	return vars, nil
+	add, err := render("preset "+preset.Name, preset.Env, nil, vars(inst, inst.Ports["web"], ""))
+	return append(out, add...), err
+}
+
+func vars(inst *registry.Instance, port int, version string) catalog.Vars {
+	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Host: router.Host(inst)}
+}
+
+func render(owner string, env map[string]string, drop []string, v catalog.Vars) ([]Var, error) {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []Var
+	for _, k := range keys {
+		if slices.Contains(drop, k) {
+			continue
+		}
+		val, err := catalog.Render(env[k], v)
+		if err != nil {
+			return nil, fmt.Errorf("%s env %s: %w", owner, k, err)
+		}
+		out = append(out, Var{k, val})
+	}
+	return out, nil
 }
 
 // Write puts the dotenv form in <root>/.holt/env. A .gitignore of "*" beside it

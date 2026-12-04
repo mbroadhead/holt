@@ -1,0 +1,289 @@
+// Package caddy runs one shared Caddy per machine and edits its routes live
+// through the admin API, so starting a worktree never restarts the router.
+package caddy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
+)
+
+const (
+	Admin  = "localhost:2019"
+	server = "holt"
+)
+
+// ErrNoCaddy means the binary is missing.
+var ErrNoCaddy = errors.New("caddy is not installed: run `mise use -g caddy` or `brew install caddy`")
+
+type Router struct {
+	// Routes returns the routes to load when the router starts.
+	Routes func() ([]router.Route, error)
+}
+
+var client = &http.Client{Timeout: 5 * time.Second}
+
+func dir() string { return filepath.Join(registry.StateDir(), "router") }
+
+// Running reports whether holt's Caddy answers on the admin port.
+func Running(ctx context.Context) bool {
+	_, err := listen(ctx)
+	return err == nil
+}
+
+func (r Router) Ensure(ctx context.Context) error {
+	if _, err := listen(ctx); err == nil {
+		return nil
+	} else if !errors.Is(err, router.ErrDown) {
+		return err
+	}
+	bin, err := exec.LookPath("caddy")
+	if err != nil {
+		return ErrNoCaddy
+	}
+	port := 0
+	for _, p := range []int{80, 8080} {
+		if usable(p) {
+			port = p
+			break
+		}
+	}
+	if port == 0 {
+		return errors.New("ports 80 and 8080 are both taken; free one and run holt router up")
+	}
+	var routes []router.Route
+	if r.Routes != nil {
+		if routes, err = r.Routes(); err != nil {
+			return err
+		}
+	}
+	cfg := map[string]any{
+		"admin": map[string]any{"listen": Admin},
+		"apps": map[string]any{"http": map[string]any{"servers": map[string]any{server: map[string]any{
+			// macOS lets a user bind :80 on every address but not 127.0.0.1:80,
+			// so the server listens everywhere and each route matches loopback
+			// clients only.
+			"listen":          []string{fmt.Sprintf(":%d", port)},
+			"routes":          caddyRoutes(routes),
+			"automatic_https": map[string]any{"disable": true},
+		}}}},
+	}
+	if err := os.MkdirAll(dir(), 0o755); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	cfgPath := filepath.Join(dir(), "caddy.json")
+	if err := os.WriteFile(cfgPath, data, 0o644); err != nil {
+		return err
+	}
+	logf, err := os.OpenFile(filepath.Join(dir(), "caddy.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	cmd := exec.Command(bin, "run", "--config", cfgPath)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // outlives this holt command
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	os.WriteFile(filepath.Join(dir(), "caddy.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		select {
+		case err := <-exited:
+			return fmt.Errorf("caddy exited at start (%v); see %s", err, logf.Name())
+		default:
+		}
+		if _, err := listen(ctx); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("caddy did not answer on %s within 10s; see %s", Admin, logf.Name())
+}
+
+func (Router) Upsert(ctx context.Context, rt router.Route) error {
+	if err := remove(ctx, rt.ID); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(caddyRoute(rt))
+	// PUT on an index inserts there, keeping the catch-all last.
+	_, err := call(ctx, http.MethodPut, "/config/apps/http/servers/"+server+"/routes/0", body)
+	return err
+}
+
+func (Router) Remove(ctx context.Context, id string) error {
+	if _, err := listen(ctx); err != nil {
+		return err
+	}
+	return remove(ctx, id)
+}
+
+func (Router) Rebuild(ctx context.Context, rs []router.Route) error {
+	body, _ := json.Marshal(caddyRoutes(rs))
+	_, err := call(ctx, http.MethodPatch, "/config/apps/http/servers/"+server+"/routes", body)
+	return err
+}
+
+// URL is http://host, with the router's port when it is not 80.
+func (Router) URL(ctx context.Context, host string) (string, error) {
+	port, err := listen(ctx)
+	if err != nil {
+		return "", err
+	}
+	if port == 80 {
+		return "http://" + host, nil
+	}
+	return fmt.Sprintf("http://%s:%d", host, port), nil
+}
+
+// Stop asks Caddy to exit.
+func Stop(ctx context.Context) error {
+	if _, err := listen(ctx); err != nil {
+		return nil
+	}
+	_, err := call(ctx, http.MethodPost, "/stop", nil)
+	return err
+}
+
+// Hosts lists the routed hostnames and their upstreams, sorted.
+func Hosts(ctx context.Context) ([][2]string, error) {
+	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/routes", nil)
+	if err != nil {
+		return nil, err
+	}
+	var rs []struct {
+		Match  []struct{ Host []string } `json:"match"`
+		Handle []struct {
+			Upstreams []struct{ Dial string } `json:"upstreams"`
+		} `json:"handle"`
+	}
+	if err := json.Unmarshal(out, &rs); err != nil {
+		return nil, err
+	}
+	var hosts [][2]string
+	for _, r := range rs {
+		if len(r.Match) == 0 || len(r.Match[0].Host) == 0 || len(r.Handle) == 0 || len(r.Handle[0].Upstreams) == 0 {
+			continue
+		}
+		hosts = append(hosts, [2]string{r.Match[0].Host[0], r.Handle[0].Upstreams[0].Dial})
+	}
+	sort.Slice(hosts, func(i, j int) bool { return hosts[i][0] < hosts[j][0] })
+	return hosts, nil
+}
+
+// loopback is who may use a route; anyone else falls through to the catch-all.
+var loopback = map[string]any{"ranges": []string{"127.0.0.1/32", "::1/128"}}
+
+func caddyRoute(rt router.Route) map[string]any {
+	return map[string]any{
+		"@id":      rt.ID,
+		"match":    []any{map[string]any{"host": []string{rt.Host}, "remote_ip": loopback}},
+		"handle":   []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": rt.Upstream}}}},
+		"terminal": true,
+	}
+}
+
+func caddyRoutes(rs []router.Route) []any {
+	sort.Slice(rs, func(i, j int) bool { return rs[i].ID < rs[j].ID })
+	out := []any{}
+	for _, r := range rs {
+		out = append(out, caddyRoute(r))
+	}
+	return append(out, map[string]any{
+		"@id": "holt-catch-all",
+		"handle": []any{map[string]any{
+			"handler": "static_response", "status_code": 404,
+			"body": "No holt instance answers for {http.request.host}: run holt up in its checkout, or holt router status.\n",
+		}},
+	})
+}
+
+// usable: the router can bind port on every address, and nothing already
+// answers on loopback there (a specific bind can sit beside a wildcard one).
+func usable(port int) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return false
+	}
+	l.Close()
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 200*time.Millisecond); err == nil {
+			c.Close()
+			return false
+		}
+	}
+	return true
+}
+
+// listen returns the port holt's server listens on. Another program on the
+// admin port, without holt's server, is an error rather than something to take over.
+func listen(ctx context.Context) (int, error) {
+	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/listen", nil)
+	if err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) || errors.Is(err, syscall.ECONNREFUSED) {
+			return 0, router.ErrDown
+		}
+		return 0, err
+	}
+	var addrs []string
+	if err := json.Unmarshal(out, &addrs); err != nil || len(addrs) == 0 {
+		return 0, fmt.Errorf("something other than holt's Caddy answers on %s", Admin)
+	}
+	_, p, err := net.SplitHostPort(addrs[0])
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(p)
+}
+
+func remove(ctx context.Context, id string) error {
+	_, err := call(ctx, http.MethodDelete, "/id/"+id, nil)
+	var he httpError
+	if errors.As(err, &he) && he.status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+type httpError struct {
+	status int
+	body   string
+}
+
+func (e httpError) Error() string { return fmt.Sprintf("caddy admin: %d %s", e.status, e.body) }
+
+func call(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+Admin+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return nil, httpError{resp.StatusCode, string(bytes.TrimSpace(out))}
+	}
+	return out, nil
+}

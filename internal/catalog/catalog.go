@@ -41,6 +41,7 @@ type Vars struct {
 	Version  string
 	Project  string
 	Instance string
+	Host     string
 }
 
 // Get returns the built-in definition of name.

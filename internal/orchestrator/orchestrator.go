@@ -20,12 +20,14 @@ import (
 	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/ports"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
 )
 
 var ErrNoInstance = errors.New("no holt instance for this checkout: run holt up first")
 
 type Orchestrator struct {
 	Driver driver.Driver
+	Router router.Router // nil: no routes
 }
 
 // Plan is what a checkout asks for, before anything runs.
@@ -148,7 +150,7 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		return nil, nil, err
 	}
 
-	vars, err := envgen.Build(&inst, plan.Services, plan.Preset.EnvDrop)
+	vars, err := envgen.Build(&inst, plan.Services, plan.Preset)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -166,6 +168,15 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 	if err := setState(inst.Name, "up"); err != nil {
 		return nil, nil, err
 	}
+	inst.State = "up"
+	if o.Router != nil {
+		// Services are up either way; a missing route is a warning with its fix.
+		if err := o.Router.Ensure(ctx); err != nil {
+			warn("no route for %s: %v", inst.Name, err)
+		} else if err := o.Router.Upsert(ctx, router.WebRoute(&inst)); err != nil {
+			warn("no route for %s: %v", inst.Name, err)
+		}
+	}
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
 	if !inst.SetUp {
 		if err := hooks.Run("after_create", inst.Root, plan.Hooks["after_create"], vars); err != nil {
@@ -181,7 +192,6 @@ func (o Orchestrator) Up(ctx context.Context, dir string) (*registry.Instance, [
 		}
 		inst.SetUp = true
 	}
-	inst.State = "up"
 	return &inst, vars, hooks.Run("after_up", inst.Root, plan.Hooks["after_up"], vars)
 }
 
@@ -197,6 +207,7 @@ func (o Orchestrator) Down(ctx context.Context, dir string) (*registry.Instance,
 	if err := o.Driver.Down(ctx, inst); err != nil {
 		return nil, err
 	}
+	o.unroute(ctx, inst)
 	return inst, setState(inst.Name, "down")
 }
 
@@ -212,6 +223,7 @@ func (o Orchestrator) Destroy(ctx context.Context, dir string) (*registry.Instan
 	if err := o.Driver.Destroy(ctx, inst); err != nil {
 		return nil, err
 	}
+	o.unroute(ctx, inst)
 	if err := os.RemoveAll(registry.InstanceDir(inst.Name)); err != nil {
 		return nil, err
 	}
@@ -241,15 +253,13 @@ func Env(dir string) (*registry.Instance, []envgen.Var, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var drop []string
+	var preset catalog.Preset
 	if inst.Preset != "" {
-		p, err := catalog.GetPreset(inst.Preset)
-		if err != nil {
+		if preset, err = catalog.GetPreset(inst.Preset); err != nil {
 			return nil, nil, err
 		}
-		drop = p.EnvDrop
 	}
-	vars, err := envgen.Build(inst, svcs, drop)
+	vars, err := envgen.Build(inst, svcs, preset)
 	return inst, vars, err
 }
 
@@ -296,6 +306,20 @@ func Find(dir string) (*registry.Instance, error) {
 		}
 	}
 	return nil, ErrNoInstance
+}
+
+// unroute drops the instance's route; a stopped router has none to drop.
+func (o Orchestrator) unroute(ctx context.Context, inst *registry.Instance) {
+	if o.Router == nil {
+		return
+	}
+	if err := o.Router.Remove(ctx, router.WebRoute(inst).ID); err != nil && !errors.Is(err, router.ErrDown) {
+		warn("route for %s not removed: %v", inst.Name, err)
+	}
+}
+
+func warn(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "holt: warning: "+format+"\n", args...)
 }
 
 func setState(name, state string) error {

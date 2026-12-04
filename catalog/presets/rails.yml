@@ -7,6 +7,10 @@ services: [postgres, redis]
 # (<app>_development, <app>_test) are used and libpq finds the server
 # through PGHOST and PGPORT.
 env_drop: [DATABASE_URL]
+env:
+  # The default .localhost entry allows one subdomain level; a worktree's
+  # host (feat-x.myapp.localhost) has two.
+  RAILS_DEVELOPMENT_HOSTS: "{{.Host}}"
 processes:
   web:
     cmd: bin/rails server -b 127.0.0.1 -p $PORT

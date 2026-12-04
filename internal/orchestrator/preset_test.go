@@ -37,6 +37,9 @@ func TestRailsPresetIsDetected(t *testing.T) {
 		}
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, ".holt", "env"))
+	if !strings.Contains(string(env), "RAILS_DEVELOPMENT_HOSTS=myapp.localhost") {
+		t.Fatalf("rails env should allow the instance host:\n%s", env)
+	}
 	if strings.Contains(string(env), "DATABASE_URL") || !strings.Contains(string(env), "PGPORT=") {
 		t.Fatalf("rails env should drop DATABASE_URL and keep PG*:\n%s", env)
 	}

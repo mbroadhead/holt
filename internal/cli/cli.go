@@ -19,10 +19,19 @@ import (
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
+	"github.com/mbroadhead/holt/internal/router/caddy"
 )
 
 func Root() *cobra.Command {
-	o := orchestrator.Orchestrator{Driver: compose.Driver{}}
+	rt := caddy.Router{Routes: func() ([]router.Route, error) {
+		reg, err := registry.Read()
+		if err != nil {
+			return nil, err
+		}
+		return router.Routes(reg), nil
+	}}
+	o := orchestrator.Orchestrator{Driver: compose.Driver{}, Router: rt}
 	root := &cobra.Command{
 		Use:           "holt",
 		Short:         "Isolated dev infrastructure for every checkout",
@@ -40,6 +49,9 @@ func Root() *cobra.Command {
 				return err
 			}
 			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
+			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil {
+				fmt.Println(url)
+			}
 			return nil
 		},
 	})
@@ -95,6 +107,9 @@ func Root() *cobra.Command {
 				return printJSON(map[string]any{"instance": inst, "services": sts})
 			}
 			fmt.Printf("%s  %s  %s\nweb port %d\n", inst.Name, inst.State, inst.Root, inst.Ports["web"])
+			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil && inst.State == "up" {
+				fmt.Println(url)
+			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "SERVICE\tVERSION\tPORT\tSTATE\tHEALTH")
 			for _, s := range sts {
@@ -200,7 +215,79 @@ func Root() *cobra.Command {
 		},
 	})
 
+	root.AddCommand(&cobra.Command{
+		Use:   "open",
+		Short: "Open this checkout's web URL in the browser",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, err := orchestrator.Find(cwd())
+			if err != nil {
+				return err
+			}
+			url, err := rt.URL(cmd.Context(), router.Host(inst))
+			if err != nil {
+				return err
+			}
+			opener := "open"
+			if _, err := exec.LookPath(opener); err != nil {
+				opener = "xdg-open"
+			}
+			return exec.Command(opener, url).Run()
+		},
+	})
+
+	rtr := &cobra.Command{Use: "router", Short: "Manage the shared Caddy router"}
+	rtr.AddCommand(&cobra.Command{
+		Use:   "up",
+		Short: "Start the router, or rebuild its routes from the registry",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if caddy.Running(cmd.Context()) {
+				routes, err := rt.Routes()
+				if err != nil {
+					return err
+				}
+				if err := rt.Rebuild(cmd.Context(), routes); err != nil {
+					return err
+				}
+			} else if err := rt.Ensure(cmd.Context()); err != nil {
+				return err
+			}
+			return printRoutes(cmd)
+		},
+	})
+	rtr.AddCommand(&cobra.Command{
+		Use:   "down",
+		Short: "Stop the router",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return caddy.Stop(cmd.Context()) },
+	})
+	rtr.AddCommand(&cobra.Command{
+		Use:   "status",
+		Short: "Show the router's routes",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return printRoutes(cmd) },
+	})
+	root.AddCommand(rtr)
+
 	return root
+}
+
+func printRoutes(cmd *cobra.Command) error {
+	hosts, err := caddy.Hosts(cmd.Context())
+	if err != nil {
+		if !caddy.Running(cmd.Context()) {
+			return router.ErrDown
+		}
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "URL\tUPSTREAM")
+	for _, h := range hosts {
+		url, _ := caddy.Router{}.URL(cmd.Context(), h[0])
+		fmt.Fprintf(w, "%s\t%s\n", url, h[1])
+	}
+	return w.Flush()
 }
 
 func cwd() string {
