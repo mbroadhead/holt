@@ -6,6 +6,10 @@ compose:
   container_port: 5432
   env: { POSTGRES_PASSWORD: postgres }
   volume: /var/lib/postgresql/data
+# The database DATABASE_URL names; the server's own until the app creates it.
+shell: psql -U postgres -d {{.Database}}_development
+shell_check: psql -U postgres -d {{.Database}}_development -Atc 'select 1'
+shell_fallback: psql -U postgres
 health: pg_isready -h 127.0.0.1 -p {{.Port}} -U postgres
 env:
   DATABASE_URL: postgres://postgres:postgres@127.0.0.1:{{.Port}}/{{.Database}}_development

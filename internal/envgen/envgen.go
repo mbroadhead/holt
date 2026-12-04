@@ -40,11 +40,7 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		out = append(out, Var{"NO_PROXY", none}, Var{"no_proxy", none})
 	}
 	for _, s := range svcs {
-		v := vars(inst, inst.Ports[s.Name], s.Version)
-		if inst.Shared[s.Name] != "" {
-			v.Database = registry.DBPrefix(inst.Name)
-		}
-		add, err := render(s.Name, s.Env, preset.EnvDrop, v)
+		add, err := render(s.Name, s.Env, preset.EnvDrop, ServiceVars(inst, s.Name, s.Version))
 		if err != nil {
 			return nil, err
 		}
@@ -62,6 +58,16 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		out = append(out, add...)
 	}
 	return out, err
+}
+
+// ServiceVars is what a service's templates see: its port and version, and
+// the instance's own database prefix when the service is shared.
+func ServiceVars(inst *registry.Instance, name, version string) catalog.Vars {
+	v := vars(inst, inst.Ports[name], version)
+	if inst.Shared[name] != "" {
+		v.Database = registry.DBPrefix(inst.Name)
+	}
+	return v
 }
 
 func vars(inst *registry.Instance, port int, version string) catalog.Vars {

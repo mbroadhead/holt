@@ -110,6 +110,39 @@ func TestSharedPostgresTemplateClones(t *testing.T) {
 		t.Fatalf("server ups %v", d.ups[srv]) // one per holt up; compose up is idempotent
 	}
 
+	// Logs and shells of a shared service go to its server.
+	var checked []string
+	ready := true
+	orig := runCheck
+	runCheck = func(argv []string) bool { checked = argv; return ready }
+	t.Cleanup(func() { runCheck = orig })
+	if argv, _ := o.ShellCommand(Target{Instance: w.Name}, "postgres", nil, true); strings.Join(argv, " ") != "exec "+srv+" postgres true psql -U postgres -d myapp_feat_x_development" {
+		t.Fatalf("sh postgres: %v", argv)
+	}
+	if got := strings.Join(checked, " "); got != "exec "+srv+" postgres false sh -c psql -U postgres -d myapp_feat_x_development -Atc 'select 1'" {
+		t.Fatalf("check %s", got)
+	}
+	ready = false
+	if argv, _ := o.ShellCommand(Target{Instance: w.Name}, "postgres", nil, true); strings.Join(argv, " ") != "exec "+srv+" postgres true psql -U postgres" {
+		t.Fatalf("sh postgres before the database exists: %v", argv)
+	}
+	checked = nil
+	if argv, _ := o.ShellCommand(Target{Instance: w.Name}, "postgres", []string{"psql", "-l"}, true); checked != nil || strings.Join(argv, " ") != "exec "+srv+" postgres true psql -l" {
+		t.Fatalf("a command given still ran the check, or was replaced: %v %v", checked, argv)
+	}
+	if argv, _ := o.ShellCommand(Target{Instance: w.Name}, "redis", []string{"redis-cli", "info"}, false); strings.Join(argv, " ") != "exec "+w.Name+" redis false redis-cli info" {
+		t.Fatalf("sh redis: %v", argv)
+	}
+	if _, err := o.ShellCommand(Target{Instance: w.Name}, "nope", nil, true); err == nil || !strings.Contains(err.Error(), "have: postgres, redis") {
+		t.Fatalf("sh nope: %v", err)
+	}
+	if argv, _ := o.LogsCommand(Target{Instance: w.Name}, []string{"postgres"}, true); strings.Join(argv, " ") != "logs "+srv+" true postgres" {
+		t.Fatalf("logs postgres: %v", argv)
+	}
+	if _, err := o.LogsCommand(Target{Instance: w.Name}, []string{"redis", "postgres"}, false); err == nil {
+		t.Fatal("logs across an instance and a shared server")
+	}
+
 	// Destroy drops the worktree's databases and leaves main's and the templates.
 	if _, err := o.Destroy(ctx, Target{Instance: w.Name}); err != nil {
 		t.Fatal(err)

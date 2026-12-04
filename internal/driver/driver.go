@@ -99,6 +99,14 @@ type Cloner interface {
 	CloneDatabases(ctx context.Context, from, to *registry.Instance) ([]string, error)
 }
 
+// Console gives the commands that stream an instance's logs and run a command
+// in one of its containers, for the CLI to exec on the terminal. A driver
+// that cannot leaves it out.
+type Console interface {
+	LogsCommand(inst *registry.Instance, services []string, follow bool) ([]string, error)
+	ExecCommand(inst *registry.Instance, service string, cmd []string, tty bool) ([]string, error)
+}
+
 // SQLRunner runs SQL on an instance's postgres. A driver that cannot leaves it out.
 type SQLRunner interface {
 	// SQL runs one statement as the superuser and returns the output's fields.

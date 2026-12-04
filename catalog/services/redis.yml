@@ -5,6 +5,7 @@ compose:
   image: redis:{{.Version}}
   container_port: 6379
   volume: /data
+shell: redis-cli
 health: redis-cli -p {{.Port}} ping
 env:
   REDIS_URL: redis://127.0.0.1:{{.Port}}/0

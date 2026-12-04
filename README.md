@@ -11,6 +11,7 @@ database. Anything else lists its services:
 
 ```sh
 go build -o ~/bin/holt ./cmd/holt
+holt init        # or write a starter holt.yml: detected preset, its services, the rest as comments
 cat > holt.yml <<'YML'
 preset: none            # optional: turn detection off
 services:
@@ -28,6 +29,9 @@ holt env         # --format sh|dotenv|json
 holt run         # the preset's web process on $PORT
 holt open        # http://myapp.localhost, or http://feat-x.myapp.localhost in a worktree
 holt exec -- sh -c 'bin/rails server -p $PORT'
+holt logs [-f] [service...]   # this instance's container logs
+holt sh postgres              # psql on the database DATABASE_URL names (the server's own until it exists)
+holt sh redis -- redis-cli info   # or any command there; exit status passes through
 holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading

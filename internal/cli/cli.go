@@ -240,6 +240,48 @@ func Root() *cobra.Command {
 		},
 	})
 
+	var follow bool
+	logs := &cobra.Command{
+		Use:   "logs [service...]",
+		Short: "Print the logs of this checkout's containers, or of the services named",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			argv, err := o.LogsCommand(target(), args, follow)
+			if err != nil {
+				return err
+			}
+			return execv(argv)
+		},
+	}
+	logs.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines")
+	root.AddCommand(logs)
+
+	root.AddCommand(&cobra.Command{
+		Use:   "sh <service> [-- command...]",
+		Short: "Open a shell in a service's container: psql, redis-cli, else sh; or run a command there",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			argv, err := o.ShellCommand(target(), args[0], args[1:], term.IsTerminal(int(os.Stdin.Fd())))
+			if err != nil {
+				return err
+			}
+			return execv(argv)
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "init",
+		Short: "Write a starter holt.yml from the detected preset",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			path, err := orchestrator.Init(cwd())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s\n", path)
+			return nil
+		},
+	})
+
 	root.AddCommand(&cobra.Command{
 		Use:   "run [process]",
 		Short: "Run a preset process (default web) with this checkout's env",
@@ -641,6 +683,15 @@ func printRoutes(cmd *cobra.Command) error {
 		fmt.Println("\nHTTPS is off: ports 443, 8443 and 9443 are taken; free one, then holt router up")
 	}
 	return nil
+}
+
+// execv replaces holt with argv, so its terminal, signals and exit status are the user's.
+func execv(argv []string) error {
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, argv, os.Environ())
 }
 
 // instanceFlag is --instance: act on that instance instead of this checkout's.

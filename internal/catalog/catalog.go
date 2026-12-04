@@ -25,8 +25,13 @@ type Service struct {
 		Env           map[string]string `yaml:"env"`
 		Volume        string            `yaml:"volume"`
 	} `yaml:"compose"`
-	Health string            `yaml:"health"`
-	Env    map[string]string `yaml:"env"`
+	Health string `yaml:"health"`
+	Shell  string `yaml:"shell"` // what holt sh runs in the container; default sh
+	// ShellCheck runs first, under sh -c in the container; if it fails,
+	// holt sh runs ShellFallback instead, such as before the app's database exists.
+	ShellCheck    string            `yaml:"shell_check"`
+	ShellFallback string            `yaml:"shell_fallback"`
+	Env           map[string]string `yaml:"env"`
 }
 
 // Resolved is a service with its version chosen.

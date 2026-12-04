@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,13 @@ type fakeDriver struct {
 	network   *driver.Network
 	published map[string][]int // what Published reports
 	files     []string         // the last Up's compose files
+}
+
+func (*fakeDriver) LogsCommand(inst *registry.Instance, services []string, follow bool) ([]string, error) {
+	return append([]string{"logs", inst.Name, fmt.Sprint(follow)}, services...), nil
+}
+func (*fakeDriver) ExecCommand(inst *registry.Instance, service string, cmd []string, tty bool) ([]string, error) {
+	return append([]string{"exec", inst.Name, service, fmt.Sprint(tty)}, cmd...), nil
 }
 
 func (f *fakeDriver) Published(context.Context, []string) (map[string][]int, error) {
