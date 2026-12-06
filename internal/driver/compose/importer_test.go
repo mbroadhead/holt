@@ -26,7 +26,7 @@ func importedDoc() map[string]any {
 				},
 			},
 		},
-		"volumes":  map[string]any{"data": map[string]any{"name": "holt-x_data"}, "ext": map[string]any{"external": true}},
+		"volumes":  map[string]any{"data": map[string]any{"name": "holt-x_data"}, "fixed": map[string]any{"name": "app_mysql"}, "ext": map[string]any{"external": true}},
 		"networks": map[string]any{"default": map[string]any{"name": "holt-x_default"}},
 	}).(map[string]any)
 }
@@ -52,6 +52,12 @@ func TestImportedServicesMoveToAllocatedPorts(t *testing.T) {
 	vols := doc["volumes"].(map[string]any)
 	if vols["data"].(map[string]any)["labels"] == nil || vols["ext"].(map[string]any)["labels"] != nil {
 		t.Fatalf("volumes %v", vols)
+	}
+	if n := vols["fixed"].(map[string]any)["name"]; n != Project(inst)+"_fixed" {
+		t.Fatalf("fixed volume name %v: every instance would share it", n)
+	}
+	if n := vols["ext"].(map[string]any)["name"]; n != nil {
+		t.Fatalf("external volume renamed to %v", n)
 	}
 	if doc["networks"] == nil {
 		t.Fatal("networks dropped")

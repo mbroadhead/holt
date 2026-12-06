@@ -88,7 +88,8 @@ func published(doc map[string]any) map[string][]int {
 
 // mergeImported adds the compose files' services to doc: each published port
 // moved to its allocated loopback port, container_name dropped so instances
-// never collide, holt's labels added; their volumes and networks come along.
+// never collide, holt's labels added; their volumes and networks come along,
+// each volume named for the instance even where the file fixes a name.
 // It returns each service's container port for a network policy: the one it
 // publishes, or 0.
 func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels map[string]string, policy bool) (map[string]int, error) {
@@ -143,6 +144,8 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 				v = map[string]any{}
 			}
 			if ext, _ := v["external"].(bool); !ext {
+				// A fixed name: in the file would put every instance on one volume.
+				v["name"] = Project(inst) + "_" + name
 				v["labels"] = with(labels, "dev.holt.service", name)
 			}
 			mine[name] = v
