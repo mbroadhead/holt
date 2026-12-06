@@ -152,7 +152,7 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	var imported map[string]any
 	if len(spec.Files) > 0 {
 		var err error
-		if imported, err = load(ctx, Project(inst), spec.Files); err != nil {
+		if imported, err = load(ctx, Project(inst), spec.Files, spec.Profiles); err != nil {
 			return err
 		}
 	}

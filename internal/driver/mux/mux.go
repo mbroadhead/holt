@@ -189,9 +189,9 @@ func (m Mux) Snapshots(ctx context.Context) ([]string, error) {
 
 // Compose-only capabilities: compose_files, shared servers, usage.
 
-func (m Mux) Published(ctx context.Context, files []string) (map[string][]int, error) {
+func (m Mux) Published(ctx context.Context, files, profiles []string) (map[string][]int, error) {
 	if i, ok := m.Compose.(driver.Importer); ok {
-		return i.Published(ctx, files)
+		return i.Published(ctx, files, profiles)
 	}
 	return nil, fmt.Errorf("the %s driver cannot run compose_files", m.Compose.Name())
 }

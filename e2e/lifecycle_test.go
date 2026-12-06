@@ -135,3 +135,62 @@ func TestComposeFilesVolumesBelongToTheInstance(t *testing.T) {
 		t.Fatalf("after destroying the worktree: %v", vols)
 	}
 }
+
+func TestComposeFilesNetworksAndProfiles(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{
+		"holt.yml": "project: e2enet\npreset: none\ncompose_files: [compose.yml]\ncompose_profiles: [debug]\n",
+		// An external network with a fixed name, as a repo's own stack may join
+		// one: it does not even exist here, and each instance gets its own.
+		"compose.yml": `services:
+  box:
+    image: alpine
+    command: sleep 3000
+    networks: [sealed]
+  extra:
+    image: alpine
+    command: sleep 3000
+    profiles: [debug]
+    networks: [sealed]
+  never:
+    image: alpine
+    command: sleep 3000
+    profiles: [other]
+networks:
+  sealed:
+    name: e2enet-sealed
+    external: true
+`,
+	})
+	wt := worktree(t, main, "feat")
+	r.must(main, "up")
+	r.must(wt, "up")
+
+	for _, c := range []struct{ project, network string }{{"holt-e2enet", "holt-e2enet_sealed"}, {"holt-e2enet-feat", "holt-e2enet-feat_sealed"}} {
+		for _, svc := range []string{"box", "extra"} {
+			out, err := exec.Command("docker", "inspect", c.project+"-"+svc+"-1", "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}").Output()
+			if err != nil {
+				t.Fatalf("%s-%s: %v", c.project, svc, err)
+			}
+			if got := strings.TrimSpace(string(out)); got != c.network {
+				t.Fatalf("%s-%s is on %q, want %s", c.project, svc, got, c.network)
+			}
+		}
+		if exec.Command("docker", "inspect", c.project+"-never-1").Run() == nil {
+			t.Fatalf("%s runs a service of a profile not turned on", c.project)
+		}
+	}
+	// Within an instance the services reach each other by name.
+	if out, err := exec.Command("docker", "exec", "holt-e2enet-extra-1", "ping", "-c1", "-W2", "box").CombinedOutput(); err != nil {
+		t.Fatalf("extra cannot reach box: %v\n%s", err, out)
+	}
+	if exec.Command("docker", "network", "inspect", "e2enet-sealed").Run() == nil {
+		t.Fatal("the file's fixed network name was created")
+	}
+
+	r.must(wt, "destroy", "--yes")
+	r.must(main, "destroy", "--yes")
+	if out, _ := exec.Command("docker", "network", "ls", "-q", "--filter", "name=holt-e2enet").Output(); len(out) > 0 {
+		t.Fatalf("networks left after destroy: %s", out)
+	}
+}

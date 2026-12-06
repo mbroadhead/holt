@@ -17,6 +17,7 @@ func importedDoc() map[string]any {
 				"ports":   []any{map[string]any{"target": int64(3306), "published": "3306", "protocol": "tcp"}},
 				"volumes": []any{map[string]any{"type": "volume", "source": "data", "target": "/var/lib/mysql"}},
 				"labels":  map[string]any{"team": "web"},
+				"profiles": []any{"debug"},
 			},
 			"web": map[string]any{
 				"image": "nginx",
@@ -27,7 +28,11 @@ func importedDoc() map[string]any {
 			},
 		},
 		"volumes":  map[string]any{"data": map[string]any{"name": "holt-x_data"}, "fixed": map[string]any{"name": "app_mysql"}, "ext": map[string]any{"external": true}},
-		"networks": map[string]any{"default": map[string]any{"name": "holt-x_default"}},
+		"networks": map[string]any{
+			"default": map[string]any{"name": "holt-x_default"},
+			"fixed":   map[string]any{"name": "app-sealed"},
+			"shared":  map[string]any{"name": "app-sealed", "external": true},
+		},
 	}).(map[string]any)
 }
 
@@ -59,8 +64,15 @@ func TestImportedServicesMoveToAllocatedPorts(t *testing.T) {
 	if n := vols["ext"].(map[string]any)["name"]; n != nil {
 		t.Fatalf("external volume renamed to %v", n)
 	}
-	if doc["networks"] == nil {
-		t.Fatal("networks dropped")
+	nets, _ := doc["networks"].(map[string]any)
+	for _, key := range []string{"default", "fixed", "shared"} {
+		n, _ := nets[key].(map[string]any)
+		if n["name"] != Project(inst)+"_"+key || n["external"] != nil {
+			t.Fatalf("network %s is %v: every instance would share it", key, n)
+		}
+	}
+	if _, ok := db["profiles"]; ok {
+		t.Fatal("profiles kept: docker compose up would skip the service")
 	}
 	if pub := published(importedDoc()); len(pub["web"]) != 2 || pub["db"][0] != 3306 {
 		t.Fatalf("published %v", pub)

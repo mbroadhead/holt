@@ -240,12 +240,16 @@ mise builds Postgres from source; on macOS without pkg-config, pass ICU:
 ```yaml
 # holt.yml
 compose_files: [docker/compose.dev.yml]
+compose_profiles: [debug]   # optional: as docker compose --profile
 ```
 
 Their services run in the instance's compose project beside the catalog's:
 each published port moves to an allocated port on 127.0.0.1 (the service's
 name is the port key, `<service>-<port>` for further ones), `container_name`
-is dropped, and named volumes belong to the instance. In a workspace, each
+is dropped, and named volumes and networks belong to the instance, even where
+the file fixes a `name:` or marks a network `external`, so worktrees never
+share one. Services in a profile run only when `compose_profiles` turns the
+profile on; services in none always run. In a workspace, each
 member's `holt.yml` brings its own; templates reach them as
 `.Services.<name>`, and the network policy covers them like any container
 (one published port each under a policy). holt reads the files with

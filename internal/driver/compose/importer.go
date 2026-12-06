@@ -16,10 +16,13 @@ import (
 // load is the files as docker compose config resolves them under project:
 // relative paths made absolute, variables filled in, ports in long form,
 // named volumes and networks named for the project.
-func load(ctx context.Context, project string, files []string) (map[string]any, error) {
+func load(ctx context.Context, project string, files, profiles []string) (map[string]any, error) {
 	args := []string{"compose", "-p", project}
 	for _, f := range files {
 		args = append(args, "-f", f)
+	}
+	for _, p := range profiles {
+		args = append(args, "--profile", p)
 	}
 	cmd := exec.CommandContext(ctx, "docker", append(args, "config", "--format", "json")...)
 	cmd.Stderr = os.Stderr
@@ -58,8 +61,8 @@ func numbers(v any) any {
 	return v
 }
 
-func (Driver) Published(ctx context.Context, files []string) (map[string][]int, error) {
-	doc, err := load(ctx, "holt-import", files)
+func (Driver) Published(ctx context.Context, files, profiles []string) (map[string][]int, error) {
+	doc, err := load(ctx, "holt-import", files, profiles)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +91,9 @@ func published(doc map[string]any) map[string][]int {
 
 // mergeImported adds the compose files' services to doc: each published port
 // moved to its allocated loopback port, container_name dropped so instances
-// never collide, holt's labels added; their volumes and networks come along,
-// each volume named for the instance even where the file fixes a name.
+// never collide, holt's labels added, profiles dropped; their volumes and
+// networks come along, each named for the instance even where the file fixes
+// a name or marks a network external.
 // It returns each service's container port for a network policy: the one it
 // publishes, or 0.
 func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels map[string]string, policy bool) (map[string]int, error) {
@@ -100,6 +104,8 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 	for name, raw := range svcs {
 		svc, _ := raw.(map[string]any)
 		delete(svc, "container_name")
+		// load turned on only the profiles wanted, so whatever it kept runs.
+		delete(svc, "profiles")
 		var ports []string
 		for i, t := range pub[name] {
 			proto := ""
@@ -151,6 +157,20 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 			mine[name] = v
 		}
 		doc["volumes"] = mine
+	}
+	if nets, ok := imported["networks"].(map[string]any); ok && !policy {
+		for name, raw := range nets {
+			v, _ := raw.(map[string]any)
+			if v == nil {
+				v = map[string]any{}
+				nets[name] = v
+			}
+			// A fixed name: or external: would put every instance's
+			// containers on one network, where service names resolve to
+			// another instance's containers.
+			delete(v, "external")
+			v["name"] = Project(inst) + "_" + name
+		}
 	}
 	for _, key := range []string{"networks", "configs", "secrets"} {
 		if m, ok := imported[key].(map[string]any); ok && !(policy && key == "networks") {

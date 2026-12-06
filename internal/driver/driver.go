@@ -26,6 +26,7 @@ type Spec struct {
 	Network  *Network // nil: no policy
 	Restore  *Restore // a new instance's data, from a snapshot
 	Files    []string // compose files whose services run beside Services
+	Profiles []string // compose profiles of Files to turn on
 }
 
 // Importer runs services from compose files a repo already has. A driver
@@ -34,7 +35,7 @@ type Importer interface {
 	// Published is, per service of files, the container ports it publishes.
 	// Each gets an allocated loopback port: key the service for the first,
 	// service-<port> for the rest.
-	Published(ctx context.Context, files []string) (map[string][]int, error)
+	Published(ctx context.Context, files, profiles []string) (map[string][]int, error)
 }
 
 // PortKey is the port key of a compose file service's i-th published port.

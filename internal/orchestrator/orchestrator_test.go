@@ -33,7 +33,7 @@ func (*fakeDriver) ExecCommand(inst *registry.Instance, service string, cmd []st
 	return append([]string{"exec", inst.Name, service, fmt.Sprint(tty)}, cmd...), nil
 }
 
-func (f *fakeDriver) Published(context.Context, []string) (map[string][]int, error) {
+func (f *fakeDriver) Published(context.Context, []string, []string) (map[string][]int, error) {
 	return f.published, nil
 }
 

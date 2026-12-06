@@ -57,7 +57,8 @@ type Plan struct {
 	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
 	Group   string         // the workspace, else the project: names the personal secret store
 
-	ComposeFiles []string // absolute; every member's in a workspace
+	ComposeFiles    []string // absolute; every member's in a workspace
+	ComposeProfiles []string // profiles of those files to turn on; every member's
 	Imported     []string // the services those files define
 
 	Shared map[string]bool // services on a server the workspace or project shares
@@ -142,7 +143,7 @@ func Resolve(dir string) (Plan, error) {
 		return Plan{}, err
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
-		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, Shared: shared, Native: native}
+		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, Shared: shared, Native: native}
 	if err := plan.Secrets.Check(); err != nil {
 		return Plan{}, err
 	}
@@ -206,9 +207,12 @@ func Resolve(dir string) (Plan, error) {
 				return Plan{}, fmt.Errorf("member %s: %w", name, err)
 			}
 			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
+			plan.ComposeProfiles = append(plan.ComposeProfiles, mm.ComposeProfiles...)
 		}
 	}
 	slices.Sort(plan.ComposeFiles)
+	slices.Sort(plan.ComposeProfiles)
+	plan.ComposeProfiles = slices.Compact(plan.ComposeProfiles)
 	if err := plan.importCompose(ws); err != nil {
 		return Plan{}, err
 	}
@@ -350,7 +354,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 		if !ok {
 			return nil, nil, fmt.Errorf("the %s driver cannot run compose_files", o.Driver.Name())
 		}
-		if published, err = imp.Published(ctx, plan.ComposeFiles); err != nil {
+		if published, err = imp.Published(ctx, plan.ComposeFiles, plan.ComposeProfiles); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -523,7 +527,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 		return nil, nil, err
 	}
 	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles}); err != nil {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles, Profiles: plan.ComposeProfiles}); err != nil {
 			return nil, nil, err
 		}
 	}
