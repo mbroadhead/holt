@@ -1,0 +1,137 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestWorktreesKeepSeparateData(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{"holt.yml": "project: e2eiso\npreset: none\nservices:\n  postgres: {}\n  redis: {}\n"})
+	wt := worktree(t, main, "feat")
+	r.must(main, "up")
+	r.must(wt, "up")
+
+	a, b := r.envOf(main), r.envOf(wt)
+	for _, k := range []string{"PGPORT", "REDIS_URL", "HOLT_INSTANCE"} {
+		if a[k] == "" || a[k] == b[k] {
+			t.Fatalf("%s: main %q, worktree %q", k, a[k], b[k])
+		}
+	}
+
+	r.sql(main, "create table only_main(x int)")
+	const has = "select count(*) from pg_tables where tablename = 'only_main'"
+	if got := r.sql(wt, has); got != "0" {
+		t.Fatalf("worktree sees main's table: %s", got)
+	}
+
+	r.must(main, "down")
+	if listening(a["PGPORT"]) {
+		t.Fatal("postgres still listening after down")
+	}
+	r.must(main, "up")
+	if got := r.sql(main, has); got != "1" {
+		t.Fatalf("down lost main's data: %s", got)
+	}
+	if r.envOf(main)["PGPORT"] != a["PGPORT"] {
+		t.Fatal("port changed across down and up")
+	}
+
+	r.must(wt, "destroy", "--yes")
+	if left := r.docker("volume", "label=dev.holt.instance=e2eiso-feat"); len(left) > 0 {
+		t.Fatalf("worktree volumes left after destroy: %v", left)
+	}
+	if got := r.sql(main, has); got != "1" {
+		t.Fatalf("destroying the worktree touched main: %s", got)
+	}
+}
+
+func TestPruneRemovesAGoneWorktree(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{"holt.yml": "project: e2eprune\npreset: none\nservices:\n  redis: {}\n"})
+	wt := worktree(t, main, "gone")
+	r.must(wt, "up")
+	git(t, main, "worktree", "remove", "--force", wt)
+
+	plan := r.must(main, "prune")
+	if !strings.Contains(plan, "e2eprune-gone") {
+		t.Fatalf("prune dry run does not list the gone worktree:\n%s", plan)
+	}
+	if len(r.docker("container", "label=dev.holt.instance=e2eprune-gone")) == 0 {
+		t.Fatal("dry run removed containers")
+	}
+	r.must(main, "prune", "--yes")
+	if slices.Contains(r.instances(), "e2eprune-gone") {
+		t.Fatal("instance still registered after prune")
+	}
+	if left := append(r.docker("container", "label=dev.holt.instance=e2eprune-gone"), r.docker("volume", "label=dev.holt.instance=e2eprune-gone")...); len(left) > 0 {
+		t.Fatalf("left after prune: %v", left)
+	}
+}
+
+func TestSnapshotFillsANewWorktree(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{"holt.yml": "project: e2esnap\npreset: none\nservices:\n  postgres: {}\n"})
+	r.must(main, "up")
+	r.sql(main, "create table seeded(x int)")
+	r.must(main, "snapshot")
+
+	wt := worktree(t, main, "feat")
+	r.must(wt, "up")
+	if got := r.sql(wt, "select count(*) from pg_tables where tablename = 'seeded'"); got != "1" {
+		t.Fatalf("new worktree not restored from the snapshot: %s", got)
+	}
+	// Restored, not shared: the worktree's writes stay its own.
+	r.sql(wt, "create table only_wt(x int)")
+	if got := r.sql(main, "select count(*) from pg_tables where tablename = 'only_wt'"); got != "0" {
+		t.Fatalf("main sees the worktree's table: %s", got)
+	}
+
+	if len(r.docker("volume", "label=dev.holt.snapshot")) == 0 {
+		t.Fatal("no snapshot volume")
+	}
+	r.must(main, "snapshot", "rm", "e2esnap")
+	if left := r.docker("volume", "label=dev.holt.snapshot"); len(left) > 0 {
+		t.Fatalf("snapshot volumes left after snapshot rm: %v", left)
+	}
+	if got := r.sql(wt, "select count(*) from pg_tables where tablename = 'seeded'"); got != "1" {
+		t.Fatalf("snapshot rm took the worktree's data: %s", got)
+	}
+}
+
+func TestComposeFilesVolumesBelongToTheInstance(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{
+		"holt.yml": "project: e2ecf\npreset: none\ncompose_files: [compose.yml]\n",
+		// A fixed volume name would put both instances on one volume.
+		"compose.yml": "services:\n  box:\n    image: alpine\n    command: sleep 3000\n    ports: [\"8080:80\"]\n    volumes: [data:/d]\nvolumes:\n  data:\n    name: e2ecf-fixed\n",
+	})
+	wt := worktree(t, main, "feat")
+	r.must(main, "up")
+	r.must(wt, "up")
+
+	vols := r.volumeNames()
+	slices.Sort(vols)
+	if want := []string{"holt-e2ecf-feat_data", "holt-e2ecf_data"}; !slices.Equal(vols, want) {
+		t.Fatalf("volumes %v, want %v", vols, want)
+	}
+	if out, _ := exec.Command("docker", "volume", "ls", "-q", "--filter", "name=e2ecf-fixed").Output(); len(out) > 0 {
+		t.Fatal("the file's fixed volume name was used")
+	}
+	// The file's 8080 moves to an allocated loopback port per instance.
+	for _, inst := range []string{"holt-e2ecf-box-1", "holt-e2ecf-feat-box-1"} {
+		out, err := exec.Command("docker", "port", inst, "80").Output()
+		if err != nil || !strings.HasPrefix(string(out), "127.0.0.1:") || strings.Contains(string(out), ":8080") {
+			t.Fatalf("%s publishes %q (%v)", inst, out, err)
+		}
+	}
+
+	r.must(wt, "destroy", "--yes")
+	if vols := r.volumeNames(); !slices.Equal(vols, []string{"holt-e2ecf_data"}) {
+		t.Fatalf("after destroying the worktree: %v", vols)
+	}
+}

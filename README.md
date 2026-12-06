@@ -318,3 +318,18 @@ Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
 (rolls over past 10 MB): time, instance, secret, source, how it was served,
 what asked (`exec <cmd>`, `run <process>`, a hook or step) and the pid; never
 the value. `holt secret log [-n N] [--json]` shows the latest.
+
+## Tests
+
+`go test ./...` runs the unit tests, with fake drivers and no Docker.
+
+`go test -tags e2e ./e2e/` builds holt and runs it against real Docker in
+throwaway git repos, each test with its own `HOLT_STATE_DIR` and
+`HOLT_CONFIG_DIR`: separate data per worktree, down and up keep data, destroy
+and prune, snapshots, `compose_files` volumes, native services with Docker
+unreachable (skipped without mise's postgres@16 and redis@7), and shared
+Postgres. Each test ends by destroying, pruning, and failing on any container
+or volume left with its state label. About a minute. It refuses to run while a
+Caddy admin API answers on localhost:2019, since the router's admin address is
+fixed and a test instance would change a real router's routes; routing is not
+covered.
