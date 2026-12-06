@@ -68,7 +68,7 @@ func TestPolicyLayout(t *testing.T) {
 	}
 	gw := svc["gw-api"]
 	if !slices.Equal(gw.Ports, []string{"127.0.0.1:20002:20002"}) || !slices.Equal(gw.Networks, []string{"outside", "ingress-api"}) ||
-		gw.Command[2] != "TCP:api:8000" {
+		!slices.Equal(gw.Command, []string{"sh", "-c", "exec socat TCP-LISTEN:20002,fork,reuseaddr TCP:api:8000"}) {
 		t.Errorf("gw-api %+v", gw)
 	}
 	for name, n := range doc.Networks {

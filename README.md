@@ -149,7 +149,9 @@ member of the instance; `holt ws ls` lists workspaces, instances and URLs.
 
 A `network:` section turns on policy for the workspace's containers. Each
 then sits on internal networks only, and the host reaches it through a small
-gateway published on `127.0.0.1`, so ports and hostnames stay the same.
+gateway published on `127.0.0.1` that forwards every port the container
+publishes (TCP or UDP, catalog extra ports such as mailpit's inbox too), so
+ports and hostnames stay the same.
 
 ```yaml
 network:
@@ -251,8 +253,8 @@ the file fixes a `name:` or marks a network `external`, so worktrees never
 share one. Services in a profile run only when `compose_profiles` turns the
 profile on; services in none always run. In a workspace, each
 member's `holt.yml` brings its own; templates reach them as
-`.Services.<name>`, and the network policy covers them like any container
-(one published port each under a policy). holt reads the files with
+`.Services.<name>`, and the network policy covers them like any container.
+holt reads the files with
 `docker compose config`, so `.env` interpolation and relative paths work.
 Their volumes are not in snapshots.
 

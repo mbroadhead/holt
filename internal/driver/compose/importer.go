@@ -94,12 +94,12 @@ func published(doc map[string]any) map[string][]int {
 // never collide, holt's labels added, profiles dropped; their volumes and
 // networks come along, each named for the instance even where the file fixes
 // a name or marks a network external.
-// It returns each service's container port for a network policy: the one it
-// publishes, or 0.
-func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels map[string]string, policy bool) (map[string]int, error) {
+// It returns, for a network policy, each service's published ports, none for
+// a service that publishes nothing.
+func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels map[string]string, policy bool) (map[string][]gate, error) {
 	services := doc["services"].(map[string]any)
 	pub := published(imported)
-	gated := map[string]int{}
+	gated := map[string][]gate{}
 	svcs, _ := imported["services"].(map[string]any)
 	for name, raw := range svcs {
 		svc, _ := raw.(map[string]any)
@@ -107,26 +107,19 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 		// load turned on only the profiles wanted, so whatever it kept runs.
 		delete(svc, "profiles")
 		var ports []string
+		gated[name] = []gate{}
 		for i, t := range pub[name] {
 			proto := ""
 			if pm, _ := svc["ports"].([]any)[i].(map[string]any); pm["protocol"] == "udp" {
 				proto = "/udp"
 			}
-			ports = append(ports, fmt.Sprintf("127.0.0.1:%d:%d%s", inst.Ports[driver.PortKey(name, i, t)], t, proto))
+			host := inst.Ports[driver.PortKey(name, i, t)]
+			ports = append(ports, fmt.Sprintf("127.0.0.1:%d:%d%s", host, t, proto))
+			gated[name] = append(gated[name], gate{host: host, target: t, udp: proto != ""})
 		}
 		delete(svc, "ports")
 		if len(ports) > 0 {
 			svc["ports"] = ports
-		}
-		if policy {
-			// shortcut: one gateway per container, so one published port under a policy.
-			if len(pub[name]) > 1 {
-				return nil, fmt.Errorf("compose_files service %s publishes %d ports; under a network policy holt publishes one per container", name, len(pub[name]))
-			}
-			gated[name] = 0
-			if len(pub[name]) == 1 {
-				gated[name] = pub[name][0]
-			}
 		}
 		l := with(labels, "dev.holt.service", name)
 		if old, ok := svc["labels"].(map[string]any); ok {
@@ -181,6 +174,9 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 			maps.Copy(cur, m)
 			doc[key] = cur
 		}
+	}
+	if !policy {
+		return nil, nil
 	}
 	return gated, nil
 }

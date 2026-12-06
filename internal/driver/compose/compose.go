@@ -125,7 +125,7 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 	if len(volumes) > 0 {
 		doc["volumes"] = volumes
 	}
-	var gated map[string]int
+	var gated map[string][]gate
 	if imported != nil {
 		var err error
 		if gated, err = mergeImported(doc, imported, inst, labels, spec.Network != nil); err != nil {
@@ -135,13 +135,17 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 	if spec.Network != nil {
 		ports := gated
 		if ports == nil {
-			ports = map[string]int{}
+			ports = map[string][]gate{}
 		}
 		for _, s := range svcs {
-			ports[s.Name] = s.Compose.ContainerPort
+			gs := []gate{{host: inst.Ports[s.Name], target: s.Compose.ContainerPort}}
+			for _, n := range slices.Sorted(maps.Keys(s.Compose.ExtraPorts)) {
+				gs = append(gs, gate{host: inst.Ports[catalog.ExtraKey(s.Name, n)], target: s.Compose.ExtraPorts[n]})
+			}
+			ports[s.Name] = gs
 		}
 		for _, a := range apps {
-			ports[a.Name] = a.Port
+			ports[a.Name] = []gate{{host: inst.Ports[a.Name], target: a.Port}}
 		}
 		applyPolicy(doc, inst, spec.Network, ports, labels)
 	}

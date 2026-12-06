@@ -16,8 +16,8 @@ import (
 // what cuts a container off from the internet, so:
 //
 //   - every container is only on internal networks;
-//   - gw-<c>, a socat container on <c>'s own ingress network and on the
-//     outside network, publishes <c>'s port to 127.0.0.1;
+//   - gw-<c>, a container on <c>'s own ingress network and on the outside
+//     network, publishes each of <c>'s ports to 127.0.0.1, one socat each;
 //   - containers reach each other over one internal mesh, or, with links,
 //     over one internal network per linked pair;
 //   - open egress adds the outside network; an allow list adds an internal
@@ -32,7 +32,42 @@ const (
 	proxyDockerfile   = "FROM alpine:3.20\nRUN apk add --no-cache tinyproxy\n"
 )
 
-func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network, ports map[string]int, labels map[string]string) {
+// gate is one port a gateway publishes: host on 127.0.0.1 to target in the container.
+type gate struct {
+	host, target int
+	udp          bool
+}
+
+// forward is the socat that carries g to container c.
+func (g gate) forward(c string) string {
+	if g.udp {
+		return fmt.Sprintf("socat UDP4-RECVFROM:%d,fork,reuseaddr UDP4:%s:%d", g.host, c, g.target)
+	}
+	return fmt.Sprintf("socat TCP-LISTEN:%d,fork,reuseaddr TCP:%s:%d", g.host, c, g.target)
+}
+
+// supervise is the gateway's shell command. One forwarder is exec'd, so socat
+// is pid 1 and stops on the first signal. Several run in the background: the
+// gateway exits when any one does, and restart brings all back, rather than
+// run on with a port dead. busybox's wait -n misses a child killed from
+// outside, so the shell polls; pid 1 ignores SIGTERM unless trapped.
+func supervise(forwards []string) string {
+	if len(forwards) == 1 {
+		return "exec " + forwards[0]
+	}
+	var b strings.Builder
+	var pids, alive []string
+	for i, f := range forwards {
+		fmt.Fprintf(&b, "%s & p%d=$!; ", f, i)
+		pids = append(pids, fmt.Sprintf("$p%d", i))
+		alive = append(alive, fmt.Sprintf("kill -0 $p%d 2>/dev/null", i))
+	}
+	fmt.Fprintf(&b, "trap 'kill %s; exit 0' TERM INT; while %s; do sleep 1; done; exit 1",
+		strings.Join(pids, " "), strings.Join(alive, " && "))
+	return b.String()
+}
+
+func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network, ports map[string][]gate, labels map[string]string) {
 	services := doc["services"].(map[string]any)
 	networks := map[string]any{outside: map[string]any{}}
 	internal := func(name string) string {
@@ -74,16 +109,27 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		sort.Strings(nets)
 		svc["networks"] = dedupe(nets)
 
-		host := inst.Ports[c]
-		if ports[c] == 0 {
+		if len(ports[c]) == 0 {
 			continue // publishes nothing, so no gateway
 		}
+		var published, forwards []string
+		for _, g := range ports[c] {
+			proto := ""
+			if g.udp {
+				proto = "/udp"
+			}
+			published = append(published, fmt.Sprintf("127.0.0.1:%d:%d%s", g.host, g.host, proto))
+			forwards = append(forwards, g.forward(c))
+		}
+		// $$: compose interpolates $ in the file, and the shell needs its own.
+		command := []string{"sh", "-c", strings.ReplaceAll(supervise(forwards), "$", "$$")}
 		services["gw-"+c] = map[string]any{
 			"image":    "holt-gateway:1",
 			"build":    map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
 			"networks": []string{outside, "ingress-" + c},
-			"ports":    []string{fmt.Sprintf("127.0.0.1:%d:%d", host, host)},
-			"command":  []string{"socat", fmt.Sprintf("TCP-LISTEN:%d,fork,reuseaddr", host), fmt.Sprintf("TCP:%s:%d", c, ports[c])},
+			"ports":    published,
+			"command":  command,
+			"restart":  "unless-stopped",
 			"labels":   with(labels, "dev.holt.service", "gw-"+c),
 		}
 	}

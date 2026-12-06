@@ -1,8 +1,11 @@
 package compose
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -82,17 +85,31 @@ func TestImportedServicesMoveToAllocatedPorts(t *testing.T) {
 func TestImportedServicesUnderPolicy(t *testing.T) {
 	inst := &registry.Instance{Name: "x", Ports: map[string]int{"db": 21000, "web": 21001, "web-53": 21002}}
 	spec := driver.Spec{Network: &driver.Network{Egress: map[string]driver.Egress{"db": {Mode: "deny"}, "web": {Mode: "deny"}}}}
-	if _, err := render(inst, spec, importedDoc()); err == nil || !strings.Contains(err.Error(), "publishes 2 ports") {
-		t.Fatalf("two ports under a policy: %v", err)
-	}
-	doc := importedDoc()
-	delete(doc["services"].(map[string]any), "web")
-	out, err := render(inst, spec, doc)
+	out, err := render(inst, spec, importedDoc())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(out)
-	if !strings.Contains(s, "gw-db:") || !strings.Contains(s, "127.0.0.1:21000:21000") || strings.Contains(s, "holt-x_default") {
-		t.Fatalf("db is not behind a gateway on policy networks:\n%s", s)
+	var doc struct {
+		Services map[string]struct {
+			Ports   []string
+			Command []string
+		}
+	}
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "holt-x_default") || len(doc.Services["db"].Ports) != 0 || len(doc.Services["web"].Ports) != 0 {
+		t.Fatalf("a container publishes past its gateway, or sits on the file's network:\n%s", out)
+	}
+	if gw := doc.Services["gw-db"]; !slices.Equal(gw.Ports, []string{"127.0.0.1:21000:21000"}) ||
+		!slices.Equal(gw.Command, []string{"sh", "-c", "exec socat TCP-LISTEN:21000,fork,reuseaddr TCP:db:3306"}) {
+		t.Fatalf("gw-db %+v", gw)
+	}
+	// Two ports, one of them UDP: one gateway, one socat each.
+	if gw := doc.Services["gw-web"]; !slices.Equal(gw.Ports, []string{"127.0.0.1:21001:21001", "127.0.0.1:21002:21002/udp"}) ||
+		!slices.Equal(gw.Command, []string{"sh", "-c", "socat TCP-LISTEN:21001,fork,reuseaddr TCP:web:80 & p0=$$!; " +
+			"socat UDP4-RECVFROM:21002,fork,reuseaddr UDP4:web:53 & p1=$$!; " +
+			"trap 'kill $$p0 $$p1; exit 0' TERM INT; while kill -0 $$p0 2>/dev/null && kill -0 $$p1 2>/dev/null; do sleep 1; done; exit 1"}) {
+		t.Fatalf("gw-web %+v", gw)
 	}
 }
