@@ -84,6 +84,7 @@ func TestNetworkPolicyPublishesEveryPort(t *testing.T) {
 		"compose.yml": `services:
   box:
     image: alpine
+    init: true # sh as pid 1 would ignore SIGTERM and hold down for 10 s
     command: ["sh", "-c", "while true; do echo one | nc -l -p 8001; done & while true; do echo two | nc -l -p 8002; done & wait"]
     ports: ["18001:8001", "18002:8002"]
   udp:
@@ -157,6 +158,7 @@ func TestGatewayRestartsWhenAForwarderDies(t *testing.T) {
 		"compose.yml": `services:
   box:
     image: alpine
+    init: true # sh as pid 1 would ignore SIGTERM and hold down for 10 s
     command: ["sh", "-c", "while true; do echo one | nc -l -p 8001; done & while true; do echo two | nc -l -p 8002; done & wait"]
     ports: ["18001:8001", "18002:8002"]
 `,

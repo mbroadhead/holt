@@ -88,11 +88,23 @@ func writeApproval(group string, grants []string) error {
 		return err
 	}
 	data, _ := json.MarshalIndent(approval{Grants: grants, Approved: time.Now()}, "", "  ")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	// A temp file of its own: parallel ups approving the same group must not
+	// rename each other's file away.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(append(data, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
 
 // SnapshotGrants is what copying the plan's compose_files volumes into a
