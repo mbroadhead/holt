@@ -15,7 +15,7 @@ func Run(name, dir string, cmds []string, vars []envgen.Var) error {
 		fmt.Fprintf(os.Stderr, "holt: %s: %s\n", name, c)
 		cmd := exec.Command("sh", "-c", c)
 		cmd.Dir = dir
-		cmd.Env = envgen.Environ(vars)
+		cmd.Env = environ(vars)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s hook %q failed: %w; fix it and run holt up again", name, c, err)
@@ -28,6 +28,16 @@ func Run(name, dir string, cmds []string, vars []envgen.Var) error {
 func Check(dir, test string, vars []envgen.Var) bool {
 	cmd := exec.Command("sh", "-c", test)
 	cmd.Dir = dir
-	cmd.Env = envgen.Environ(vars)
+	cmd.Env = environ(vars)
 	return cmd.Run() == nil
+}
+
+// environ is the checkout's env plus HOLT_BIN, so a hook calls back this holt,
+// not whichever holt PATH finds.
+func environ(vars []envgen.Var) []string {
+	env := envgen.Environ(vars)
+	if self, err := os.Executable(); err == nil {
+		env = append(env, "HOLT_BIN="+self)
+	}
+	return env
 }

@@ -30,7 +30,7 @@ preset: none            # optional: turn detection off
 services:
   postgres: { version: "16" }
   redis: {}
-hooks:                  # replaces the preset's list per hook
+hooks:                  # replaces the preset's list per hook; $HOLT_BIN calls holt back
   after_create: [bin/setup]
 link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
 processes:              # replaces the preset's per process; holt run [name]
