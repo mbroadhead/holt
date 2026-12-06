@@ -364,3 +364,7 @@ A router is marked with the state dir that started it, and holt only routes
 into, rebuilds or stops a router its own state dir owns; the admin address,
 localhost:2019, is the same for all of them. A router started before that mark
 is treated as the default state dir's.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
