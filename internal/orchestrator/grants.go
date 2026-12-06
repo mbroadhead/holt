@@ -95,26 +95,58 @@ func writeApproval(group string, grants []string) error {
 	return os.Rename(tmp, path)
 }
 
-// Pending is the plan's grants that were never approved, or were removed since.
-func Pending(plan Plan) ([]string, error) {
-	a, err := readApproval(plan.Group)
-	if err != nil {
-		return nil, err
+// SnapshotGrants is what copying the plan's compose_files volumes into a
+// snapshot, and from it into every new instance, needs a person to approve.
+// Such a volume may hold anything, a production dump included, and the
+// grant covers every one: a marker in holt.yml an agent could delete would
+// not hold. Catalog services' volumes need none.
+func SnapshotGrants(plan Plan) []string {
+	var g []string
+	for _, v := range plan.Volumes {
+		g = append(g, "snapshot volume "+v)
 	}
-	cur := Grants(plan)
-	if a == nil {
-		if slices.Equal(cur, []string{defaultGrant}) {
-			return nil, nil
+	return g
+}
+
+// pending is what the plan needs that was never approved, or was removed
+// since; with snapshot, its snapshot grants too. record is what the approval
+// file should then hold: approved snapshot grants survive holt up, which does
+// not check them, as long as their volume is still in the plan.
+func pending(plan Plan, snapshot bool) (pending, record []string, a *approval, err error) {
+	if a, err = readApproval(plan.Group); err != nil {
+		return nil, nil, nil, err
+	}
+	var have []string
+	if a != nil {
+		have = a.Grants
+	}
+	cur, snaps := Grants(plan), SnapshotGrants(plan)
+	record = slices.Clone(cur)
+	for _, g := range snaps {
+		if slices.Contains(have, g) || snapshot {
+			record = append(record, g)
 		}
-		return cur, nil
 	}
-	var pending []string
-	for _, g := range cur {
-		if !slices.Contains(a.Grants, g) {
+	slices.Sort(record)
+	want := cur
+	if a == nil && slices.Equal(cur, []string{defaultGrant}) {
+		want = nil // a plain project's first use asks nothing
+	}
+	if snapshot {
+		want = append(slices.Clone(want), snaps...)
+	}
+	for _, g := range want {
+		if !slices.Contains(have, g) {
 			pending = append(pending, g)
 		}
 	}
-	return pending, nil
+	return pending, record, a, nil
+}
+
+// Pending is the plan's grants that were never approved, or were removed since.
+func Pending(plan Plan) ([]string, error) {
+	p, _, _, err := pending(plan, false)
+	return p, err
 }
 
 // ErrNotApproved is returned when a config widened and no person approved it.
@@ -122,35 +154,36 @@ var ErrNotApproved = errors.New("not approved")
 
 // approve checks the plan against the approved grants. Narrowing is recorded
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
-func approve(plan Plan) error {
-	pending, err := Pending(plan)
+// With snapshot it also needs the plan's snapshot grants.
+func approve(plan Plan, snapshot bool) error {
+	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {
 		return err
 	}
-	cur := Grants(plan)
-	if len(pending) == 0 {
-		if a, _ := readApproval(plan.Group); a == nil || !slices.Equal(a.Grants, cur) {
-			return writeApproval(plan.Group, cur)
+	if len(pend) == 0 {
+		if a == nil || !slices.Equal(a.Grants, record) {
+			return writeApproval(plan.Group, record)
 		}
 		return nil
 	}
-	prompt := fmt.Sprintf("%s now grants:\n  %s\nApprove?", plan.Group, strings.Join(pending, "\n  "))
+	prompt := fmt.Sprintf("%s now grants:\n  %s\nApprove?", plan.Group, strings.Join(pend, "\n  "))
 	if Confirm == nil || !Confirm(prompt) {
 		return fmt.Errorf("%w: %s now grants %s; a person must run holt approve in a terminal in this checkout",
-			ErrNotApproved, plan.Group, strings.Join(pending, ", "))
+			ErrNotApproved, plan.Group, strings.Join(pend, ", "))
 	}
-	return writeApproval(plan.Group, cur)
+	return writeApproval(plan.Group, record)
 }
 
-// Approve is holt approve: it asks for whatever is pending in the checkout at dir.
+// Approve is holt approve: it asks for whatever is pending in the checkout at
+// dir, snapshot grants included, so a later holt snapshot needs no person.
 func Approve(dir string) ([]string, error) {
 	plan, err := Resolve(dir)
 	if err != nil {
 		return nil, err
 	}
-	pending, err := Pending(plan)
-	if err != nil || len(pending) == 0 {
+	pend, _, _, err := pending(plan, true)
+	if err != nil || len(pend) == 0 {
 		return nil, err
 	}
-	return pending, approve(plan)
+	return pend, approve(plan, true)
 }

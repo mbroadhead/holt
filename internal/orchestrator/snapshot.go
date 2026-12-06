@@ -78,6 +78,15 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 	if !from.SetUp {
 		return nil, fmt.Errorf("%s is not set up yet: its first holt up has not finished", from.Name)
 	}
+	// The main checkout's config names the compose_files volumes, and copying
+	// them needs a person's approval first.
+	plan, err := Resolve(from.Root)
+	if err != nil {
+		return nil, err
+	}
+	if err := approve(plan, true); err != nil {
+		return nil, err
+	}
 	// Unrecorded while copying, so a failed refresh never leaves half a snapshot in use.
 	if err := registry.Update(func(r *registry.Registry) error {
 		delete(r.Snapshots, name)
@@ -92,13 +101,18 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 		}
 	}
 	var copied []string
-	if len(services) > 0 {
-		if copied, err = s.Snapshot(ctx, from, name, services); err != nil {
+	if len(services)+len(plan.Volumes) > 0 {
+		// A compose_files volume is holt-<instance>_<key>, as a service's is, so the driver copies both alike.
+		if copied, err = s.Snapshot(ctx, from, name, slices.Concat(services, plan.Volumes)); err != nil {
 			return nil, err
 		}
 	}
 	snap := &registry.Snapshot{Name: name, From: from.Name, Services: map[string]string{}, Done: maps.Clone(from.Done), Created: time.Now()}
 	for _, svc := range copied {
+		if slices.Contains(plan.Volumes, svc) {
+			snap.Volumes = append(snap.Volumes, svc)
+			continue
+		}
 		snap.Services[svc] = from.Services[svc]
 		if d := from.Drivers[svc]; d != "" {
 			if snap.Drivers == nil {
@@ -165,9 +179,10 @@ func Snapshots() ([]*registry.Snapshot, error) {
 }
 
 // restoreOf is what a new instance restores from its workspace's snapshot,
-// the default one or the one labeled: each service whose version matches.
+// the default one or the one labeled: each service whose version matches,
+// and each of volumes, its compose_files volumes, the snapshot holds.
 // It also gives the instance the snapshot's finished once-steps.
-func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
+func restoreOf(inst *registry.Instance, label string, volumes []string) (*driver.Restore, error) {
 	name, err := SnapshotID(Group(inst), label)
 	if err != nil {
 		return nil, err
@@ -195,6 +210,11 @@ func restoreOf(inst *registry.Instance, label string) (*driver.Restore, error) {
 		case v == "":
 		default:
 			warn("%s starts empty: snapshot %s holds version %s, this instance runs %s", svc, snap.Name, snap.Services[svc], v)
+		}
+	}
+	for _, v := range snap.Volumes {
+		if slices.Contains(volumes, v) {
+			r.Services = append(r.Services, v)
 		}
 	}
 	if len(r.Services) == 0 {

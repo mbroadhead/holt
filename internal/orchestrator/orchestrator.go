@@ -60,6 +60,7 @@ type Plan struct {
 	ComposeFiles    []string // absolute; every member's in a workspace
 	ComposeProfiles []string // profiles of those files to turn on; every member's
 	Imported     []string // the services those files define
+	Volumes      []string // the named volumes those files define, external ones left out
 
 	Shared map[string]bool // services on a server the workspace or project shares
 	Native map[string]bool // services the native driver runs as host processes
@@ -232,6 +233,15 @@ func (p *Plan) importCompose(ws *workspace.Workspace) error {
 	if err != nil {
 		return err
 	}
+	if p.Volumes, err = manifest.ComposeVolumes(p.ComposeFiles); err != nil {
+		return err
+	}
+	for _, v := range p.Volumes {
+		// A catalog service's volume is holt-<instance>_<service> too.
+		if slices.ContainsFunc(p.Services, func(s catalog.Resolved) bool { return s.Name == v }) {
+			return fmt.Errorf("compose_files volume %q has the name of a catalog service; rename one", v)
+		}
+	}
 	for _, n := range names {
 		if slices.ContainsFunc(p.Services, func(s catalog.Resolved) bool { return s.Name == n }) {
 			return fmt.Errorf("compose_files service %q has the name of a catalog service; rename one", n)
@@ -331,7 +341,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := approve(plan); err != nil {
+	if err := approve(plan, false); err != nil {
 		return nil, nil, err
 	}
 	// Ports of services already running are ours; only stopped ones are probed.
@@ -494,7 +504,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 	// An instance whose services never came up yet starts from its workspace's snapshot.
 	var restore *driver.Restore
 	if inst.State == "adopted" {
-		if restore, err = restoreOf(&inst, from); err != nil {
+		if restore, err = restoreOf(&inst, from, plan.Volumes); err != nil {
 			return nil, nil, err
 		}
 	} else if from != "" {
@@ -763,7 +773,7 @@ func (p Plan) SecretVars(ctx context.Context, purpose string, vars []envgen.Var)
 	if len(p.Secrets.Values) == 0 {
 		return nil, nil
 	}
-	if err := approve(p); err != nil {
+	if err := approve(p, false); err != nil {
 		return nil, err
 	}
 	r := p.Resolver()
@@ -819,7 +829,7 @@ func revoke(ctx context.Context, inst *registry.Instance) error {
 	if !minted || plan.Instance != inst.Name {
 		return nil
 	}
-	if err := approve(plan); err != nil {
+	if err := approve(plan, false); err != nil {
 		return err
 	}
 	r := plan.Resolver()

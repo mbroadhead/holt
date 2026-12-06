@@ -49,6 +49,7 @@ type Snapshot struct {
 	Done     map[string]bool   `json:"done,omitempty"`    // once-steps whose effect the data holds
 	Shared   map[string]string `json:"shared,omitempty"`  // service -> server its template databases are on
 	Drivers  map[string]string `json:"drivers,omitempty"` // service -> native, whose data is a directory copy
+	Volumes  []string          `json:"volumes,omitempty"` // compose_files volumes copied, by key
 	Created  time.Time         `json:"created"`
 }
 

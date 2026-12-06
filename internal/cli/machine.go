@@ -212,7 +212,7 @@ func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("snapshot %s saved from %s: %s\n", snap.Name, snap.From, strings.Join(slices.Sorted(maps.Keys(snap.Services)), ", "))
+			fmt.Printf("snapshot %s saved from %s: %s\n", snap.Name, snap.From, strings.Join(slices.Concat(slices.Sorted(maps.Keys(snap.Services)), snap.Volumes), ", "))
 			return nil
 		},
 	}
@@ -236,6 +236,7 @@ func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 				for _, k := range slices.Sorted(maps.Keys(s.Services)) {
 					svcs = append(svcs, k+":"+s.Services[k])
 				}
+				svcs = append(svcs, s.Volumes...)
 				group, label := orchestrator.SnapshotGroup(s.Name)
 				if label == "" {
 					label = "(default)"

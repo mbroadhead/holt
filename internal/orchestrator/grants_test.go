@@ -75,3 +75,38 @@ func TestDroppingNetworkPolicyIsAWidening(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+// Snapshotting compose_files volumes needs a person, but holt up does not:
+// it neither asks for the snapshot grants nor drops them once approved.
+func TestSnapshotVolumesNeedAPerson(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	plan := Plan{Group: "shop", Volumes: []string{"db_data", "uploads"}}
+	Confirm = nil
+	t.Cleanup(func() { Confirm = nil })
+
+	if err := approve(plan, false); err != nil {
+		t.Fatalf("holt up asked for snapshot grants: %v", err)
+	}
+	if err := approve(plan, true); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "snapshot volume db_data") {
+		t.Fatalf("snapshot without a person: %v", err)
+	}
+
+	Confirm = func(string) bool { return true }
+	if err := approve(plan, true); err != nil {
+		t.Fatal(err)
+	}
+	Confirm = nil
+	if err := approve(plan, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := approve(plan, true); err != nil {
+		t.Fatalf("holt up dropped the approved snapshot grants: %v", err)
+	}
+
+	// A volume leaving the config drops its grant; coming back asks again.
+	approve(Plan{Group: "shop", Volumes: []string{"uploads"}}, false)
+	if err := approve(plan, true); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "snapshot volume db_data") ||
+		strings.Contains(err.Error(), "uploads") {
+		t.Fatalf("re-added volume: %v", err)
+	}
+}

@@ -196,6 +196,14 @@ rest run, such as a `done_when` migration step. `holt du` lists snapshots, and
 `holt prune` deletes one once no instance of its workspace is left.
 Compose copies volumes in full, so each copy costs the snapshot's size on disk.
 
+Named volumes of `compose_files` go in too, external ones excepted, but only
+once a person approves `snapshot volume <key>` for each: such a volume may hold
+anything, a production dump with personal data included, and a snapshot puts a
+copy of it in every new worktree. `holt snapshot` asks in a terminal, `holt
+approve` approves them ahead, and without a terminal it is refused. `holt up`
+neither asks for these grants nor drops them once approved. Catalog services'
+volumes need no approval.
+
 ### Shared Postgres
 
 ```yaml
@@ -256,7 +264,7 @@ member's `holt.yml` brings its own; templates reach them as
 `.Services.<name>`, and the network policy covers them like any container.
 holt reads the files with
 `docker compose config`, so `.env` interpolation and relative paths work.
-Their volumes are not in snapshots.
+Their named volumes go into snapshots once a person approves (see Snapshots).
 
 ## Secrets
 

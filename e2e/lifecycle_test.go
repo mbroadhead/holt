@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -192,5 +194,56 @@ networks:
 	r.must(main, "destroy", "--yes")
 	if out, _ := exec.Command("docker", "network", "ls", "-q", "--filter", "name=holt-e2enet").Output(); len(out) > 0 {
 		t.Fatalf("networks left after destroy: %s", out)
+	}
+}
+
+// A compose_files volume, such as a repo's own database, goes into a
+// snapshot only once a person approves; new worktrees then start from it.
+func TestSnapshotCopiesComposeFilesVolumesOnceApproved(t *testing.T) {
+	r := newHolt(t)
+	main := repo(t, map[string]string{
+		"holt.yml":    "project: e2escf\npreset: none\ncompose_files: [compose.yml]\n",
+		"compose.yml": "services:\n  box:\n    image: alpine\n    command: sleep 3000\n    volumes: [data:/d]\nvolumes:\n  data: {}\n",
+	})
+	r.must(main, "up")
+	if out, err := exec.Command("docker", "exec", "holt-e2escf-box-1", "sh", "-c", "echo main > /d/marker").CombinedOutput(); err != nil {
+		t.Fatalf("writing main's data: %v\n%s", err, out)
+	}
+
+	// No terminal here, so nobody to ask: refused, and nothing copied.
+	if _, err := r.run(main, "snapshot"); err == nil || !strings.Contains(err.Error(), "snapshot volume data") {
+		t.Fatalf("snapshot without approval: %v", err)
+	}
+	if left := r.docker("volume", "label=dev.holt.snapshot"); len(left) > 0 {
+		t.Fatalf("refused snapshot left volumes: %v", left)
+	}
+
+	// Stand in for the person who runs holt approve in a terminal.
+	approved := filepath.Join(r.state, "approved", "e2escf.json")
+	if err := os.WriteFile(approved, []byte(`{"grants": ["egress * open", "snapshot volume data"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := r.must(main, "snapshot"); !strings.Contains(out, "data") {
+		t.Fatalf("snapshot output names no data volume: %s", out)
+	}
+	if out := r.must(main, "snapshot", "ls"); !strings.Contains(out, "data") {
+		t.Fatalf("snapshot ls names no data volume: %s", out)
+	}
+
+	wt := worktree(t, main, "feat")
+	r.must(wt, "up")
+	out, err := exec.Command("docker", "exec", "holt-e2escf-feat-box-1", "cat", "/d/marker").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "main" {
+		t.Fatalf("worktree's data volume not restored from the snapshot: %q %v", out, err)
+	}
+	// Restored, not shared.
+	exec.Command("docker", "exec", "holt-e2escf-feat-box-1", "sh", "-c", "echo wt > /d/marker").Run()
+	if out, _ := exec.Command("docker", "exec", "holt-e2escf-box-1", "cat", "/d/marker").Output(); strings.TrimSpace(string(out)) != "main" {
+		t.Fatalf("main sees the worktree's write: %q", out)
+	}
+	// holt up rewrites the approval file; the snapshot grant must survive it.
+	r.must(main, "up")
+	if data, _ := os.ReadFile(approved); !strings.Contains(string(data), "snapshot volume data") {
+		t.Fatalf("holt up dropped the snapshot grant:\n%s", data)
 	}
 }
