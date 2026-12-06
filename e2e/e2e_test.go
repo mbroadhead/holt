@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,13 +37,6 @@ func TestMain(m *testing.M) {
 func setup(m *testing.M) (int, error) {
 	if err := exec.Command("docker", "info").Run(); err != nil {
 		return 0, fmt.Errorf("docker is not reachable: %w", err)
-	}
-	// The router's admin address is fixed, so a test instance would edit the
-	// routes of a router started from the real state dir.
-	c := http.Client{Timeout: time.Second}
-	if resp, err := c.Get("http://localhost:2019/config/"); err == nil {
-		resp.Body.Close()
-		return 0, fmt.Errorf("a Caddy admin API answers on localhost:2019; stop it (holt router down) so the tests cannot change its routes")
 	}
 	dir, err := os.MkdirTemp("", "holt-e2e-")
 	if err != nil {
@@ -72,6 +64,7 @@ func setup(m *testing.M) (int, error) {
 			os.Symlink(m, filepath.Join(tools, filepath.Base(m)))
 		}
 	}
+	// No caddy here: a test that wants a router puts it on PATH itself.
 	path = tools + ":/usr/bin:/bin:/usr/sbin:/sbin"
 	return m.Run(), nil
 }
@@ -82,10 +75,20 @@ type holt struct {
 	state  string
 	config string
 	env    []string // extra env for every command
+	xdg    string   // set: state comes from XDG_STATE_HOME, not HOLT_STATE_DIR
 }
 
 func newHolt(t *testing.T) *holt {
 	r := &holt{t: t, state: realDir(t, t.TempDir()), config: realDir(t, t.TempDir())}
+	t.Cleanup(r.cleanup)
+	return r
+}
+
+// newDefaultHolt is a holt that finds its state dir the default way, without
+// HOLT_STATE_DIR: under a throwaway XDG_STATE_HOME, never the real one.
+func newDefaultHolt(t *testing.T) *holt {
+	xdg := realDir(t, t.TempDir())
+	r := &holt{t: t, xdg: xdg, state: filepath.Join(xdg, "holt"), config: realDir(t, t.TempDir())}
 	t.Cleanup(r.cleanup)
 	return r
 }
@@ -101,10 +104,14 @@ func realDir(t *testing.T, dir string) string {
 func (r *holt) run(dir string, args ...string) (string, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
+	state := "HOLT_STATE_DIR=" + r.state
+	if r.xdg != "" {
+		state = "XDG_STATE_HOME=" + r.xdg
+	}
 	cmd.Env = append([]string{
 		"HOME=" + os.Getenv("HOME"),
 		"PATH=" + path,
-		"HOLT_STATE_DIR=" + r.state,
+		state,
 		"HOLT_CONFIG_DIR=" + r.config,
 	}, r.env...)
 	var stdout, stderr strings.Builder

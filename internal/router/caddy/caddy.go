@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -79,6 +80,7 @@ func (r Router) Ensure(ctx context.Context) error {
 			// macOS lets a user bind :80 on every address but not 127.0.0.1:80,
 			// so the server listens everywhere and each route matches loopback
 			// clients only.
+			"@id":             owner(),
 			"listen":          []string{fmt.Sprintf(":%d", port)},
 			"routes":          caddyRoutes(routes),
 			"automatic_https": map[string]any{"disable": true},
@@ -121,6 +123,9 @@ func (r Router) Ensure(ctx context.Context) error {
 }
 
 func (Router) Upsert(ctx context.Context, rt router.Route) error {
+	if _, err := listen(ctx); err != nil {
+		return err
+	}
 	if err := remove(ctx, rt.ID); err != nil {
 		return err
 	}
@@ -160,8 +165,10 @@ func (Router) URL(ctx context.Context, host string) (string, error) {
 
 // Stop asks Caddy to exit.
 func Stop(ctx context.Context) error {
-	if _, err := listen(ctx); err != nil {
+	if _, err := listen(ctx); errors.Is(err, router.ErrDown) {
 		return nil
+	} else if err != nil {
+		return err
 	}
 	_, err := call(ctx, http.MethodPost, "/stop", nil)
 	return err
@@ -169,6 +176,9 @@ func Stop(ctx context.Context) error {
 
 // Hosts lists the routed hostnames and their upstreams, sorted.
 func Hosts(ctx context.Context) ([][2]string, error) {
+	if _, err := listen(ctx); err != nil {
+		return nil, err
+	}
 	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/routes", nil)
 	if err != nil {
 		return nil, err
@@ -323,8 +333,10 @@ func upgrade(ctx context.Context) error {
 // Trust adds the router's root certificate to the system trust store, with
 // caddy trust; macOS asks for an administrator's password.
 func Trust(ctx context.Context) error {
-	if _, err := listen(ctx); err != nil {
+	if _, err := listen(ctx); errors.Is(err, router.ErrDown) {
 		return fmt.Errorf("the router is not running: holt router up first")
+	} else if err != nil {
+		return err
 	}
 	bin, err := exec.LookPath("caddy")
 	if err != nil {
@@ -352,8 +364,27 @@ func Usable(port int) bool {
 	return true
 }
 
+// ForeignError: the router answering on the admin address was started from
+// another state dir, Owner, or by an older holt that did not mark it (Owner "").
+type ForeignError struct{ Owner string }
+
+func (e ForeignError) Error() string {
+	whose := "an older holt's, which only the default state dir uses"
+	if e.Owner != "" {
+		whose = "state dir " + e.Owner
+	}
+	return fmt.Sprintf("the router on %s serves %s, not %s; holt leaves its routes alone", Admin, whose, registry.StateDir())
+}
+
+// owner marks holt's server with the state dir whose registry its routes
+// come from. The admin address is the same for every state dir, so without
+// it a holt with HOLT_STATE_DIR set (a test, a second setup) would rewrite the
+// routes of a router another registry owns.
+func owner() string { return "holt-state:" + registry.StateDir() }
+
 // listen returns the port holt's server listens on. Another program on the
-// admin port, without holt's server, is an error rather than something to take over.
+// admin port, or a router another state dir started, is an error rather
+// than something to take over.
 func listen(ctx context.Context) (int, error) {
 	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/listen", nil)
 	if err != nil {
@@ -370,6 +401,14 @@ func listen(ctx context.Context) (int, error) {
 	_, p, err := net.SplitHostPort(addrs[0])
 	if err != nil {
 		return 0, err
+	}
+	id := ""
+	if out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/@id", nil); err == nil {
+		json.Unmarshal(out, &id)
+	}
+	// A router from before the mark is the default state dir's.
+	if id != owner() && (id != "" || os.Getenv("HOLT_STATE_DIR") != "") {
+		return 0, ForeignError{Owner: strings.TrimPrefix(id, "holt-state:")}
 	}
 	return strconv.Atoi(p)
 }

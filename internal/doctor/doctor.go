@@ -104,6 +104,9 @@ func dockerEngine(ctx context.Context) Check {
 // httpsCheck reports whether the router serves HTTPS and whether its root
 // certificate is in the system keychain, where browsers look.
 func httpsCheck(ctx context.Context) Check {
+	if _, err := caddy.Port(ctx); errors.As(err, new(caddy.ForeignError)) {
+		return Check{"https", Warn, "the router belongs to another state dir (see the router check)", ""}
+	}
 	if !caddy.Running(ctx) {
 		return Check{"https", OK, "router not running; it serves HTTPS on 443 (else 8443 or 9443) once up", ""}
 	}
@@ -142,12 +145,15 @@ func pemDecode(data []byte) ([]byte, error) {
 
 func routerCheck(ctx context.Context) Check {
 	port, err := caddy.Port(ctx)
+	var foreign caddy.ForeignError
 	switch {
 	case err == nil && port == 80:
 		return Check{"router", OK, "running on port 80", ""}
 	case err == nil:
 		return Check{"router", Warn, fmt.Sprintf("running on port %d, so URLs carry :%d", port, port),
 			"free port 80, then holt router down && holt router up"}
+	case errors.As(err, &foreign):
+		return Check{"router", Warn, err.Error(), foreignFix(foreign)}
 	case !errors.Is(err, router.ErrDown):
 		return Check{"router", Fail, err.Error(), "stop the program on " + caddy.Admin + "; holt needs that admin port"}
 	case caddy.Usable(80):
@@ -240,4 +246,13 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// foreignFix: only one router can hold port 80, so this state dir either
+// shares the running one or that one stops first.
+func foreignFix(e caddy.ForeignError) string {
+	if e.Owner == "" {
+		return "unset HOLT_STATE_DIR to use it, or stop it first with holt router down from the default state dir"
+	}
+	return fmt.Sprintf("use that state dir (HOLT_STATE_DIR=%s), or stop its router first: HOLT_STATE_DIR=%s holt router down", e.Owner, e.Owner)
 }

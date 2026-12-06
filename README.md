@@ -327,9 +327,14 @@ the value. `holt secret log [-n N] [--json]` shows the latest.
 throwaway git repos, each test with its own `HOLT_STATE_DIR` and
 `HOLT_CONFIG_DIR`: separate data per worktree, down and up keep data, destroy
 and prune, snapshots, `compose_files` volumes, native services with Docker
-unreachable (skipped without mise's postgres@16 and redis@7), and shared
-Postgres. Each test ends by destroying, pruning, and failing on any container
-or volume left with its state label. About a minute. It refuses to run while a
-Caddy admin API answers on localhost:2019, since the router's admin address is
-fixed and a test instance would change a real router's routes; routing is not
-covered.
+unreachable (skipped without mise's postgres@16 and redis@7), shared Postgres,
+and router ownership. Each test ends by destroying, pruning, and failing on
+any container or volume left with its state label. About a minute. The router
+test starts a real Caddy (from PATH or mise) and checks that a holt with
+another state dir leaves it alone; it skips when a router already answers on
+localhost:2019.
+
+A router is marked with the state dir that started it, and holt only routes
+into, rebuilds or stops a router its own state dir owns; the admin address,
+localhost:2019, is the same for all of them. A router started before that mark
+is treated as the default state dir's.
