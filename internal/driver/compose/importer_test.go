@@ -17,9 +17,9 @@ func importedDoc() map[string]any {
 		"services": map[string]any{
 			"db": map[string]any{
 				"image": "mysql:5.7", "container_name": "app-db",
-				"ports":   []any{map[string]any{"target": int64(3306), "published": "3306", "protocol": "tcp"}},
-				"volumes": []any{map[string]any{"type": "volume", "source": "data", "target": "/var/lib/mysql"}},
-				"labels":  map[string]any{"team": "web"},
+				"ports":    []any{map[string]any{"target": int64(3306), "published": "3306", "protocol": "tcp"}},
+				"volumes":  []any{map[string]any{"type": "volume", "source": "data", "target": "/var/lib/mysql"}},
+				"labels":   map[string]any{"team": "web"},
 				"profiles": []any{"debug"},
 			},
 			"web": map[string]any{
@@ -30,7 +30,7 @@ func importedDoc() map[string]any {
 				},
 			},
 		},
-		"volumes":  map[string]any{"data": map[string]any{"name": "holt-x_data"}, "fixed": map[string]any{"name": "app_mysql"}, "ext": map[string]any{"external": true}},
+		"volumes": map[string]any{"data": map[string]any{"name": "holt-x_data"}, "fixed": map[string]any{"name": "app_mysql"}, "ext": map[string]any{"external": true}},
 		"networks": map[string]any{
 			"default": map[string]any{"name": "holt-x_default"},
 			"fixed":   map[string]any{"name": "app-sealed"},
@@ -111,5 +111,34 @@ func TestImportedServicesUnderPolicy(t *testing.T) {
 			"socat UDP4-RECVFROM:21002,fork,reuseaddr UDP4:web:53 & p1=$$!; " +
 			"trap 'kill $$p0 $$p1; exit 0' TERM INT; while kill -0 $$p0 2>/dev/null && kill -0 $$p1 2>/dev/null; do sleep 1; done; exit 1"}) {
 		t.Fatalf("gw-web %+v", gw)
+	}
+}
+
+// web and its replica both build app-web:local: every instance, and the
+// repo's own compose project, would build over that one tag.
+func TestImportedBuildsGetTheInstancesImage(t *testing.T) {
+	inst := &registry.Instance{Name: "x", Ports: map[string]int{}}
+	imported := map[string]any{"services": map[string]any{
+		"web":    map[string]any{"image": "app-web:local", "build": map[string]any{"context": "/a"}},
+		"replica": map[string]any{"image": "app-web:local", "build": map[string]any{"context": "/a"}},
+		"runner": map[string]any{"image": "app-web:local"},
+		"db":     map[string]any{"image": "mysql:5.7"},
+	}}
+	doc := map[string]any{"services": map[string]any{}}
+	if _, err := mergeImported(doc, imported, inst, map[string]string{}, false); err != nil {
+		t.Fatal(err)
+	}
+	svcs := doc["services"].(map[string]any)
+	for _, name := range []string{"web", "replica"} {
+		if img, ok := svcs[name].(map[string]any)["image"]; ok {
+			t.Fatalf("%s builds into %v, a tag every instance shares", name, img)
+		}
+	}
+	// Sorted, replica builds first: runner runs that build.
+	if img := svcs["runner"].(map[string]any)["image"]; img != "holt-x-replica" {
+		t.Fatalf("runner runs %v", img)
+	}
+	if img := svcs["db"].(map[string]any)["image"]; img != "mysql:5.7" {
+		t.Fatalf("a pulled image changed to %v", img)
 	}
 }

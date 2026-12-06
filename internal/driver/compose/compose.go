@@ -187,12 +187,13 @@ func (Driver) Down(ctx context.Context, inst *registry.Instance) error {
 }
 
 // Destroy also works with no compose file, from the project's labels, so an
-// instance the registry has lost can still be cleaned up.
+// instance the registry has lost can still be cleaned up. It removes the
+// images the instance built, never ones it pulled.
 func (Driver) Destroy(ctx context.Context, inst *registry.Instance) error {
 	if exists(inst) {
-		return run(ctx, inst, "down", "--volumes", "--remove-orphans")
+		return run(ctx, inst, "down", "--volumes", "--rmi", "local", "--remove-orphans")
 	}
-	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project(inst), "down", "--volumes", "--remove-orphans")
+	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project(inst), "down", "--volumes", "--rmi", "local", "--remove-orphans")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("docker compose down for %s: %w", inst.Name, err)

@@ -59,8 +59,9 @@ type Plan struct {
 
 	ComposeFiles    []string // absolute; every member's in a workspace
 	ComposeProfiles []string // profiles of those files to turn on; every member's
-	Imported     []string // the services those files define
-	Volumes      []string // the named volumes those files define, external ones left out
+	WebPort         string   // a compose port key that serves the checkout's web
+	Imported        []string // the services those files define
+	Volumes         []string // the named volumes those files define, external ones left out
 
 	Shared map[string]bool // services on a server the workspace or project shares
 	Native map[string]bool // services the native driver runs as host processes
@@ -122,6 +123,9 @@ func Resolve(dir string) (Plan, error) {
 		}
 		preset.Processes = procs
 	}
+	if m.WebPort != "" && len(preset.Processes) > 0 {
+		return Plan{}, fmt.Errorf("web_port %s: the processes would get that port as PORT too; drop web_port or the processes", m.WebPort)
+	}
 	links := append(slices.Clone(preset.LinkFiles), m.LinkFiles...)
 	if err := gitwt.CheckPatterns(links); err != nil {
 		return Plan{}, err
@@ -144,7 +148,7 @@ func Resolve(dir string) (Plan, error) {
 		return Plan{}, err
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
-		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, Shared: shared, Native: native}
+		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native}
 	if err := plan.Secrets.Check(); err != nil {
 		return Plan{}, err
 	}
@@ -249,8 +253,8 @@ func (p *Plan) importCompose(ws *workspace.Workspace) error {
 		if _, ok := p.Members[n]; ok {
 			return fmt.Errorf("compose_files service %q has the name of a member; rename one", n)
 		}
-		if n == "web" || strings.HasPrefix(n, "gw-") || strings.HasPrefix(n, "proxy-") {
-			return fmt.Errorf("compose_files service %q: holt uses web and the gw- and proxy- prefixes", n)
+		if strings.HasPrefix(n, "gw-") || strings.HasPrefix(n, "proxy-") {
+			return fmt.Errorf("compose_files service %q: holt uses the gw- and proxy- prefixes", n)
 		}
 	}
 	p.Imported = names
@@ -394,6 +398,9 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 		// shortcut: the web port is never re-probed, since the app may be the one
 		// holding it; re-probe once holt exec records the app's pid.
 		keys := []string{"web"}
+		if plan.WebPort != "" {
+			keys = nil // web is that compose port, below
+		}
 		probe := map[string]bool{} // keys a container binds
 		if plan.Workspace != nil {
 			keys = nil
@@ -441,6 +448,11 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 		}
 		cur.Compose = published
+		// The checkout's own port is keyed web, which a published port of a
+		// service named web would take over; one that publishes nothing is fine.
+		if plan.Workspace == nil && len(published["web"]) > 0 {
+			return fmt.Errorf("compose_files service web publishes a port, and web is this checkout's own port; publish it from another service, or rename the service")
+		}
 		for _, svc := range slices.Sorted(maps.Keys(published)) {
 			for i, t := range published[svc] {
 				k := driver.PortKey(svc, i, t)
@@ -472,6 +484,12 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			cur.Ports[k] = p
 		}
 		maps.Copy(cur.Ports, sharedPorts)
+		if plan.WebPort != "" && plan.Workspace == nil {
+			if owner[plan.WebPort] == "" || !slices.Contains(keys, plan.WebPort) {
+				return fmt.Errorf("web_port %s is no port the compose files publish", plan.WebPort)
+			}
+			cur.Ports["web"] = cur.Ports[plan.WebPort]
+		}
 		cur.Updated = time.Now()
 		inst = *cur
 		return nil

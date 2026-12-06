@@ -410,3 +410,59 @@ func trusted(t *testing.T, r *holt, dir string) (string, string, error) {
 	out, err := r.run(dir, "router", "trust")
 	return out, recorded(record), err
 }
+
+// A repo whose app runs in its own compose files, behind a gateway service:
+// web_port points the checkout's route at the gateway's port, and a service
+// named web that publishes nothing is allowed.
+func TestWebPortRoutesToAComposePort(t *testing.T) {
+	dir, why := caddyDir()
+	if dir == "" {
+		t.Skip(why)
+	}
+	if adminAnswers() {
+		t.Skip("a router already answers on localhost:2019; this test needs to start its own")
+	}
+	if !portFree("80") && !portFree("8080") {
+		t.Skip("ports 80 and 8080 are both taken")
+	}
+	r := newHolt(t)
+	r.env = []string{"PATH=" + dir + ":" + path}
+	main := repo(t, map[string]string{
+		"holt.yml": "project: e2ewp\npreset: none\ncompose_files: [compose.yml]\nweb_port: gateway\n",
+		"compose.yml": `services:
+  web:
+    image: alpine
+    command: sleep 3000
+  gateway:
+    image: alpine
+    command: ["sh", "-c", "while true; do printf 'HTTP/1.0 200 OK\\r\\n\\r\\nrouted' | nc -l -p 80; done"]
+    ports: ["8080:80"]
+`,
+	})
+	r.must(main, "up")
+	t.Cleanup(func() { r.run(main, "router", "down") }) // runs before r's cleanup
+	var insts []struct {
+		Ports map[string]int `json:"ports"`
+	}
+	if err := json.Unmarshal([]byte(r.must(main, "ls", "--json")), &insts); err != nil || len(insts) != 1 {
+		t.Fatalf("holt ls: %v %v", insts, err)
+	}
+	if p := insts[0].Ports; p["web"] == 0 || p["web"] != p["gateway"] {
+		t.Fatalf("web is not the gateway's port: %v", p)
+	}
+	url := "http://127.0.0.1:" + listenPort(t, "holt")
+	c := &http.Client{Timeout: 5 * time.Second}
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); got != "routed" && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Host = "e2ewp.localhost"
+		if resp, err := c.Do(req); err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			got = string(body)
+		}
+	}
+	if got != "routed" {
+		t.Fatalf("e2ewp.localhost answers %q, want the gateway's routed", got)
+	}
+}

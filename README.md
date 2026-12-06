@@ -251,6 +251,7 @@ mise builds Postgres from source; on macOS without pkg-config, pass ICU:
 # holt.yml
 compose_files: [docker/compose.dev.yml]
 compose_profiles: [debug]   # optional: as docker compose --profile
+web_port: gateway            # optional: the port key that serves this checkout's web
 ```
 
 Their services run in the instance's compose project beside the catalog's:
@@ -265,6 +266,16 @@ member's `holt.yml` brings its own; templates reach them as
 holt reads the files with
 `docker compose config`, so `.env` interpolation and relative paths work.
 Their named volumes go into snapshots once a person approves (see Snapshots).
+A service that builds gets an image named for the instance
+(`holt-<instance>-<service>`) in place of a fixed `image:`, so instances never
+build over one tag, and `holt destroy` removes it; a service that only runs
+that fixed image runs the builder's. holt warns when a bind mount's source is
+missing, as a folder git ignores is in a new worktree: Docker would create it
+empty.
+`web_port` points the checkout's route and `web` port at a compose port, for
+a repo whose app runs in its own compose files; it cannot sit beside
+`processes`, which would get the same port. A service may be named `web` as
+long as it publishes nothing.
 
 ## Secrets
 

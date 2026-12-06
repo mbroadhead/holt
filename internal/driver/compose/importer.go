@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -93,7 +96,8 @@ func published(doc map[string]any) map[string][]int {
 // moved to its allocated loopback port, container_name dropped so instances
 // never collide, holt's labels added, profiles dropped; their volumes and
 // networks come along, each named for the instance even where the file fixes
-// a name or marks a network external.
+// a name or marks a network external, and images they build named for the
+// instance too.
 // It returns, for a network policy, each service's published ports, none for
 // a service that publishes nothing.
 func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels map[string]string, policy bool) (map[string][]gate, error) {
@@ -101,9 +105,38 @@ func mergeImported(doc, imported map[string]any, inst *registry.Instance, labels
 	pub := published(imported)
 	gated := map[string][]gate{}
 	svcs, _ := imported["services"].(map[string]any)
+	// A fixed image: on a service that builds would have every instance, and
+	// the repo's own compose project, build over one tag; without it compose
+	// names the image <project>-<service>. A service that only runs such an
+	// image runs its builder's.
+	built := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(svcs)) {
+		svc, _ := svcs[name].(map[string]any)
+		if img, ok := svc["image"].(string); ok && svc["build"] != nil {
+			if _, seen := built[img]; !seen {
+				built[img] = Project(inst) + "-" + name
+			}
+			delete(svc, "image")
+		}
+	}
 	for name, raw := range svcs {
 		svc, _ := raw.(map[string]any)
+		if img, ok := svc["image"].(string); ok && built[img] != "" {
+			svc["image"] = built[img]
+		}
 		delete(svc, "container_name")
+		// Docker makes a missing bind source an empty directory: in a new
+		// worktree, a folder git ignores (another repo, keys) is missing.
+		vols, _ := svc["volumes"].([]any)
+		for _, v := range vols {
+			if m, _ := v.(map[string]any); m["type"] == "bind" {
+				if src, _ := m["source"].(string); src != "" {
+					if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+						fmt.Fprintf(os.Stderr, "holt: warning: compose_files service %s mounts %s, which does not exist; Docker will create it empty (link_files can bring an ignored file from the main checkout)\n", name, src)
+					}
+				}
+			}
+		}
 		// load turned on only the profiles wanted, so whatever it kept runs.
 		delete(svc, "profiles")
 		var ports []string

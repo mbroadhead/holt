@@ -31,6 +31,9 @@ type Manifest struct {
 	// ComposeProfiles turns on these profiles of the compose files, as
 	// docker compose --profile does; services in no profile always run.
 	ComposeProfiles []string `yaml:"compose_profiles"`
+	// WebPort is the port key of a compose_files port, such as gateway,
+	// that serves this checkout's web: its route and web port go there.
+	WebPort string `yaml:"web_port"`
 }
 
 // Seed is how a new instance's databases start: prepare (empty, left to
@@ -87,6 +90,9 @@ func Load(root string) (Manifest, error) {
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
 		m.ComposeProfiles = append(m.ComposeProfiles, part.ComposeProfiles...)
+		if part.WebPort != "" {
+			m.WebPort = part.WebPort
+		}
 		for _, f := range part.ComposeFiles {
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(root, f)
