@@ -1,0 +1,13 @@
+name: mailpit
+versions: ["1"]
+default_version: "1"
+compose:
+  image: axllent/mailpit:v{{.Version}}
+  container_port: 1025
+  extra_ports: { web: 8025 }
+health: /mailpit readyz
+env:
+  SMTP_HOST: 127.0.0.1
+  SMTP_PORT: "{{.Port}}"
+  SMTP_URL: smtp://127.0.0.1:{{.Port}}
+  MAILPIT_URL: http://127.0.0.1:{{.Ports.web}}

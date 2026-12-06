@@ -1,0 +1,8 @@
+name: perl-mojo
+detect:
+  any_file_matches: { cpanfile: "Mojolicious" }
+services: [postgres]
+# Most apps name their script after themselves: override web in holt.yml.
+processes:
+  web:
+    cmd: morbo -l http://127.0.0.1:$PORT script/app

@@ -1,0 +1,8 @@
+# Detected as the perl-mojo preset from cpanfile; web overrides its script name.
+project: reports
+services:
+  postgres: {}
+  mailpit: {}
+processes:
+  web:
+    cmd: morbo -l http://127.0.0.1:$PORT script/reports

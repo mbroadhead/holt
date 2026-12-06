@@ -1,0 +1,18 @@
+name: mysql
+versions: ["8.0", "8.4", "9"]
+default_version: "8.4"
+compose:
+  image: mysql:{{.Version}}
+  container_port: 3306
+  env: { MYSQL_ROOT_PASSWORD: mysql }
+  volume: /var/lib/mysql
+# TCP, so the server's first-run init (socket only) does not count as ready.
+health: mysqladmin ping -h 127.0.0.1 -P {{.Port}} -uroot -pmysql --silent
+shell: mysql -h 127.0.0.1 -uroot -pmysql
+# No DATABASE_URL: an instance may run Postgres beside MySQL mid-migration.
+env:
+  MYSQL_URL: mysql://root:mysql@127.0.0.1:{{.Port}}/{{.Database}}_development
+  MYSQL_HOST: 127.0.0.1
+  MYSQL_TCP_PORT: "{{.Port}}"
+  MYSQL_USER: root
+  MYSQL_PASSWORD: mysql

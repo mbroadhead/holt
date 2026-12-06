@@ -1,0 +1,8 @@
+#!/usr/bin/env perl
+use Mojolicious::Lite -signatures;
+
+get '/' => sub ($c) {
+  $c->render(json => {instance => $ENV{HOLT_INSTANCE}, pghost => "$ENV{PGHOST}:$ENV{PGPORT}", smtp => $ENV{SMTP_URL}});
+};
+
+app->start;

@@ -64,6 +64,12 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 // the instance's own database prefix when the service is shared.
 func ServiceVars(inst *registry.Instance, name, version string) catalog.Vars {
 	v := vars(inst, inst.Ports[name], version)
+	if s, err := catalog.Get(name); err == nil && len(s.Compose.ExtraPorts) > 0 {
+		v.Ports = map[string]int{}
+		for n := range s.Compose.ExtraPorts {
+			v.Ports[n] = inst.Ports[catalog.ExtraKey(name, n)]
+		}
+	}
 	if inst.Shared[name] != "" {
 		v.Database = registry.DBPrefix(inst.Name)
 	}

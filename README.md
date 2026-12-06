@@ -7,7 +7,20 @@ A Rails app needs no `holt.yml`: the `rails` preset is detected from the Gemfile
 brings postgres and redis, links `config/master.key` and `config/credentials/*.key`
 from the main checkout into a worktree, runs `bin/rails db:prepare` on the first `up`, and
 leaves `DATABASE_URL` out so the test suite never reaches the development
-database. Anything else lists its services:
+database. Other presets, each detected from one file:
+
+| Preset | Detected by | Services | `holt run` |
+| --- | --- | --- | --- |
+| `rails` | `Gemfile` names rails | postgres, redis | `bin/rails server -b 127.0.0.1 -p $PORT` |
+| `django` | `manage.py` names django | postgres | `python manage.py runserver 127.0.0.1:$PORT`; `migrate` on the first up |
+| `fastapi` | `pyproject.toml` or `requirements.txt` names fastapi | postgres | `uvicorn app.main:app --reload --host 127.0.0.1 --port $PORT` |
+| `perl-mojo` | `cpanfile` names Mojolicious | postgres | `morbo -l http://127.0.0.1:$PORT script/app` |
+
+`examples/fastapi` and `examples/perl-mojo` start with nothing but their
+`holt.yml`. Catalog services: `postgres`, `redis`, `mysql` (`MYSQL_URL`,
+`MYSQL_HOST`, `MYSQL_TCP_PORT`; no `DATABASE_URL`, so it runs beside Postgres
+mid-migration) and `mailpit` (SMTP on the service port, `SMTP_URL`; its web
+inbox on a second port, `MAILPIT_URL`). Anything else lists its services:
 
 ```sh
 go build -o ~/bin/holt ./cmd/holt
@@ -20,6 +33,8 @@ services:
 hooks:                  # replaces the preset's list per hook
   after_create: [bin/setup]
 link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
+processes:              # replaces the preset's per process; holt run [name]
+  web: { cmd: morbo -l http://127.0.0.1:$PORT script/reports }
 seed: { strategy: clone }  # new worktrees copy the main checkout's postgres databases
 YML
 holt up          # adopt, allocate ports, start, wait for health, write .holt/env
@@ -58,6 +73,12 @@ Set the threshold in `~/.config/holt/config.yml`:
 gc:
   idle: 12h   # or 90m, 2d
 ```
+
+A YAML file in `~/.config/holt/services/` or `~/.config/holt/presets/` (same
+format as `catalog/`, `name:` matching the file name) shadows the built-in of
+that name or adds a new one, for every project on the machine. An executable
+`holt-<name>` on PATH runs as `holt <name>` when no built-in has that name, with
+the checkout's instance env and `HOLT_BIN` (secrets are not passed).
 
 `--instance <name>` makes `down`, `destroy`, `status`, `env`, `exec` and `open`
 act on any instance, including one whose checkout was deleted.

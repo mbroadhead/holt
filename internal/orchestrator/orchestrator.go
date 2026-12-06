@@ -110,6 +110,16 @@ func Resolve(dir string) (Plan, error) {
 			hookSet[k] = v
 		}
 	}
+	if len(m.Processes) > 0 {
+		procs := maps.Clone(preset.Processes)
+		if procs == nil {
+			procs = map[string]catalog.Process{}
+		}
+		for k, v := range m.Processes {
+			procs[k] = catalog.Process{Cmd: v.Cmd}
+		}
+		preset.Processes = procs
+	}
 	links := append(slices.Clone(preset.LinkFiles), m.LinkFiles...)
 	if err := gitwt.CheckPatterns(links); err != nil {
 		return Plan{}, err
@@ -379,6 +389,7 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 			slices.Sort(keys)
 		}
+		owner := map[string]string{} // port key -> the service whose port it is
 		cur.Shared, cur.Drivers = nil, nil
 		for svc := range plan.Native {
 			if cur.Drivers == nil {
@@ -409,8 +420,12 @@ func (o Orchestrator) UpFrom(ctx context.Context, dir, from string) (*registry.I
 			}
 			keys = append(keys, s.Name)
 			probe[s.Name] = true
+			for _, n := range slices.Sorted(maps.Keys(s.Compose.ExtraPorts)) {
+				k := catalog.ExtraKey(s.Name, n)
+				keys = append(keys, k)
+				probe[k], owner[k] = true, s.Name
+			}
 		}
-		owner := map[string]string{} // port key -> the service whose port it is
 		cur.Compose = published
 		for _, svc := range slices.Sorted(maps.Keys(published)) {
 			for i, t := range published[svc] {
@@ -694,7 +709,7 @@ func Process(dir, name string) (string, error) {
 	}
 	p, ok := plan.Preset.Processes[name]
 	if !ok {
-		return "", fmt.Errorf("no process %q in preset %q", name, plan.Preset.Name)
+		return "", fmt.Errorf("no process %q in preset %q or holt.yml's processes", name, plan.Preset.Name)
 	}
 	return p.Cmd, nil
 }

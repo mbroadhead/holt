@@ -3,7 +3,11 @@ package catalog
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -12,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	builtin "github.com/mbroadhead/holt/catalog"
+	"github.com/mbroadhead/holt/internal/config"
 )
 
 // Service is one catalog entry. Every templated string sees Vars.
@@ -24,6 +29,9 @@ type Service struct {
 		ContainerPort int               `yaml:"container_port"`
 		Env           map[string]string `yaml:"env"`
 		Volume        string            `yaml:"volume"`
+		// ExtraPorts are further container ports by name, such as a web UI;
+		// each gets an allocated port, keyed <service>-<name>, in .Ports.
+		ExtraPorts map[string]int `yaml:"extra_ports"`
 	} `yaml:"compose"`
 	Health string `yaml:"health"`
 	Shell  string `yaml:"shell"` // what holt sh runs in the container; default sh
@@ -58,12 +66,16 @@ type Vars struct {
 	Version  string
 	Project  string
 	Instance string
-	Database string // what the instance's database names start with
-	Data     string // native: the service's data directory
+	Database string         // what the instance's database names start with
+	Data     string         // native: the service's data directory
+	Ports    map[string]int // the service's extra ports by name, such as .Ports.web
 	Host     string
 	Services map[string]Endpoint // by service name
 	Members  map[string]Endpoint // by member name, in a workspace
 }
+
+// ExtraKey is the port key of a service's extra port.
+func ExtraKey(service, name string) string { return service + "-" + name }
 
 // Endpoint is how to reach a service or member: Port and URL from the host,
 // Host through the router, Internal from inside the instance's containers.
@@ -74,10 +86,36 @@ type Endpoint struct {
 	Internal string
 }
 
-// Get returns the built-in definition of name.
-// shortcut: built-ins only; ~/.config/holt/services overrides come with the Breadth milestone.
+// file reads kind/name.yml from the user's holt config dir, which shadows
+// the built-in of that name, else the built-in.
+func file(kind, name string) ([]byte, string, error) {
+	user := filepath.Join(config.Dir(), kind, name+".yml")
+	if data, err := os.ReadFile(user); err == nil {
+		return data, user, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, "", err
+	}
+	data, err := builtin.FS.ReadFile(kind + "/" + name + ".yml")
+	return data, "built-in " + kind + "/" + name, err
+}
+
+// names lists kind's built-ins and the user's, sorted.
+func names(kind string) []string {
+	var out []string
+	entries, _ := builtin.FS.ReadDir(kind)
+	user, _ := os.ReadDir(filepath.Join(config.Dir(), kind))
+	for _, e := range append(entries, user...) {
+		if n, ok := strings.CutSuffix(e.Name(), ".yml"); ok {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Get returns the definition of name: the user's, else the built-in.
 func Get(name string) (Service, error) {
-	data, err := builtin.FS.ReadFile("services/" + name + ".yml")
+	data, src, err := file("services", name)
 	if err != nil {
 		return Service{}, fmt.Errorf("no service %q in the catalog (have: %s)", name, strings.Join(Names(), ", "))
 	}
@@ -85,20 +123,16 @@ func Get(name string) (Service, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&s); err != nil {
-		return Service{}, fmt.Errorf("catalog %s: %w", name, err)
+		return Service{}, fmt.Errorf("%s: %w", src, err)
+	}
+	if s.Name != name {
+		return Service{}, fmt.Errorf("%s: name must be %q, the file's name", src, name)
 	}
 	return s, nil
 }
 
-// Names lists the built-in services.
-func Names() []string {
-	entries, _ := builtin.FS.ReadDir("services")
-	var names []string
-	for _, e := range entries {
-		names = append(names, strings.TrimSuffix(e.Name(), ".yml"))
-	}
-	return names
-}
+// Names lists the services, built-in and the user's.
+func Names() []string { return names("services") }
 
 // Resolve picks each requested service's version, sorted by name.
 func Resolve(requested map[string]string) ([]Resolved, error) {

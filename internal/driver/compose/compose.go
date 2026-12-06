@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,9 +60,13 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 		for k, v := range labels {
 			svcLabels[k] = v
 		}
+		ports := []string{fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[s.Name], s.Compose.ContainerPort)}
+		for _, n := range slices.Sorted(maps.Keys(s.Compose.ExtraPorts)) {
+			ports = append(ports, fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[catalog.ExtraKey(s.Name, n)], s.Compose.ExtraPorts[n]))
+		}
 		svc := map[string]any{
 			"image":  image,
-			"ports":  []string{fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[s.Name], s.Compose.ContainerPort)},
+			"ports":  ports,
 			"labels": svcLabels,
 		}
 		if len(s.Compose.Env) > 0 {

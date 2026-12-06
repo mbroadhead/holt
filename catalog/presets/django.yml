@@ -1,0 +1,11 @@
+name: django
+detect:
+  any_file_matches: { manage.py: "django" }
+services: [postgres]
+# DEBUG's default ALLOWED_HOSTS includes .localhost, which covers worktree hosts.
+processes:
+  web:
+    cmd: python manage.py runserver 127.0.0.1:$PORT
+hooks:
+  after_create:
+    - python manage.py migrate

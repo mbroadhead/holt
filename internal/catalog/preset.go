@@ -6,12 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
-
-	builtin "github.com/mbroadhead/holt/catalog"
 )
 
 // Preset is a stack template: what a project of one kind needs.
@@ -35,10 +32,9 @@ type Process struct {
 // HookNames are the lifecycle points a hook can run at.
 var HookNames = []string{"after_create", "before_up", "after_up", "before_down", "before_destroy"}
 
-// GetPreset returns the built-in preset name.
-// shortcut: built-ins only; ~/.config/holt/presets overrides come with the Breadth milestone.
+// GetPreset returns preset name: the user's, else the built-in.
 func GetPreset(name string) (Preset, error) {
-	data, err := builtin.FS.ReadFile("presets/" + name + ".yml")
+	data, src, err := file("presets", name)
 	if err != nil {
 		return Preset{}, fmt.Errorf("no preset %q (have: %s)", name, strings.Join(PresetNames(), ", "))
 	}
@@ -46,20 +42,15 @@ func GetPreset(name string) (Preset, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&p); err != nil {
-		return Preset{}, fmt.Errorf("preset %s: %w", name, err)
+		return Preset{}, fmt.Errorf("%s: %w", src, err)
+	}
+	if p.Name != name {
+		return Preset{}, fmt.Errorf("%s: name must be %q, the file's name", src, name)
 	}
 	return p, nil
 }
 
-func PresetNames() []string {
-	entries, _ := builtin.FS.ReadDir("presets")
-	var names []string
-	for _, e := range entries {
-		names = append(names, strings.TrimSuffix(e.Name(), ".yml"))
-	}
-	sort.Strings(names)
-	return names
-}
+func PresetNames() []string { return names("presets") }
 
 // Detect returns the first preset, by name, whose rule matches root, or "".
 func Detect(root string) (string, error) {

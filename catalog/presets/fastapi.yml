@@ -1,0 +1,9 @@
+name: fastapi
+detect:
+  any_file_matches:
+    pyproject.toml: "(?i)fastapi"
+    requirements.txt: "(?i)^fastapi"
+services: [postgres]
+processes:
+  web:
+    cmd: uvicorn app.main:app --reload --host 127.0.0.1 --port $PORT

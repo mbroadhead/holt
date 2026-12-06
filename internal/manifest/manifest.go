@@ -20,6 +20,7 @@ type Manifest struct {
 	Preset    string                 `yaml:"preset"` // "none" turns detection off
 	Services  map[string]ServiceOpts `yaml:"services"`
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
+	Processes map[string]Process     `yaml:"processes"`  // replaces the preset's per process
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
 	Workspace string                 `yaml:"workspace"` // picks one when the repo is in several; "none" opts out
@@ -34,6 +35,11 @@ type Manifest struct {
 type Seed struct {
 	Strategy string `yaml:"strategy"`
 	From     string `yaml:"from"` // instance to clone; default the main checkout's
+}
+
+// Process is a command holt run starts, such as web.
+type Process struct {
+	Cmd string `yaml:"cmd"`
 }
 
 type ServiceOpts struct {
@@ -69,6 +75,12 @@ func Load(root string) (Manifest, error) {
 		}
 		for k, v := range part.Hooks {
 			m.Hooks[k] = v
+		}
+		for k, v := range part.Processes {
+			if m.Processes == nil {
+				m.Processes = map[string]Process{}
+			}
+			m.Processes[k] = v
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
 		for _, f := range part.ComposeFiles {

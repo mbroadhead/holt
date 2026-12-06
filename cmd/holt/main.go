@@ -8,7 +8,7 @@ import (
 )
 
 func main() {
-	if err := cli.Root().Execute(); err != nil {
+	if err := cli.Execute(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "holt:", err)
 		os.Exit(1)
 	}
