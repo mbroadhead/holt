@@ -50,6 +50,7 @@ holt sh redis -- redis-cli info   # or any command there; exit status passes thr
 holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
+holt docs        # this guide and a command reference from the binary, in the browser
 holt wt new feat/x   # worktree beside the main checkout (<main>-feat-x), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays

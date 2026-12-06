@@ -119,10 +119,10 @@ func TestImportedServicesUnderPolicy(t *testing.T) {
 func TestImportedBuildsGetTheInstancesImage(t *testing.T) {
 	inst := &registry.Instance{Name: "x", Ports: map[string]int{}}
 	imported := map[string]any{"services": map[string]any{
-		"web":    map[string]any{"image": "app-web:local", "build": map[string]any{"context": "/a"}},
+		"web":     map[string]any{"image": "app-web:local", "build": map[string]any{"context": "/a"}},
 		"replica": map[string]any{"image": "app-web:local", "build": map[string]any{"context": "/a"}},
-		"runner": map[string]any{"image": "app-web:local"},
-		"db":     map[string]any{"image": "mysql:5.7"},
+		"runner":  map[string]any{"image": "app-web:local"},
+		"db":      map[string]any{"image": "mysql:5.7"},
 	}}
 	doc := map[string]any{"services": map[string]any{}}
 	if _, err := mergeImported(doc, imported, inst, map[string]string{}, false); err != nil {

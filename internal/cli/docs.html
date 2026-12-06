@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>holt documentation</title>
+<style>
+:root {
+  --bg: #fbfaf8; --panel: #f3f1ed; --text: #1d1c1a; --muted: #5d5a54; --rule: #dedad3;
+  --accent: #1f5f8b; --accent-soft: #e3eef6; --code-bg: #f0ede7; --warn: #8a5a00; --warn-bg: #fbf1dc;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --panel: #1e1e1c; --text: #e9e6e0; --muted: #a39f97; --rule: #33322f;
+    --accent: #7db7e0; --accent-soft: #1d2b36; --code-bg: #232321; --warn: #e8b85c; --warn-bg: #2e2617;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1.5rem; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--accent); color: var(--bg); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 1rem; }
+.layout { display: grid; grid-template-columns: 17rem minmax(0, 1fr); min-height: 100vh; }
+nav.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--rule); padding: 1.5rem 1.25rem 3rem; }
+.brand { font: 700 1.6rem/1 var(--mono); letter-spacing: -.02em; margin: 0 0 .25rem; }
+.brand span { color: var(--accent); }
+.tagline { color: var(--muted); font-size: .85rem; margin: 0 0 1.25rem; }
+#filter { width: 100%; padding: .45rem .6rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: .9rem; margin-bottom: 1rem; }
+nav.side h2 { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1.25rem 0 .35rem; }
+nav.side ul { list-style: none; margin: 0; padding: 0; }
+nav.side li a { display: block; padding: .18rem .5rem; margin: 0 -.5rem; border-radius: 5px; color: var(--text); text-decoration: none; font-size: .92rem; }
+nav.side li a:hover { background: var(--accent-soft); }
+nav.side li a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+nav.side li.cmd a { font-family: var(--mono); font-size: .82rem; }
+main { padding: 2.5rem clamp(1.25rem, 5vw, 4.5rem) 6rem; max-width: 60rem; }
+main > section { margin-bottom: 3.5rem; }
+h1 { font-size: 2.3rem; line-height: 1.15; margin: 0 0 .75rem; letter-spacing: -.02em; }
+h2.sec { font-size: 1.55rem; margin: 0 0 .75rem; padding-top: .5rem; border-top: 1px solid var(--rule); padding-top: 1.75rem; letter-spacing: -.01em; }
+h3 { font-size: 1.12rem; margin: 1.75rem 0 .5rem; }
+p, li { max-width: 46rem; }
+.lead { font-size: 1.15rem; color: var(--muted); max-width: 44rem; }
+code { font: .88em var(--mono); background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+p code, li code { white-space: nowrap; }
+pre { position: relative; background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px; padding: .9rem 1rem; overflow-x: auto; font: .85rem/1.55 var(--mono); }
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .c { color: var(--muted); }
+.copy { position: absolute; top: .45rem; right: .45rem; font: .72rem var(--sans); padding: .2rem .5rem; border: 1px solid var(--rule); border-radius: 5px; background: var(--bg); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .15s; }
+pre:hover .copy, .copy:focus-visible { opacity: 1; }
+table { border-collapse: collapse; width: 100%; margin: .75rem 0 1.25rem; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem; border-bottom: 1px solid var(--rule); }
+th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+td code { white-space: nowrap; }
+.note, .warn { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: .7rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; max-width: 46rem; }
+.warn { border-color: var(--warn); background: var(--warn-bg); }
+.note p, .warn p { margin: .25rem 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.card { border: 1px solid var(--rule); border-radius: 8px; padding: 1rem 1.1rem; background: var(--panel); }
+.card h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.card p { margin: 0; font-size: .92rem; color: var(--muted); }
+.diagram { font: .82rem/1.45 var(--mono); background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 1rem 1.25rem; overflow-x: auto; white-space: pre; }
+article.cmd { border: 1px solid var(--rule); border-radius: 8px; padding: 1rem 1.2rem; margin: 0 0 1rem; }
+article.cmd h3 { margin: 0 0 .2rem; font: 600 1rem var(--mono); }
+article.cmd .short { margin: 0 0 .5rem; }
+article.cmd .use { font: .82rem var(--mono); color: var(--muted); margin: 0 0 .5rem; }
+article.cmd .long { white-space: pre-line; color: var(--muted); font-size: .92rem; margin: 0 0 .5rem; }
+article.cmd table { margin: .5rem 0 0; font-size: .86rem; }
+.subs { font-size: .88rem; color: var(--muted); }
+.hidden { display: none !important; }
+kbd { font: .8em var(--mono); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: .05em .35em; }
+@media (max-width: 52rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav.side { position: static; height: auto; max-height: 50vh; border-right: 0; border-bottom: 1px solid var(--rule); }
+  p code, li code { white-space: normal; }
+}
+@media print { nav.side, .copy { display: none; } .layout { display: block; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="layout">
+<nav class="side" aria-label="Documentation">
+  <p class="brand">holt<span>.</span></p>
+  <p class="tagline">Isolated dev infrastructure for every checkout</p>
+  <label for="filter" class="hidden">Filter</label>
+  <input id="filter" type="search" placeholder="Filter (press /)" autocomplete="off">
+  <h2>Start</h2>
+  <ul>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#quickstart">Quick start</a></li>
+    <li><a href="#concepts">How holt thinks</a></li>
+    <li><a href="#daily">Day to day</a></li>
+  </ul>
+  <h2>Configure</h2>
+  <ul>
+    <li><a href="#holtyml">holt.yml</a></li>
+    <li><a href="#presets">Presets</a></li>
+    <li><a href="#services">Catalog services</a></li>
+    <li><a href="#env">Environment</a></li>
+    <li><a href="#compose">Existing compose files</a></li>
+  </ul>
+  <h2>Go further</h2>
+  <ul>
+    <li><a href="#worktrees">Worktrees</a></li>
+    <li><a href="#router">Router and HTTPS</a></li>
+    <li><a href="#workspaces">Workspaces</a></li>
+    <li><a href="#policy">Network policy</a></li>
+    <li><a href="#snapshots">Snapshots</a></li>
+    <li><a href="#shared">Shared Postgres</a></li>
+    <li><a href="#native">Native services</a></li>
+    <li><a href="#secrets">Secrets</a></li>
+    <li><a href="#approval">Approval and audit</a></li>
+    <li><a href="#machine">The whole machine</a></li>
+    <li><a href="#extend">Extending holt</a></li>
+  </ul>
+  <h2>Help</h2>
+  <ul>
+    <li><a href="#troubleshooting">Troubleshooting</a></li>
+    <li><a href="#files">Files and variables</a></li>
+  </ul>
+  <h2>Commands</h2>
+  <ul id="cmdnav">
+    <li class="cmd"><a href="#global-flags">global flags</a></li>
+    [[range .Commands]]<li class="cmd"><a href="#[[.ID]]">[[.Path]]</a></li>
+    [[end]]
+  </ul>
+</nav>
+
+<main id="content">
+
+<section id="overview">
+  <h1>holt</h1>
+  <p class="lead">Every checkout of a repo, main or worktree, gets its own databases, caches, mail catcher and hostname. Nothing is shared by accident, so two branches, or two coding agents, can run side by side without stepping on each other.</p>
+  <div class="cards">
+    <div class="card"><h3>One instance per checkout</h3><p><code>holt up</code> starts this checkout's services on ports nobody else holds and writes them to <code>.holt/env</code>.</p></div>
+    <div class="card"><h3>A hostname per branch</h3><p><code>myapp.localhost</code> for main, <code>feat-x.myapp.localhost</code> for a worktree, through one shared Caddy router.</p></div>
+    <div class="card"><h3>Zero config for common stacks</h3><p>Rails, Django, FastAPI and Mojolicious apps are detected and need no <code>holt.yml</code>.</p></div>
+    <div class="card"><h3>Guard rails for agents</h3><p>Network policy, secrets that never touch disk in plain text, and approvals that only a person in a terminal can give.</p></div>
+  </div>
+</section>
+
+<section id="quickstart">
+  <h2 class="sec">Quick start</h2>
+  <p>holt needs Docker (or mise, for <a href="#native">native services</a>) and git. Caddy, for hostnames, is optional: <code>mise use -g caddy</code>.</p>
+<pre><code>go build -o ~/bin/holt ./cmd/holt   <span class="c"># from holt's repo</span>
+cd ~/src/myapp
+holt doctor                       <span class="c"># Docker, Caddy, ports, DNS: what is missing and how to fix it</span>
+holt up                           <span class="c"># start this checkout's services, write .holt/env</span>
+holt run                          <span class="c"># the app's web process on $PORT</span>
+holt open                         <span class="c"># http://myapp.localhost</span></code></pre>
+  <p>A Rails app needs nothing more. For anything else, <code>holt init</code> writes a starter <code>holt.yml</code> from what it detects, with the rest as comments. A minimal one:</p>
+<pre><code>services:
+  postgres: { version: "16" }
+  redis: {}</code></pre>
+  <p>Load the env into every shell in the checkout with mise:</p>
+<pre><code><span class="c"># mise.toml</span>
+[env]
+_.file = ".holt/env"</code></pre>
+  <p>Then start a branch in a worktree of its own, with its own data:</p>
+<pre><code>holt wt new feat/x    <span class="c"># worktree beside the main checkout, linked files, holt up</span>
+cd ../myapp-feat-x
+holt open             <span class="c"># http://feat-x.myapp.localhost</span></code></pre>
+</section>
+
+<section id="concepts">
+  <h2 class="sec">How holt thinks</h2>
+  <h3>Checkouts and instances</h3>
+  <p>holt identifies a checkout from git. The <strong>project</strong> is <code>project:</code> in <code>holt.yml</code>, else the main checkout's directory name. The main checkout's <strong>instance</strong> is named after the project; a worktree's is <code>&lt;project&gt;-&lt;branch&gt;</code>, with the branch made safe for hostnames (<code>feat/x</code> becomes <code>feat-x</code>).</p>
+<div class="diagram">~/src/myapp            (main)        →  instance myapp          →  myapp.localhost
+~/src/myapp-feat-x     (feat/x)      →  instance myapp-feat-x   →  feat-x.myapp.localhost
+
+each instance:  its own containers (compose project holt-&lt;instance&gt;)
+                its own volumes (holt-&lt;instance&gt;_&lt;name&gt;)
+                its own ports from 20000–29999, kept across down and up
+                its own .holt/env in the checkout</div>
+  <h3>Lifecycle</h3>
+  <table>
+    <tr><th>Command</th><th>Containers</th><th>Data</th><th>Ports</th></tr>
+    <tr><td><code>holt up</code></td><td>started, health-checked</td><td>created, or restored from a snapshot on the first up</td><td>allocated once, then reused</td></tr>
+    <tr><td><code>holt down</code></td><td>stopped and removed</td><td>kept</td><td>kept</td></tr>
+    <tr><td><code>holt destroy</code></td><td>removed</td><td><strong>deleted</strong>, with images the instance built</td><td>released</td></tr>
+  </table>
+  <p>The first successful <code>up</code> runs the <code>after_create</code> hooks (such as <code>bin/rails db:prepare</code>); if one fails, the next <code>up</code> runs them again. They run on an instance restored from a snapshot too, so setup must be safe on a copy.</p>
+  <h3>The registry</h3>
+  <p>Every instance, its ports and its state live in one locked registry in the state dir (<code>~/.local/state/holt</code>). <code>holt ls</code> lists every instance on the machine; <code>--instance &lt;name&gt;</code> lets <code>status</code>, <code>env</code>, <code>exec</code>, <code>open</code>, <code>down</code> and <code>destroy</code> act on one whose checkout is gone.</p>
+</section>
+
+<section id="daily">
+  <h2 class="sec">Day to day</h2>
+<pre><code>holt status                  <span class="c"># this instance: services, ports, health</span>
+holt env                     <span class="c"># its env; --format sh|dotenv|json</span>
+holt run [process]           <span class="c"># a preset or holt.yml process, default web, with the env</span>
+holt exec -- bin/rails console
+holt logs -f postgres        <span class="c"># container logs, all or the services named</span>
+holt sh postgres             <span class="c"># psql on the app's database</span>
+holt sh redis -- redis-cli info   <span class="c"># any command there; its exit status passes through</span>
+holt down                    <span class="c"># stop, keep data</span>
+holt destroy                 <span class="c"># stop, delete data, release ports</span></code></pre>
+  <p><code>holt sh postgres</code> opens the database <code>DATABASE_URL</code> names, falling back to the server's own until the app has created it. A service with no special shell gets <code>sh</code>.</p>
+</section>
+
+<section id="holtyml">
+  <h2 class="sec">holt.yml</h2>
+  <p>Optional, at the repo root. Unknown keys are errors, so typos never pass silently. <code>holt.local.yml</code>, beside it and kept out of git, overrides it per key.</p>
+<pre><code>project: myapp            <span class="c"># default: the main checkout's directory name</span>
+preset: none              <span class="c"># turn detection off, or name a preset</span>
+services:
+  postgres: { version: "16", isolation: dedicated, driver: compose }
+  redis: {}
+hooks:                    <span class="c"># replaces the preset's list per hook</span>
+  after_create: [bin/setup]
+link_files: [.env.local]  <span class="c"># added to the preset's; symlinked from the main checkout</span>
+processes:                <span class="c"># replaces the preset's per process</span>
+  web: { cmd: morbo -l http://127.0.0.1:$PORT script/app }
+seed: { strategy: clone } <span class="c"># new worktrees copy the main checkout's Postgres databases</span>
+compose_files: [docker/compose.yml]
+compose_profiles: [debug]
+web_port: gateway
+workspace: shop           <span class="c"># or none; picks one when the repo is in several</span>
+secrets: { ... }          <span class="c"># see Secrets</span></code></pre>
+  <table>
+    <tr><th>Key</th><th>What it does</th></tr>
+    <tr><td><code>project</code></td><td>Names the instances, hostnames and databases.</td></tr>
+    <tr><td><code>preset</code></td><td>A preset by name, or <code>none</code>. Unset, holt detects one.</td></tr>
+    <tr><td><code>services</code></td><td>Catalog services, each with <code>version</code>, <code>isolation</code> (<code>dedicated</code> or <code>shared</code>) and <code>driver</code> (<code>compose</code> or <code>native</code>).</td></tr>
+    <tr><td><code>hooks</code></td><td>Shell commands at <code>after_create</code>, <code>before_up</code>, <code>after_up</code>, <code>before_down</code>, <code>before_destroy</code>. They run in the checkout with its env and <code>$HOLT_BIN</code>, the running holt.</td></tr>
+    <tr><td><code>link_files</code></td><td>Files git does not carry (keys, <code>.env.local</code>), symlinked from the main checkout into a worktree. Globs work.</td></tr>
+    <tr><td><code>processes</code></td><td>Commands <code>holt run [name]</code> starts with the env; <code>$PORT</code> is the checkout's web port.</td></tr>
+    <tr><td><code>seed</code></td><td><code>strategy: prepare</code> (empty, left to hooks; the default) or <code>clone</code> (copy another instance's Postgres databases first; <code>from:</code> names it, default the main checkout's).</td></tr>
+    <tr><td><code>compose_files</code>, <code>compose_profiles</code>, <code>web_port</code></td><td>Run compose files the repo already has. See <a href="#compose">Existing compose files</a>.</td></tr>
+    <tr><td><code>workspace</code></td><td>Which workspace this repo belongs to when several list it; <code>none</code> opts out.</td></tr>
+    <tr><td><code>secrets</code></td><td>Where each secret comes from. See <a href="#secrets">Secrets</a>.</td></tr>
+  </table>
+</section>
+
+<section id="presets">
+  <h2 class="sec">Presets</h2>
+  <p>A preset is detected from one file and brings services, env, hooks, linked files and a web process.</p>
+  <table>
+    <tr><th>Preset</th><th>Detected by</th><th>Services</th><th><code>holt run</code></th></tr>
+    <tr><td><code>rails</code></td><td><code>Gemfile</code> names rails</td><td>postgres, redis</td><td><code>bin/rails server -b 127.0.0.1 -p $PORT</code>; <code>db:prepare</code> on the first up</td></tr>
+    <tr><td><code>django</code></td><td><code>manage.py</code> names django</td><td>postgres</td><td><code>python manage.py runserver 127.0.0.1:$PORT</code>; <code>migrate</code> on the first up</td></tr>
+    <tr><td><code>fastapi</code></td><td><code>pyproject.toml</code> or <code>requirements.txt</code> names fastapi</td><td>postgres</td><td><code>uvicorn app.main:app --reload --host 127.0.0.1 --port $PORT</code></td></tr>
+    <tr><td><code>perl-mojo</code></td><td><code>cpanfile</code> names Mojolicious</td><td>postgres</td><td><code>morbo -l http://127.0.0.1:$PORT script/app</code></td></tr>
+  </table>
+  <div class="note"><p><strong>Why the rails preset drops <code>DATABASE_URL</code>.</strong> Rails merges it into every environment, so the test suite would run against the development database. Without it, <code>database.yml</code>'s names are used and libpq finds the server through <code>PGHOST</code> and <code>PGPORT</code>. The preset also links <code>config/master.key</code> and <code>config/credentials/*.key</code> into worktrees, and sets <code>RAILS_DEVELOPMENT_HOSTS</code> so a worktree's two-level hostname is allowed.</p></div>
+</section>
+
+<section id="services">
+  <h2 class="sec">Catalog services</h2>
+  <table>
+    <tr><th>Service</th><th>Versions</th><th>Env it adds</th></tr>
+    <tr><td><code>postgres</code></td><td>14, 15, <strong>16</strong>, 17</td><td><code>DATABASE_URL</code>, <code>HOLT_DATABASE</code>, <code>PGHOST</code>, <code>PGPORT</code>, <code>PGUSER</code>, <code>PGPASSWORD</code></td></tr>
+    <tr><td><code>redis</code></td><td>6, <strong>7</strong></td><td><code>REDIS_URL</code></td></tr>
+    <tr><td><code>mysql</code></td><td>8.0, <strong>8.4</strong>, 9</td><td><code>MYSQL_URL</code>, <code>MYSQL_HOST</code>, <code>MYSQL_TCP_PORT</code>, <code>MYSQL_USER</code>, <code>MYSQL_PASSWORD</code>; no <code>DATABASE_URL</code>, so it can run beside Postgres mid-migration</td></tr>
+    <tr><td><code>mailpit</code></td><td><strong>1</strong></td><td><code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_URL</code>, and <code>MAILPIT_URL</code> for its web inbox on a second port</td></tr>
+  </table>
+  <p>Bold is the default version. Databases are named from the instance: <code>DATABASE_URL</code> points at <code>&lt;HOLT_DATABASE&gt;_development</code>.</p>
+</section>
+
+<section id="env">
+  <h2 class="sec">Environment</h2>
+  <p><code>holt up</code> writes <code>.holt/env</code>; <code>holt env</code>, <code>exec</code>, <code>run</code> and hooks use the same values.</p>
+  <table>
+    <tr><th>Variable</th><th>Value</th></tr>
+    <tr><td><code>HOLT_INSTANCE</code></td><td>The instance, such as <code>myapp-feat-x</code>.</td></tr>
+    <tr><td><code>HOLT_PROJECT</code></td><td>The project.</td></tr>
+    <tr><td><code>HOLT_HOST</code></td><td>Its hostname, such as <code>feat-x.myapp.localhost</code>.</td></tr>
+    <tr><td><code>PORT</code></td><td>The checkout's web port, for the app to listen on.</td></tr>
+    <tr><td><code>HOLT_WORKSPACE</code>, <code>HOLT_MEMBER</code></td><td>In a workspace: its name and this checkout's member.</td></tr>
+    <tr><td><code>HTTP(S)_PROXY</code>, <code>NO_PROXY</code></td><td>For a host member with an egress allow list.</td></tr>
+    <tr><td>service env</td><td>Per service, above. A preset's <code>env_drop</code> removes keys.</td></tr>
+  </table>
+  <div class="note"><p>Secrets never go into <code>.holt/env</code>. They reach <code>holt exec</code>, <code>holt run</code>, hooks and bootstrap steps only, resolved when one runs.</p></div>
+</section>
+
+<section id="compose">
+  <h2 class="sec">Existing compose files</h2>
+  <p>A repo that already has compose files keeps them. holt runs their services in the instance beside the catalog's, rewritten so that two instances never collide:</p>
+<pre><code>compose_files: [compose.yml, compose.dev.yml]
+compose_profiles: [debug]   <span class="c"># as docker compose --profile</span>
+web_port: gateway            <span class="c"># this compose port serves the checkout's web</span></code></pre>
+  <table>
+    <tr><th>In the file</th><th>Under holt</th></tr>
+    <tr><td>published ports</td><td>Moved to allocated ports on 127.0.0.1. The port key is the service's name, then <code>&lt;service&gt;-&lt;port&gt;</code> for further ones.</td></tr>
+    <tr><td><code>container_name</code></td><td>Dropped.</td></tr>
+    <tr><td>named volumes</td><td><code>holt-&lt;instance&gt;_&lt;key&gt;</code>, even where the file fixes a <code>name:</code>. External volumes are left alone.</td></tr>
+    <tr><td>networks</td><td><code>holt-&lt;instance&gt;_&lt;key&gt;</code>; a fixed <code>name:</code> and <code>external:</code> are dropped.</td></tr>
+    <tr><td><code>image:</code> on a service that builds</td><td>Dropped, so the image is <code>holt-&lt;instance&gt;-&lt;service&gt;</code>; a service that only runs that image runs the builder's. <code>holt destroy</code> removes it.</td></tr>
+    <tr><td><code>profiles</code></td><td>Only those in <code>compose_profiles</code> run; services in none always run.</td></tr>
+  </table>
+  <p>holt reads the files with <code>docker compose config</code>, so <code>.env</code> interpolation and relative paths work. <code>web_port</code> points the checkout's route and <code>web</code> port at a compose port; it cannot sit beside <code>processes</code>, which would get the same <code>PORT</code>. A service may be named <code>web</code> as long as it publishes nothing.</p>
+  <div class="warn"><p><strong>Bind mounts are not copied.</strong> A path like <code>./src:/app</code> is the checkout's own folder. In a worktree, a folder git ignores (another repo cloned inside, a keys folder) is missing, and Docker would create it empty; holt warns when it sees one. Give the worktree its own copy, or <code>link_files</code> for a file that is safe to share.</p></div>
+</section>
+
+<section id="worktrees">
+  <h2 class="sec">Worktrees</h2>
+<pre><code>holt wt new feat/x        <span class="c"># worktree at &lt;main&gt;-feat-x, new or existing branch, then holt up</span>
+holt wt ls                <span class="c"># this repo's checkouts, their instances, state and URL</span>
+holt wt rm feat/x         <span class="c"># destroy its instance and data, then remove the worktree; the branch stays</span></code></pre>
+  <p>Plain <code>git worktree add</code> works too: <code>holt up</code> in it creates the instance. A new worktree starts from the project's <a href="#snapshots">snapshot</a> when there is one, or from a copy of the main checkout's Postgres databases with <code>seed: { strategy: clone }</code>, else empty.</p>
+</section>
+
+<section id="router">
+  <h2 class="sec">Router and HTTPS</h2>
+  <p><code>holt up</code> starts one shared Caddy (from <code>caddy</code> on PATH) and adds the instance's route through its admin API on <code>localhost:2019</code>. It listens on port 80, or 8080 when 80 is taken, and answers loopback clients only.</p>
+<pre><code>holt router up        <span class="c"># start it, or rebuild every route from the registry</span>
+holt router status    <span class="c"># its routes</span>
+holt router down
+holt open --https     <span class="c"># https://myapp.localhost</span>
+holt router trust     <span class="c"># once: add its root certificate to the system keychain (asks for your password)</span></code></pre>
+  <p>HTTPS is served on 443, else 8443 or 9443, with certificates from the router's own local CA, issued on demand for <code>*.localhost</code> names; the app sees <code>X-Forwarded-Proto: https</code>. Tools that skip the keychain take the root from <code>$HOLT_STATE_DIR/router/data/pki/authorities/local/root.crt</code> (<code>NODE_EXTRA_CA_CERTS</code>, <code>curl --cacert</code>).</p>
+  <div class="note"><p>A router belongs to the state dir that started it. A holt with another <code>HOLT_STATE_DIR</code> neither routes into it nor rebuilds or stops it, and <code>holt doctor</code> says whose it is and how to stop it.</p></div>
+</section>
+
+<section id="workspaces">
+  <h2 class="sec">Workspaces</h2>
+  <p>A workspace is one environment spanning several repos, declared outside all of them in <code>~/.config/holt/workspaces/&lt;name&gt;.yml</code>. <code>holt up</code> in a checkout of any member brings up the whole workspace for that branch, with hostnames <code>&lt;member&gt;.&lt;name&gt;.localhost</code> and <code>&lt;member&gt;.&lt;branch&gt;.&lt;name&gt;.localhost</code>.</p>
+<pre><code>name: shop
+members:
+  web:                         <span class="c"># runs on the host, like a project of its own</span>
+    path: ~/src/shop-web
+    env:
+      API_URL: "{{ .Members.api.URL }}"
+  api:                         <span class="c"># built from its checkout and run by compose</span>
+    path: ~/src/shop-api
+    compose:
+      build: docker
+      port: 8000
+      env:
+        DB_HOST: "{{ .Services.postgres.Internal }}"   <span class="c"># postgres:5432</span>
+        WEB: "{{ .Members.web.Internal }}"              <span class="c"># host.docker.internal:&lt;port&gt;</span>
+services:
+  postgres: { version: "16" }
+bootstrap:                     <span class="c"># after services are up, before after_create</span>
+  - name: load-fixtures
+    in: api
+    run: ./bin/load-fixtures
+    once: true                 <span class="c"># or done_when: &lt;shell test&gt;</span></code></pre>
+  <p>Templates see <code>.Services.&lt;name&gt;</code> and <code>.Members.&lt;name&gt;</code>, each with <code>.Port</code>, <code>.URL</code>, <code>.Host</code> and <code>.Internal</code> (the address from inside a container). Other members run from a worktree on the same branch when one exists, else from their main checkout. <code>holt env|exec|run --member api</code> acts on another member; <code>holt ws ls</code> lists workspaces, instances and URLs.</p>
+</section>
+
+<section id="policy">
+  <h2 class="sec">Network policy</h2>
+  <p>A <code>network:</code> section in a workspace puts every container on internal networks only. The host reaches each through a small gateway on 127.0.0.1 that forwards every port it publishes (TCP or UDP), so ports and hostnames stay the same.</p>
+<pre><code>network:
+  default: { egress: deny }          <span class="c"># deny (the default) or open</span>
+  egress:
+    api: { allow: [example.com, "*.stripe.com"] }   <span class="c"># HTTPS through a filtering proxy</span>
+    worker: open
+  links:                             <span class="c"># omit: every container reaches every other</span>
+    - api -> postgres</code></pre>
+  <ul>
+    <li><code>deny</code>: no route out. <code>open</code>: full egress. <code>allow</code>: an HTTPS proxy that lets CONNECT through to port 443 on the listed domains only.</li>
+    <li><code>links</code> pairs containers that may talk; the rest cannot resolve each other. A link is two-way.</li>
+    <li>Host members cannot be enforced: <code>allow</code> gives them a proxy a program may ignore. <code>holt status</code> marks each rule enforced or advisory.</li>
+    <li>Under policy, containers cannot reach host members.</li>
+  </ul>
+</section>
+
+<section id="snapshots">
+  <h2 class="sec">Snapshots</h2>
+  <p>Load a big dump once, in the main checkout, and let every other instance start from a copy.</p>
+<pre><code>holt snapshot                 <span class="c"># copy the main instance's data (its services stop meanwhile)</span>
+holt snapshot --refresh       <span class="c"># replace it, e.g. after loading a new dump</span>
+holt snapshot myapp seeded    <span class="c"># a named one, beside the default</span>
+holt up --from seeded         <span class="c"># a new instance starts from it instead</span>
+holt snapshot ls
+holt snapshot rm myapp        <span class="c"># instances made from it keep their data</span></code></pre>
+  <p>An instance's first <code>holt up</code> fills its volumes from the snapshot before its services start, for each service whose version matches; others start empty, with a warning. Bootstrap steps marked <code>once</code> that had run count as done. Each copy costs the snapshot's size on disk; <code>holt du</code> shows it, and <code>holt prune</code> deletes a snapshot once no instance of its project is left.</p>
+  <div class="warn"><p><strong>Compose volumes need a person's approval.</strong> A <code>compose_files</code> volume may hold anything, a production dump with personal data included, and a snapshot puts a copy in every new worktree. Each needs a <code>snapshot volume &lt;key&gt;</code> grant: <code>holt snapshot</code> asks in a terminal, <code>holt approve</code> approves ahead, and without a terminal it is refused. Catalog services' volumes need no approval.</p></div>
+</section>
+
+<section id="shared">
+  <h2 class="sec">Shared Postgres</h2>
+<pre><code>services:
+  postgres: { isolation: shared }</code></pre>
+  <p>Every instance of the project (or workspace) then uses one server per version, <code>&lt;project&gt;--postgres-&lt;version&gt;</code>, with databases of its own named from <code>$HOLT_DATABASE</code>. Snapshots and <code>seed: clone</code> become <code>CREATE DATABASE … TEMPLATE</code> copies: seconds, and no volume copy. <code>holt destroy</code> drops the instance's databases; <code>holt prune</code> removes the server once nothing uses it.</p>
+  <div class="warn"><p>The app must name its databases from <code>HOLT_DATABASE</code>, for example <code>database: &lt;%= ENV.fetch("HOLT_DATABASE") %&gt;_development</code>. With fixed names every worktree shares one database. Only Postgres can be shared, and not under a network policy.</p></div>
+</section>
+
+<section id="native">
+  <h2 class="sec">Native services, no Docker</h2>
+<pre><code>services:
+  postgres: { driver: native }
+  redis: { driver: native }</code></pre>
+  <p>A native service runs as a host process from the mise-installed tool (<code>mise install postgres@16 redis@7</code>), bound to 127.0.0.1 on its port, with its data, pidfile and log in the instance's state dir. Snapshots copy the data dir with <code>cp -c</code> (APFS clones, reflinks on Linux), so restores take a second. An instance whose services are all native runs with Docker stopped. Not combinable with <code>isolation: shared</code>, a network policy, or <code>seed: clone</code>.</p>
+</section>
+
+<section id="secrets">
+  <h2 class="sec">Secrets</h2>
+  <p><code>secrets:</code> names where each secret comes from and, optionally, an age store that keeps a copy. It never holds a value; only <code>holt.local.yml</code> may, as a local override.</p>
+<pre><code>secrets:
+  recipients: [age1...]                            <span class="c"># who team files are encrypted to</span>
+  backends:
+    gcp:  { type: gcp, project: my-dev-project }   <span class="c"># gcloud, with your own login</span>
+    team: { type: age, file: shop.secrets.age }    <span class="c"># in git, encrypted to recipients</span>
+  values:
+    API_TOKEN:     { from: gcp:dev-api-token, keep: age, max_age: 7d }
+    SMTP_PASSWORD: { from: team }
+    PROD_DB:       { from: "1password:op://Ops/db/password", class: production }  <span class="c"># never kept</span>
+    API_KEY:                                       <span class="c"># minted per instance, revoked on destroy</span>
+      mint: bin/create-test-account
+      revoke: bin/delete-test-account "$API_KEY"</code></pre>
+  <p>Backends: <code>age</code>, <code>gcp</code>, <code>1password</code>, <code>keychain</code>, <code>file</code>, and any <code>holt-secret-&lt;type&gt;</code> plugin on PATH. A secret resolves from a literal in <code>holt.local.yml</code>, then the kept copy if fresh, then the source, then a stale copy with a warning when the source is unreachable.</p>
+<pre><code>holt secret keygen                        <span class="c"># your age key</span>
+holt secret ls                            <span class="c"># source, store, version, freshness; never values</span>
+holt secret pull [NAME...]
+holt secret set SMTP_PASSWORD --to team   <span class="c"># hidden prompt, or stdin</span>
+holt secret import API_TOKEN --from gcp:dev-api-token --to team
+holt secret rekey team                    <span class="c"># after recipients change</span>
+holt secret log                           <span class="c"># who read what, when; never values</span></code></pre>
+</section>
+
+<section id="approval">
+  <h2 class="sec">Approval and the audit log</h2>
+  <p>What a config grants (container egress, links between containers, each secret's source, and compose volumes in snapshots) is approved per project or workspace. Narrowing passes silently. Widening makes <code>holt up</code>, <code>exec</code>, <code>run</code> and hooks refuse until a person runs <code>holt approve</code> in a terminal, or answers holt's prompt in one. Agents and CI have no terminal, so they cannot approve their own widening.</p>
+  <div class="note"><p>This guards against unreviewed widening, not a determined process: anything running as you can fake a terminal or edit the approval file.</p></div>
+  <p>Every secret holt resolves is logged to <code>audit.jsonl</code> in the state dir: time, instance, secret, source, what asked and the pid, never the value.</p>
+</section>
+
+<section id="machine">
+  <h2 class="sec">The whole machine</h2>
+<pre><code>holt ls                      <span class="c"># every instance</span>
+holt top                     <span class="c"># live memory and CPU per workspace, instance and service</span>
+holt du [--all]              <span class="c"># disk: volumes, containers, built images, snapshots</span>
+holt gc [--yes]              <span class="c"># stop instances idle longer than gc.idle (default 12h); data stays</span>
+holt gc --destroy-after 14d --yes   <span class="c"># also destroy worktree instances down that long</span>
+holt prune [--yes]           <span class="c"># instances whose checkout is gone, orphaned containers and state</span></code></pre>
+  <p>An instance is idle when no <code>up</code>, <code>down</code>, <code>exec</code> or <code>run</code> has touched it and no process those started is still running. <code>gc</code> never destroys a main checkout's instance. <code>prune</code> and <code>gc</code> only show what they would do until <code>--yes</code>.</p>
+<pre><code><span class="c"># ~/.config/holt/config.yml</span>
+gc:
+  idle: 12h   <span class="c"># or 90m, 2d</span></code></pre>
+</section>
+
+<section id="extend">
+  <h2 class="sec">Extending holt</h2>
+  <ul>
+    <li>A YAML file in <code>~/.config/holt/services/</code> or <code>~/.config/holt/presets/</code>, with <code>name:</code> matching the file name, shadows the built-in of that name or adds a new one.</li>
+    <li>An executable <code>holt-&lt;name&gt;</code> on PATH runs as <code>holt &lt;name&gt;</code> when no built-in has that name, with the checkout's env and <code>$HOLT_BIN</code>. Secrets are not passed.</li>
+    <li>Hooks get <code>$HOLT_BIN</code> too, so a hook can run <code>"$HOLT_BIN" sh db -- …</code> against this instance.</li>
+  </ul>
+</section>
+
+<section id="troubleshooting">
+  <h2 class="sec">Troubleshooting</h2>
+  <p>Start with <code>holt doctor</code>: it checks Docker, Caddy, port 80, <code>*.localhost</code> resolution, HTTPS trust, stale instances and env loading, and prints a fix for each problem.</p>
+  <table>
+    <tr><th>You see</th><th>Do</th></tr>
+    <tr><td><code>no route for …: caddy is not installed</code></td><td><code>mise use -g caddy</code>. Services run without it; only hostnames are missing.</td></tr>
+    <tr><td>A router another state dir owns</td><td>Use that state dir, or stop its router as <code>holt doctor</code> prints.</td></tr>
+    <tr><td><code>not approved: … grants …</code></td><td>Read what is new, then run <code>holt approve</code> in a terminal.</td></tr>
+    <tr><td>A worktree's app starts with an empty folder</td><td>A bind mount's source is missing there (holt warned at <code>up</code>). See <a href="#compose">Existing compose files</a>.</td></tr>
+    <tr><td>A port changed</td><td>Ports are kept across <code>down</code> and <code>up</code> unless another process took one meanwhile.</td></tr>
+    <tr><td>An instance whose checkout is gone</td><td><code>holt prune</code>, or <code>holt destroy --instance &lt;name&gt;</code>.</td></tr>
+    <tr><td><code>after_create hook … failed</code></td><td>Fix it and run <code>holt up</code> again; it reruns until it succeeds once.</td></tr>
+  </table>
+</section>
+
+<section id="files">
+  <h2 class="sec">Files and variables</h2>
+  <table>
+    <tr><th>Path or variable</th><th>What</th></tr>
+    <tr><td><code>holt.yml</code>, <code>holt.local.yml</code></td><td>The repo's config, and your local override.</td></tr>
+    <tr><td><code>.holt/env</code></td><td>The checkout's env, written by <code>holt up</code>.</td></tr>
+    <tr><td><code>~/.local/state/holt</code></td><td>State: registry, instances, router data, approvals, audit log, these docs. <code>$HOLT_STATE_DIR</code>, else <code>$XDG_STATE_HOME/holt</code>.</td></tr>
+    <tr><td><code>~/.config/holt</code></td><td>Config: <code>config.yml</code>, <code>workspaces/</code>, <code>services/</code>, <code>presets/</code>, <code>age.txt</code>. <code>$HOLT_CONFIG_DIR</code>, else <code>$XDG_CONFIG_HOME/holt</code>.</td></tr>
+    <tr><td><code>$HOLT_AGE_KEY</code></td><td>Your age key, ahead of <code>~/.config/holt/age.txt</code>, mise's key and <code>~/.ssh/id_ed25519</code>.</td></tr>
+  </table>
+</section>
+
+<section id="reference">
+  <h2 class="sec">Command reference</h2>
+  <p>Taken from this holt binary when <code>holt docs</code> ran. <code>holt &lt;command&gt; --help</code> says the same in a terminal.</p>
+  <article class="cmd" id="global-flags">
+    <h3>Global flags</h3>
+    <table>
+      <tr><th>Flag</th><th>Meaning</th></tr>
+      [[range .Global]]<tr><td><code>[[if .Short]]-[[.Short]], [[end]]--[[.Name]][[if .Type]] [[.Type]][[end]]</code></td><td>[[.Usage]]</td></tr>[[end]]
+    </table>
+  </article>
+  [[range .Commands]]
+  <article class="cmd" id="[[.ID]]">
+    <h3>[[.Path]]</h3>
+    <p class="short">[[.Short]]</p>
+    <p class="use">[[.Use]]</p>
+    [[if .Long]]<p class="long">[[.Long]]</p>[[end]]
+    [[if .Subs]]<p class="subs">Subcommands: [[range $i, $s := .Subs]][[if $i]], [[end]]<code>[[$s]]</code>[[end]]</p>[[end]]
+    [[if .Flags]]<table>
+      <tr><th>Flag</th><th>Meaning</th></tr>
+      [[range .Flags]]<tr><td><code>[[if .Short]]-[[.Short]], [[end]]--[[.Name]][[if .Type]] [[.Type]][[end]]</code></td><td>[[.Usage]][[if .Default]] (default [[.Default]])[[end]]</td></tr>[[end]]
+    </table>[[end]]
+  </article>
+  [[end]]
+</section>
+
+</main>
+</div>
+<script>
+// Copy buttons on code blocks.
+document.querySelectorAll("pre").forEach(function (pre) {
+  var b = document.createElement("button");
+  b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+  b.addEventListener("click", function () {
+    var text = pre.querySelector("code").innerText;
+    navigator.clipboard.writeText(text).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1200);
+    });
+  });
+  pre.appendChild(b);
+});
+// Filter: narrows the sidebar and the command reference.
+var filter = document.getElementById("filter");
+filter.addEventListener("input", function () {
+  var q = filter.value.trim().toLowerCase();
+  document.querySelectorAll("nav.side li").forEach(function (li) {
+    li.classList.toggle("hidden", q !== "" && li.textContent.toLowerCase().indexOf(q) < 0);
+  });
+  document.querySelectorAll("article.cmd").forEach(function (a) {
+    a.classList.toggle("hidden", q !== "" && a.textContent.toLowerCase().indexOf(q) < 0);
+  });
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "/" && document.activeElement !== filter) { e.preventDefault(); filter.focus(); }
+  if (e.key === "Escape" && document.activeElement === filter) { filter.value = ""; filter.dispatchEvent(new Event("input")); filter.blur(); }
+});
+// Highlight the last section whose top has scrolled past the top of the window.
+var links = {};
+document.querySelectorAll("nav.side a").forEach(function (a) { links[a.getAttribute("href").slice(1)] = a; });
+var targets = Array.prototype.filter.call(document.querySelectorAll("main section, article.cmd"), function (el) { return links[el.id]; });
+var current = null;
+function mark() {
+  var at = targets[0];
+  for (var i = 0; i < targets.length; i++) {
+    if (targets[i].getBoundingClientRect().top <= 80) at = targets[i]; else break;
+  }
+  if (at === current) return;
+  if (current) links[current.id].classList.remove("active");
+  current = at; links[at.id].classList.add("active");
+  links[at.id].scrollIntoView({ block: "nearest" });
+}
+window.addEventListener("scroll", mark, { passive: true });
+window.addEventListener("hashchange", mark);
+mark();
+</script>
+</body>
+</html>

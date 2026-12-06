@@ -344,15 +344,12 @@ func Root() *cobra.Command {
 					return fmt.Errorf("the router serves no HTTPS: holt router status says why")
 				}
 			}
-			opener := "open"
-			if _, err := exec.LookPath(opener); err != nil {
-				opener = "xdg-open"
-			}
-			return exec.Command(opener, url).Run()
+			return openBrowser(url)
 		},
 	}
 	open.Flags().BoolVar(&openHTTPS, "https", false, "open the https:// URL")
 	root.AddCommand(open)
+	root.AddCommand(docsCmd())
 
 	wt := &cobra.Command{Use: "wt", Short: "Worktrees, each with its own instance"}
 	var wtPath, wtBase string
