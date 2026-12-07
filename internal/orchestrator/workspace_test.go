@@ -258,3 +258,52 @@ func TestWorkspaceNetworkPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestAnotherMembersCheckoutFindsTheInstance(t *testing.T) {
+	web, api := shop(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}, Router: &fakeRouter{routes: map[string]router.Route{}}}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := Find(Target{Dir: filepath.Join(api, "docker")})
+	if err != nil || inst.Name != "shop" {
+		t.Fatalf("from api: %v %v", inst, err)
+	}
+	// It acts as api, not as the checkout holt up ran in.
+	_, vars, err := Env(Target{Dir: api})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range vars {
+		if v.Key == "HOLT_MEMBER" && v.Value != "api" {
+			t.Fatalf("HOLT_MEMBER=%s", v.Value)
+		}
+	}
+	if dir, err := Dir(Target{Dir: api}); err != nil || dir != api {
+		t.Fatalf("dir %q %v", dir, err)
+	}
+	if dir, err := Dir(Target{Dir: api, Member: "web"}); err != nil || dir != web {
+		t.Fatalf("--member web: %q %v", dir, err)
+	}
+
+	// Worktrees of web on a branch borrow api's main checkout: the main instance wins.
+	base := filepath.Dir(web)
+	for _, b := range []string{"feat-a", "feat-b"} {
+		wt := filepath.Join(base, "shop-web-"+b)
+		git(t, web, "worktree", "add", "-q", "-b", b, wt)
+		if _, _, err := o.Up(ctx, wt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if inst, err := Find(Target{Dir: api}); err != nil || inst.Name != "shop" {
+		t.Fatalf("with worktrees: %v %v", inst, err)
+	}
+	// Without it, two instances claim api: the user picks.
+	if _, err := o.Destroy(ctx, Target{Dir: web}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Find(Target{Dir: api}); err == nil || !strings.Contains(err.Error(), "shop-feat-a, shop-feat-b: pass --instance") {
+		t.Fatalf("ambiguous: %v", err)
+	}
+}

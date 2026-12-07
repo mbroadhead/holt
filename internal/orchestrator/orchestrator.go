@@ -679,11 +679,11 @@ func (o Orchestrator) Status(ctx context.Context, t Target) (*registry.Instance,
 
 // Env renders the env of the instance as recorded, not as holt.yml now says.
 func Env(t Target) (*registry.Instance, []envgen.Var, error) {
-	inst, err := Find(t)
+	inst, member, err := find(t)
 	if err != nil {
 		return nil, nil, err
 	}
-	vars, err := envOf(inst, t.Member)
+	vars, err := envOf(inst, member)
 	return inst, vars, err
 }
 
@@ -719,16 +719,16 @@ func envOf(inst *registry.Instance, member string) ([]envgen.Var, error) {
 // Dir is the checkout a target's command runs in: its member's, else the
 // instance's own.
 func Dir(t Target) (string, error) {
-	inst, err := Find(t)
+	inst, member, err := find(t)
 	if err != nil {
 		return "", err
 	}
-	if t.Member == "" {
+	if member == "" {
 		return inst.Root, nil
 	}
-	m, ok := inst.Members[t.Member]
+	m, ok := inst.Members[member]
 	if !ok {
-		return "", fmt.Errorf("%s has no member %q", inst.Name, t.Member)
+		return "", fmt.Errorf("%s has no member %q", inst.Name, member)
 	}
 	return m.Checkout, nil
 }
@@ -816,8 +816,8 @@ func SecretEnv(ctx context.Context, root, purpose string) ([]envgen.Var, error) 
 		return nil, err
 	}
 	var vars []envgen.Var
-	if inst, err := Find(Target{Dir: root}); err == nil {
-		if vars, err = envOf(inst, ""); err != nil {
+	if inst, member, err := find(Target{Dir: root}); err == nil {
+		if vars, err = envOf(inst, member); err != nil {
 			return nil, err
 		}
 	}
@@ -871,26 +871,67 @@ type Target struct {
 }
 
 func Find(t Target) (*registry.Instance, error) {
+	inst, _, err := find(t)
+	return inst, err
+}
+
+// find is Find, and the member to act as: t.Member, else the member whose
+// checkout contains t.Dir when that is not the checkout holt up ran in.
+func find(t Target) (*registry.Instance, string, error) {
 	reg, err := registry.Read()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if t.Instance != "" {
 		if inst := reg.Instances[t.Instance]; inst != nil {
-			return inst, nil
+			return inst, t.Member, nil
 		}
-		return nil, fmt.Errorf("no instance %q: holt ls lists them", t.Instance)
+		return nil, "", fmt.Errorf("no instance %q: holt ls lists them", t.Instance)
 	}
 	id, err := gitwt.Identify(t.Dir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for _, inst := range reg.Instances {
 		if inst.Root == id.Root {
-			return inst, nil
+			return inst, t.Member, nil
 		}
 	}
-	return nil, ErrNoInstance
+	// Another member's checkout. A main checkout stands in for members with
+	// no worktree on a branch, so it can be in several instances: the main
+	// instance wins, else the choice is the user's.
+	var hits, mains []*registry.Instance
+	var names []string
+	member := map[*registry.Instance]string{}
+	for _, inst := range reg.Instances {
+		for name, m := range inst.Members {
+			if m.Checkout == id.Root {
+				hits = append(hits, inst)
+				names = append(names, inst.Name)
+				member[inst] = name
+				if inst.Main {
+					mains = append(mains, inst)
+				}
+				break
+			}
+		}
+	}
+	pick := func(inst *registry.Instance) (*registry.Instance, string, error) {
+		if t.Member != "" {
+			return inst, t.Member, nil
+		}
+		return inst, member[inst], nil
+	}
+	switch {
+	case len(hits) == 1:
+		return pick(hits[0])
+	case len(mains) == 1:
+		return pick(mains[0])
+	case len(hits) > 1:
+		slices.Sort(names)
+		return nil, "", fmt.Errorf("%s is a member of %s: pass --instance", id.Root, strings.Join(names, ", "))
+	}
+	return nil, "", ErrNoInstance
 }
 
 // unroute drops the instance's route; a stopped router has none to drop.
