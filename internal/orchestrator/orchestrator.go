@@ -669,7 +669,7 @@ func (o Orchestrator) Destroy(ctx context.Context, t Target) (*registry.Instance
 }
 
 func (o Orchestrator) Status(ctx context.Context, t Target) (*registry.Instance, []driver.ServiceStatus, error) {
-	inst, err := Find(t)
+	inst, err := FindAs(t)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -873,6 +873,21 @@ type Target struct {
 func Find(t Target) (*registry.Instance, error) {
 	inst, _, err := find(t)
 	return inst, err
+}
+
+// FindAs is Find seen from the member it acts as, for what reads its own
+// port and host: a copy, never written back.
+func FindAs(t Target) (*registry.Instance, error) {
+	inst, member, err := find(t)
+	if err != nil || member == "" || member == inst.Member {
+		return inst, err
+	}
+	if _, ok := inst.Members[member]; !ok {
+		return nil, fmt.Errorf("%s has no member %q", inst.Name, member)
+	}
+	as := *inst
+	as.Member = member
+	return &as, nil
 }
 
 // find is Find, and the member to act as: t.Member, else the member whose
