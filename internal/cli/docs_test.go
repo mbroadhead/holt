@@ -31,7 +31,7 @@ func TestDocsListEveryCommand(t *testing.T) {
 		}
 	}
 	walk(root)
-	for _, want := range []string{"--destroy-after", "--no-open", "--instance", `id="cmd-snapshot-rm"`, "{{ .Members.api.URL }}"} {
+	for _, want := range []string{"--destroy-after", "--no-open", "--instance", `id="cmd-snapshot-rm"`, "{{ .Members.api.URL }}", `<img src="data:image/svg`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %s", want)
 		}

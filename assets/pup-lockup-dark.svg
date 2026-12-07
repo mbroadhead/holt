@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 512" role="img" aria-labelledby="t">
+  <defs>
+    <clipPath id="badge"><circle cx="256" cy="256" r="240"/></clipPath>
+    <radialGradient id="glow" cx="50%" cy="85%" r="70%">
+      <stop offset="0" stop-color="#6a4a32"/><stop offset="1" stop-color="#3a281b"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#badge)">
+    <rect width="512" height="512" fill="#f2e8d5"/>
+    <!-- riverbank mound -->
+    <path d="M-10 420 C30 240 150 120 256 120 C362 120 482 240 522 420 Z" fill="#8b5a34"/>
+    <path d="M-10 420 C30 240 150 120 256 120 C362 120 482 240 522 420" fill="none" stroke="#6e4426" stroke-width="10"/>
+    <!-- roots over the entrance -->
+    <path d="M150 214 C170 196 190 206 200 190 M362 214 C342 198 330 206 318 188" fill="none" stroke="#6e4426" stroke-width="6" stroke-linecap="round"/>
+    <!-- den -->
+    <path d="M112 412 V300 A144 144 0 0 1 400 300 V412 Z" fill="url(#glow)"/>
+    <!-- bedding -->
+    <ellipse cx="256" cy="404" rx="128" ry="16" fill="#7a5a3e"/>
+    <path d="M150 400 q8 -8 16 0 M196 404 q8 -9 16 0 M300 404 q8 -9 16 0 M344 400 q8 -8 16 0" fill="none" stroke="#9a7a5a" stroke-width="3" stroke-linecap="round"/>
+
+    <!-- otter pup, side view, facing right -->
+    <g transform="translate(-71.5 -93.5) scale(1.25)">
+      <!-- tail, resting on the bedding -->
+      <path d="M200 368 C182 380 168 392 154 401 C172 404 194 398 212 390 Z" fill="#4c4541"/>
+      <!-- body: hips high, soft fluffy back -->
+      <path d="M188 398 C180 366 190 334 222 322 C230 318 236 320 242 316 C250 318 256 316 262 320 C282 326 298 344 302 368 L304 398 Z" fill="#625a54"/>
+      <!-- haunch -->
+      <ellipse cx="216" cy="376" rx="32" ry="26" fill="#57504a"/>
+      <!-- hind foot, stretched forward under the body -->
+      <path d="M222 395 C238 391 262 389 280 393 C285 397 279 402 264 402 L224 402 Z" fill="#9a7870"/>
+      <!-- front leg and paw -->
+      <path d="M290 350 C298 366 300 382 300 396 L320 398 C324 394 320 390 312 388 C311 372 309 356 302 344 Z" fill="#4c4541"/>
+      <!-- thick, fluffy neck -->
+      <path d="M266 296 C254 302 244 312 238 322 C252 330 272 346 296 358 C304 340 300 312 288 296 Z" fill="#625a54"/>
+      <!-- head: big round skull, short blunt muzzle -->
+      <path d="M262 316 C258 286 280 264 306 264 C326 264 340 274 348 288 C356 294 366 300 370 310 C374 322 368 336 356 344 C344 352 326 356 308 356 C288 356 270 346 264 334 C262 328 262 322 262 316 Z" fill="#625a54"/>
+      <!-- cream muzzle, cheek, chin and throat -->
+      <path d="M296 306 C306 312 320 315 334 313 C348 311 360 304 370 310 C374 322 368 336 356 344 C346 352 330 358 316 358 C308 364 304 372 305 380 C292 374 284 360 284 344 C284 328 288 314 296 306 Z" fill="#e8dfd0"/>
+      <!-- ear -->
+      <circle cx="288" cy="288" r="11" fill="#57504a"/>
+      <circle cx="290" cy="290" r="4.5" fill="#3a3430"/>
+      <!-- fur along the back -->
+      <path d="M196 340 q6 -6 12 -2 M214 326 q7 -6 13 -1 M234 318 q7 -5 13 0" fill="none" stroke="#4c4541" stroke-width="2.5" stroke-linecap="round"/>
+      <!-- eye -->
+      <circle cx="328" cy="300" r="6" fill="#111"/>
+      <circle cx="330" cy="298" r="2" fill="#fff"/>
+      <!-- nose and mouth -->
+      <ellipse cx="368" cy="312" rx="7" ry="6" fill="#a5726c"/>
+      <path d="M362 334 C356 340 348 340 343 337" fill="none" stroke="#8a6a60" stroke-width="2" stroke-linecap="round"/>
+      <!-- whiskers -->
+      <g stroke="#f5efe6" stroke-width="1.6" stroke-linecap="round">
+        <path d="M356 322 C368 316 378 310 388 302 M358 326 C372 324 384 322 394 320 M356 330 C368 334 380 338 390 344"/>
+      </g>
+    </g>
+
+    <!-- river -->
+    <rect x="0" y="420" width="512" height="100" fill="#3c8db0"/>
+    <path d="M0 420 Q32 408 64 420 T128 420 T192 420 T256 420 T320 420 T384 420 T448 420 T512 420" fill="none" stroke="#bfe0ee" stroke-width="8" stroke-linecap="round"/>
+    <path d="M90 458 Q116 448 142 458 M320 462 Q346 452 372 462" fill="none" stroke="#7fbcd6" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="240" fill="none" stroke="#241811" stroke-width="12"/>
+
+  <g transform="translate(560 120)" fill="none" stroke="#f2e8d5" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 20 V250 M20 150 A60 60 0 0 1 140 150 V250"/>
+    <circle cx="250" cy="190" r="60"/>
+    <path d="M370 20 V215 Q370 250 405 250"/>
+    <path d="M465 50 V215 Q465 250 500 250 M430 115 H505"/>
+  </g>
+  <circle cx="1100" cy="358" r="17" fill="#3c8db0"/>
+</svg>

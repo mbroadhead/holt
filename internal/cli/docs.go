@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/mbroadhead/holt/assets"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -93,7 +95,9 @@ func renderDocs(root *cobra.Command) ([]byte, error) {
 	}
 	walk(root)
 	var b bytes.Buffer
-	err = t.Execute(&b, map[string]any{"Commands": cmds, "Global": flagsOf(root.PersistentFlags())})
+	// A data URI keeps the page one self-contained file.
+	logo := template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(assets.PupIcon))
+	err = t.Execute(&b, map[string]any{"Commands": cmds, "Global": flagsOf(root.PersistentFlags()), "Logo": logo})
 	return b.Bytes(), err
 }
 

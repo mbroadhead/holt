@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>holt documentation</title>
+<link rel="icon" type="image/svg+xml" href="[[.Logo]]">
 <style>
 :root {
   --bg: #fbfaf8; --panel: #f3f1ed; --text: #1d1c1a; --muted: #5d5a54; --rule: #dedad3;
@@ -26,8 +27,9 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid 
 .skip:focus { left: 1rem; }
 .layout { display: grid; grid-template-columns: 17rem minmax(0, 1fr); min-height: 100vh; }
 nav.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--rule); padding: 1.5rem 1.25rem 3rem; }
-.brand { font: 700 1.6rem/1 var(--mono); letter-spacing: -.02em; margin: 0 0 .25rem; }
-.brand span { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: .6rem; font: 700 1.6rem/1 var(--mono); letter-spacing: -.02em; margin: 0 0 .5rem; }
+.brand img { width: 52px; height: 52px; flex: none; }
+.brand .dot { color: var(--accent); }
 .tagline { color: var(--muted); font-size: .85rem; margin: 0 0 1.25rem; }
 #filter { width: 100%; padding: .45rem .6rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: .9rem; margin-bottom: 1rem; }
 nav.side h2 { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1.25rem 0 .35rem; }
@@ -83,7 +85,7 @@ kbd { font: .8em var(--mono); border: 1px solid var(--rule); border-bottom-width
 <a class="skip" href="#content">Skip to content</a>
 <div class="layout">
 <nav class="side" aria-label="Documentation">
-  <p class="brand">holt<span>.</span></p>
+  <p class="brand"><img src="[[.Logo]]" alt="An otter pup in its den"><span>holt<span class="dot">.</span></span></p>
   <p class="tagline">Isolated dev infrastructure for every checkout</p>
   <label for="filter" class="hidden">Filter</label>
   <input id="filter" type="search" placeholder="Filter (press /)" autocomplete="off">

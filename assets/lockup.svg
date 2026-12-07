@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 512" role="img" aria-labelledby="t">
+  <defs>
+    <clipPath id="badge"><circle cx="256" cy="256" r="240"/></clipPath>
+    <clipPath id="den"><path d="M152 404 V300 A104 104 0 0 1 360 300 V404 Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#badge)">
+    <rect width="512" height="512" fill="#f2e8d5"/>
+    <!-- riverbank mound -->
+    <path d="M-10 410 C40 250 150 140 256 140 C362 140 472 250 522 410 Z" fill="#8b5a34"/>
+    <path d="M-10 410 C40 250 150 140 256 140 C362 140 472 250 522 410" fill="none" stroke="#6e4426" stroke-width="10"/>
+    <!-- den opening -->
+    <path d="M152 404 V300 A104 104 0 0 1 360 300 V404 Z" fill="#241811"/>
+    <!-- otter, rising out of the den -->
+    <g clip-path="url(#den)">
+      <!-- neck and body -->
+      <path d="M190 404 C188 360 204 340 256 340 C308 340 324 360 322 404 Z" fill="#6b4024"/>
+      <!-- small, low ears -->
+      <ellipse cx="184" cy="300" rx="12" ry="10" fill="#5a341d"/>
+      <ellipse cx="328" cy="300" rx="12" ry="10" fill="#5a341d"/>
+      <!-- wide, flat head -->
+      <ellipse cx="256" cy="318" rx="80" ry="56" fill="#7a4a2a"/>
+      <!-- pale face and throat -->
+      <path d="M200 340 C204 312 230 306 256 306 C282 306 308 312 312 340 C312 372 290 392 256 392 C222 392 200 372 200 340 Z" fill="#e9d6b8"/>
+      <!-- whisker pads -->
+      <ellipse cx="236" cy="346" rx="22" ry="16" fill="#f4e6cf"/>
+      <ellipse cx="276" cy="346" rx="22" ry="16" fill="#f4e6cf"/>
+      <!-- broad nose -->
+      <path d="M240 326 Q256 320 272 326 Q271 337 256 340 Q241 337 240 326 Z" fill="#241811"/>
+      <path d="M256 340 V348" stroke="#241811" stroke-width="4" stroke-linecap="round"/>
+      <!-- eyes, set high and wide -->
+      <circle cx="222" cy="304" r="8" fill="#241811"/>
+      <circle cx="290" cy="304" r="8" fill="#241811"/>
+      <circle cx="224.5" cy="301.5" r="2.6" fill="#fff"/>
+      <circle cx="292.5" cy="301.5" r="2.6" fill="#fff"/>
+      <!-- whiskers -->
+      <g stroke="#241811" stroke-width="2.5" stroke-linecap="round" opacity=".55">
+        <path d="M222 344 L176 334 M222 352 L174 354"/>
+        <path d="M290 344 L336 334 M290 352 L338 354"/>
+      </g>
+      <!-- paws on the water's edge -->
+      <ellipse cx="216" cy="402" rx="18" ry="10" fill="#5a341d"/>
+      <ellipse cx="296" cy="402" rx="18" ry="10" fill="#5a341d"/>
+    </g>
+    <!-- river -->
+    <rect x="0" y="404" width="512" height="120" fill="#3c8db0"/>
+    <path d="M0 404 Q32 392 64 404 T128 404 T192 404 T256 404 T320 404 T384 404 T448 404 T512 404" fill="none" stroke="#bfe0ee" stroke-width="8" stroke-linecap="round"/>
+    <path d="M70 446 Q96 436 122 446 M300 452 Q326 442 352 452 M176 474 Q202 464 228 474" fill="none" stroke="#7fbcd6" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="240" fill="none" stroke="#241811" stroke-width="12"/>
+
+  <g transform="translate(560 120)" fill="none" stroke="#241811" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 20 V250 M20 150 A60 60 0 0 1 140 150 V250"/>
+    <circle cx="250" cy="190" r="60"/>
+    <path d="M370 20 V215 Q370 250 405 250"/>
+    <path d="M465 50 V215 Q465 250 500 250 M430 115 H505"/>
+  </g>
+  <circle cx="1100" cy="358" r="17" fill="#3c8db0"/>
+</svg>
