@@ -145,6 +145,9 @@ bootstrap:                   # after services are up, before after_create
 Other members run from a worktree on the same branch when one exists, else
 from their main checkout. `holt env|exec|run --member api` act on another
 member of the instance; `holt ws ls` lists workspaces, instances and URLs.
+Every member's checkout finds the instance, not only the one `holt up` ran in,
+and acts as that member. A main checkout that several instances borrow picks
+the main instance, else asks for `--instance`.
 `workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
 `workspace: none` opts out.
 
