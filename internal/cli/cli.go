@@ -44,9 +44,11 @@ func Root() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "holt",
 		Short:         "Isolated dev infrastructure for every checkout",
+		Version:       version(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.AddCommand(versionCmd())
 
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
 	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")

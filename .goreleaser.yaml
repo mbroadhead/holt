@@ -1,0 +1,49 @@
+# Release: push a v* tag; .github/workflows/release.yml runs this.
+version: 2
+
+project_name: holt
+
+builds:
+  - main: ./cmd/holt
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/mbroadhead/holt/internal/cli.Version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^ci:", "^test:", "^docs:"]
+
+homebrew_casks:
+  - name: holt
+    binaries: [holt]
+    homepage: https://github.com/mbroadhead/holt
+    description: Isolated dev infrastructure for every checkout
+    caveats: |
+      holt needs Docker and git. Caddy (routes) and mise (native services) are optional.
+    # The binary is not signed or notarized; without this macOS quarantines it.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{staged_path}}" }}/holt"]
+          end
+    repository:
+      owner: mbroadhead
+      name: homebrew-tap
+      git:
+        url: git@github.com:mbroadhead/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    commit_author:
+      name: Mitch Broadhead
+      email: mitch.broadhead@gmail.com
