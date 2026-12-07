@@ -370,6 +370,14 @@ into, rebuilds or stops a router its own state dir owns; the admin address,
 localhost:2019, is the same for all of them. A router started before that mark
 is treated as the default state dir's.
 
+## Releasing
+
+`just release` tags the next version from the conventional commits since the
+last tag (`feat` minor, `fix` patch; a breaking change is minor before 1.0)
+and pushes it; `release.yml` publishes. It refuses off a clean, pushed `main`,
+before CI passed on it, or with only `docs`/`ci`/`test`/`chore` commits.
+`just release patch|minor|major` forces the bump. Needs `git-cliff`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
