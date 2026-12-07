@@ -31,7 +31,7 @@ const (
 )
 
 // ErrNoCaddy means the binary is missing.
-var ErrNoCaddy = errors.New("caddy is not installed: run `mise use -g caddy` or `brew install caddy`")
+var ErrNoCaddy = errors.New("caddy is not installed: run `mise use -g caddy`, or install it with your package manager")
 
 type Router struct {
 	// Routes returns the routes to load when the router starts.

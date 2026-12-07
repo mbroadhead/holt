@@ -16,6 +16,23 @@ archives:
   - formats: [tar.gz]
     files: [LICENSE, README.md]
 
+nfpms:
+  - package_name: holt
+    file_name_template: "{{ .ConventionalFileName }}"
+    formats: [rpm, deb]
+    homepage: https://github.com/mbroadhead/holt
+    maintainer: Mitch Broadhead <mitch.broadhead@gmail.com>
+    description: Isolated dev infrastructure for every checkout
+    license: MIT
+    bindir: /usr/bin
+    # Docker is not listed: distros name it differently (docker-ce, moby-engine).
+    dependencies: [git]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/holt/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/holt/README.md
+
 checksum:
   name_template: checksums.txt
 

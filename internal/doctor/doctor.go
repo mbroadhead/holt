@@ -43,8 +43,10 @@ func Run(ctx context.Context, dir string) []Check {
 		tool("git", "git", []string{"--version"}, "install git"),
 		dockerEngine(ctx),
 		tool("docker compose", "docker", []string{"compose", "version", "--short"},
-			"install Docker Desktop or OrbStack; holt needs Compose v2 (docker compose)"),
-		tool("caddy", "caddy", []string{"version"}, "mise use -g caddy, or brew install caddy"),
+			byOS("install Docker Desktop or OrbStack; holt needs Compose v2 (docker compose)",
+				"install Docker Engine with the Compose v2 plugin (docker compose): https://docs.docker.com/engine/install/")),
+		tool("caddy", "caddy", []string{"version"}, byOS("mise use -g caddy, or brew install caddy",
+			"mise use -g caddy, or your distribution's caddy package (dnf install caddy, apt install caddy)")),
 		routerCheck(ctx),
 		httpsCheck(ctx),
 		localhostDNS(ctx),
@@ -96,7 +98,8 @@ func dockerEngine(ctx context.Context) Check {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}} ({{.Server.Platform.Name}})").CombinedOutput()
 	if err != nil {
-		return Check{"docker engine", Fail, firstLine(string(out)), "start Docker Desktop or OrbStack"}
+		return Check{"docker engine", Fail, firstLine(string(out)), byOS("start Docker Desktop or OrbStack",
+			"start Docker (sudo systemctl enable --now docker) and join the docker group (sudo usermod -aG docker $USER)")}
 	}
 	return Check{"docker engine", OK, strings.TrimSpace(string(out)), ""}
 }
@@ -163,6 +166,14 @@ func routerCheck(ctx context.Context) Check {
 	default:
 		return Check{"router", Fail, "not running; ports 80 and 8080 are both unusable", port80Fix()}
 	}
+}
+
+// byOS picks a fix for macOS or for Linux.
+func byOS(mac, linux string) string {
+	if runtime.GOOS == "linux" {
+		return linux
+	}
+	return mac
 }
 
 func port80Fix() string {
