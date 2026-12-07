@@ -145,8 +145,10 @@ kbd { font: .8em var(--mono); border: 1px solid var(--rule); border-bottom-width
 <section id="quickstart">
   <h2 class="sec">Quick start</h2>
   <p>holt needs Docker (or mise, for <a href="#native">native services</a>) and git. Caddy, for hostnames, is optional: <code>mise use -g caddy</code>.</p>
-<pre><code>go build -o ~/bin/holt ./cmd/holt   <span class="c"># from holt's repo</span>
-cd ~/src/myapp
+  <p>Install it with Homebrew on macOS, or build it with Go 1.25+ anywhere else (it lands in <code>$(go env GOPATH)/bin</code>). Linux binaries are also on the <a href="https://github.com/mbroadhead/holt/releases">releases page</a>.</p>
+<pre><code>brew install mbroadhead/tap/holt                       <span class="c"># macOS</span>
+go install github.com/mbroadhead/holt/cmd/holt@latest  <span class="c"># Linux and others</span></code></pre>
+<pre><code>cd ~/src/myapp
 holt doctor                       <span class="c"># Docker, Caddy, ports, DNS: what is missing and how to fix it</span>
 holt up                           <span class="c"># start this checkout's services, write .holt/env</span>
 holt run                          <span class="c"># the app's web process on $PORT</span>

@@ -23,7 +23,8 @@ mid-migration) and `mailpit` (SMTP on the service port, `SMTP_URL`; its web
 inbox on a second port, `MAILPIT_URL`). Anything else lists its services:
 
 ```sh
-brew install mbroadhead/tap/holt   # or: go install github.com/mbroadhead/holt/cmd/holt@latest
+brew install mbroadhead/tap/holt   # macOS
+go install github.com/mbroadhead/holt/cmd/holt@latest   # Linux and others, Go 1.25+
 holt init        # or write a starter holt.yml: detected preset, its services, the rest as comments
 cat > holt.yml <<'YML'
 preset: none            # optional: turn detection off
