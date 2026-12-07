@@ -286,6 +286,19 @@ func TestAnotherMembersCheckoutFindsTheInstance(t *testing.T) {
 	if dir, err := Dir(Target{Dir: api, Member: "web"}); err != nil || dir != web {
 		t.Fatalf("--member web: %q %v", dir, err)
 	}
+	// status and open read the port and host of the member they act as.
+	for dir, want := range map[string]string{web: "web", api: "api"} {
+		as, err := FindAs(Target{Dir: dir})
+		if err != nil || as.Self() != want || as.Ports[as.Self()] != inst.Ports[want] || router.Host(as) != want+".shop.localhost" {
+			t.Fatalf("FindAs from %s: %+v %v", want, as, err)
+		}
+	}
+	if as, err := FindAs(Target{Dir: api, Member: "web"}); err != nil || as.Self() != "web" {
+		t.Fatalf("FindAs --member web: %v %v", as, err)
+	}
+	if again, _ := Find(Target{Dir: api}); again.Member != "web" {
+		t.Fatalf("FindAs changed the registry's instance: member %s", again.Member)
+	}
 
 	// Worktrees of web on a branch borrow api's main checkout: the main instance wins.
 	base := filepath.Dir(web)

@@ -126,7 +126,7 @@ func Root() *cobra.Command {
 			if statusJSON {
 				return printJSON(map[string]any{"instance": inst, "services": sts})
 			}
-			fmt.Printf("%s  %s  %s\nweb port %d\n", inst.Name, inst.State, inst.Root, inst.Ports["web"])
+			fmt.Printf("%s  %s  %s\nweb port %d\n", inst.Name, inst.State, inst.Root, inst.Ports[inst.Self()])
 			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil && inst.State == "up" {
 				fmt.Println(url)
 			}
@@ -333,7 +333,7 @@ func Root() *cobra.Command {
 		Short: "Open this checkout's web URL in the browser",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inst, err := orchestrator.Find(target())
+			inst, err := orchestrator.FindAs(target())
 			if err != nil {
 				return err
 			}
