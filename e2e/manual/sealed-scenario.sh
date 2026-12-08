@@ -88,7 +88,9 @@ holt up
 
 echo "== starting api (a host process) in the background; log: $SANDBOX/api.log"
 [ -f "$SANDBOX/api.pid" ] && kill "$(cat "$SANDBOX/api.pid")" 2>/dev/null || true
-(cd "$SANDBOX/src/platform" && nohup holt --member api run web >"$SANDBOX/api.log" 2>&1 & echo $! >"$SANDBOX/api.pid")
+# & on holt alone, so $! is its pid, which holt run execs into the api; on the
+# whole "cd && holt" list it would be a subshell's, and clean would orphan the api.
+(cd "$SANDBOX/src/platform" && { nohup holt --member api run web >"$SANDBOX/api.log" 2>&1 & echo $! >"$SANDBOX/api.pid"; })
 sleep 2
 
 check() { # name, container, url, want ("" = must not connect)
