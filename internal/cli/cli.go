@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,6 +40,23 @@ func Root() *cobra.Command {
 		return router.Routes(reg), nil
 	}}
 	o := orchestrator.Orchestrator{Driver: mux.Mux{Compose: compose.Driver{}, Native: native.Driver{}}, Router: rt}
+	if router.Off() {
+		o.Router = nil
+	}
+	// hostURL is the URL of inst's route to host: through the router, or with
+	// routing off, its port on localhost.
+	hostURL := func(ctx context.Context, inst *registry.Instance, host string) (string, error) {
+		if !router.Off() {
+			return rt.URL(ctx, host)
+		}
+		if u := router.LocalURL(inst, host); u != "" {
+			return u, nil
+		}
+		return "", fmt.Errorf("%s routes nothing to %s", inst.Name, host)
+	}
+	webURL := func(ctx context.Context, inst *registry.Instance) (string, error) {
+		return hostURL(ctx, inst, router.Host(inst))
+	}
 	if interactive() {
 		orchestrator.Confirm = confirm
 	}
@@ -71,7 +89,7 @@ func Root() *cobra.Command {
 				return err
 			}
 			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
-			if url, err := rt.URL(cmd.Context(), router.Host(seenFrom(inst, cwd()))); err == nil {
+			if url, err := webURL(cmd.Context(), seenFrom(inst, cwd())); err == nil {
 				fmt.Println(url)
 			}
 			if upRun {
@@ -140,7 +158,7 @@ func Root() *cobra.Command {
 				dir = m.Checkout
 			}
 			fmt.Printf("%s  %s  %s\n%s port %d\n", inst.Name, inst.State, dir, inst.Self(), inst.Ports[inst.Self()])
-			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil && inst.State == "up" {
+			if url, err := webURL(cmd.Context(), inst); err == nil && inst.State == "up" {
 				fmt.Println(url)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -430,11 +448,14 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			url, err := rt.URL(cmd.Context(), router.Host(inst))
+			url, err := webURL(cmd.Context(), inst)
 			if err != nil {
 				return err
 			}
 			if openHTTPS {
+				if router.Off() {
+					return fmt.Errorf("HOLT_ROUTER=off: only the router serves HTTPS")
+				}
 				if url = caddy.TLSURL(cmd.Context(), router.Host(inst)); url == "" {
 					return fmt.Errorf("the router serves no HTTPS: holt router status says why")
 				}
@@ -458,7 +479,7 @@ func Root() *cobra.Command {
 				return err
 			}
 			fmt.Printf("%s is up in %s: %s\n", inst.Name, path, portList(inst))
-			if url, err := rt.URL(cmd.Context(), router.Host(seenFrom(inst, path))); err == nil {
+			if url, err := webURL(cmd.Context(), seenFrom(inst, path)); err == nil {
 				fmt.Println(url)
 			}
 			return nil
@@ -540,7 +561,7 @@ func Root() *cobra.Command {
 						if m := memberOf(inst, w.Path); m != "" {
 							as.Member = m
 						}
-						r.URL, _ = rt.URL(cmd.Context(), router.Host(&as))
+						r.URL, _ = webURL(cmd.Context(), &as)
 					}
 				}
 				rows = append(rows, r)
@@ -674,7 +695,7 @@ func Root() *cobra.Command {
 						continue
 					}
 					for _, n := range names {
-						if url, err := rt.URL(cmd.Context(), inst.Hosts[n]); err == nil {
+						if url, err := hostURL(cmd.Context(), inst, inst.Hosts[n]); err == nil {
 							fmt.Fprintf(tw, "  \t  %s\t%s\t127.0.0.1:%d\n", n, url, inst.Ports[n])
 						}
 					}

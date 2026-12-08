@@ -58,3 +58,24 @@ func TestUpRoutesEachWorktreeByHost(t *testing.T) {
 		t.Fatalf("after down: %+v", rt.routes)
 	}
 }
+
+func TestRoutingOffPointsAppsAtLocalhost(t *testing.T) {
+	t.Setenv("HOLT_ROUTER", "off")
+	_, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}} // the CLI drops the router when off
+	inst, _, err := o.Up(context.Background(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(filepath.Join(wt, ".holt", "env"))
+	if !strings.Contains(string(env), "HOLT_HOST=localhost\n") {
+		t.Fatalf("env:\n%s", env)
+	}
+	want := "http://localhost:" + strconv.Itoa(inst.Ports["web"])
+	if got := router.LocalURL(inst, router.Host(inst)); got != want {
+		t.Fatalf("LocalURL = %q, want %q", got, want)
+	}
+	if got := router.LocalURL(inst, "nothing.localhost"); got != "" {
+		t.Fatalf("LocalURL of an unrouted host = %q", got)
+	}
+}

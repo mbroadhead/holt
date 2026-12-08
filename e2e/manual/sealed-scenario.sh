@@ -7,13 +7,13 @@
 #
 # Needs go, git, docker with compose, python3. Pulls alpine:latest.
 # Everything lives under $SANDBOX (default: a fixed dir in /tmp), with
-# its own HOLT_STATE_DIR and HOLT_CONFIG_DIR: no other holt instance, and
-# not the shared router, is touched.
+# its own HOLT_STATE_DIR and HOLT_CONFIG_DIR, and HOLT_ROUTER=off: no other
+# holt instance, and no router, is touched.
 set -eu
 
 SANDBOX=${SANDBOX:-/tmp/holt-sealed-scenario}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-export HOLT_STATE_DIR="$SANDBOX/state" HOLT_CONFIG_DIR="$SANDBOX/config"
+export HOLT_STATE_DIR="$SANDBOX/state" HOLT_CONFIG_DIR="$SANDBOX/config" HOLT_ROUTER=off
 export PATH="$SANDBOX/bin:$PATH"
 
 if [ "${1:-}" = clean ]; then
@@ -83,8 +83,6 @@ echo "   Expect: link files--other files--www, link shop--www files--www, relay 
 holt approve
 
 echo "== holt up"
-echo "   Expect, if your own router is running: a warning of no route for market."
-echo "   The sandbox's state dir does not own that router, so holt adds no route to it."
 holt up
 
 echo "== starting api (a host process) in the background; log: $SANDBOX/api.log"

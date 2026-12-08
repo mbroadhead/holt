@@ -26,7 +26,7 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 	out := []Var{
 		{"HOLT_INSTANCE", inst.Name},
 		{"HOLT_PROJECT", inst.Project},
-		{"HOLT_HOST", router.Host(inst)},
+		{"HOLT_HOST", host(inst)},
 		{"PORT", fmt.Sprint(inst.Ports[inst.Self()])},
 		{"HOLT_STATE", StateDir(inst, inst.Self())},
 	}
@@ -96,7 +96,15 @@ func ServiceVars(inst *registry.Instance, name, version string) catalog.Vars {
 }
 
 func vars(inst *registry.Instance, port int, version string) catalog.Vars {
-	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Database: inst.Project, Host: router.Host(inst)}
+	return catalog.Vars{Port: port, Version: version, Project: inst.Project, Instance: inst.Name, Database: inst.Project, Host: host(inst)}
+}
+
+// host is the instance's hostname; with routing off, localhost, where its ports answer.
+func host(inst *registry.Instance) string {
+	if router.Off() {
+		return "localhost"
+	}
+	return router.Host(inst)
 }
 
 // Data is what workspace templates see: every service and member of the

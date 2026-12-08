@@ -45,11 +45,17 @@ func Run(ctx context.Context, dir string) []Check {
 		tool("docker compose", "docker", []string{"compose", "version", "--short"},
 			byOS("install Docker Desktop or OrbStack; holt needs Compose v2 (docker compose)",
 				"install Docker Engine with the Compose v2 plugin (docker compose): https://docs.docker.com/engine/install/")),
-		tool("caddy", "caddy", []string{"version"}, byOS("mise use -g caddy, or brew install caddy",
-			"mise use -g caddy, or your distribution's caddy package (dnf install caddy, apt install caddy)")),
-		routerCheck(ctx),
-		httpsCheck(ctx),
-		localhostDNS(ctx),
+	}
+	if router.Off() {
+		checks = append(checks, Check{"router", OK, "off (HOLT_ROUTER=off): apps answer on localhost:<port>", ""})
+	} else {
+		checks = append(checks,
+			tool("caddy", "caddy", []string{"version"}, byOS("mise use -g caddy, or brew install caddy",
+				"mise use -g caddy, or your distribution's caddy package (dnf install caddy, apt install caddy)")),
+			routerCheck(ctx),
+			httpsCheck(ctx),
+			localhostDNS(ctx),
+		)
 	}
 	checks = append(checks, stale()...)
 	if c, ok := envLoaded(ctx, dir); ok {

@@ -120,6 +120,11 @@ password). Tools that skip the keychain take the root from
 
 State lives in `~/.local/state/holt` (`$HOLT_STATE_DIR` overrides it).
 
+`HOLT_ROUTER=off` turns routing off: holt starts no router and adds no routes,
+`HOLT_HOST` is `localhost`, and `holt open` opens `http://localhost:<port>`.
+For a setup with its own `HOLT_STATE_DIR` beside your usual one: only one
+router can hold port 80 and localhost:2019.
+
 ## Workspaces
 
 A workspace is one environment spanning several repos, declared outside all of
