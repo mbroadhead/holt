@@ -294,9 +294,19 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// Environ is os.Environ with vars laid over it.
+// Environ is os.Environ with vars laid over it. A key vars sets is dropped
+// from the inherited env: execve keeps duplicates, and getenv reads the first.
 func Environ(vars []Var) []string {
-	env := os.Environ()
+	set := map[string]bool{}
+	for _, v := range vars {
+		set[v.Key] = true
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); !set[k] {
+			env = append(env, kv)
+		}
+	}
 	for _, v := range vars {
 		env = append(env, v.Key+"="+v.Value)
 	}
