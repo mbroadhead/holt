@@ -13,6 +13,9 @@ import (
 // ErrDown means the router is not running.
 var ErrDown = errors.New("router is not running: run holt router up")
 
+// ErrForeign means the running router serves another state dir's routes.
+var ErrForeign = errors.New("router serves another state dir")
+
 type Route struct {
 	ID       string // stable, so upsert and remove are idempotent
 	Host     string

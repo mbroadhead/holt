@@ -1439,14 +1439,15 @@ func find(t Target) (*registry.Instance, string, error) {
 	return nil, "", ErrNoInstance
 }
 
-// unroute drops the instance's route; a stopped router has none to drop.
+// unroute drops the instance's route; a stopped router has none to drop,
+// nor does one another state dir owns, since up never routed through it.
 func (o Orchestrator) unroute(ctx context.Context, inst *registry.Instance) {
 	if o.Router == nil {
 		return
 	}
 	for _, rt := range router.InstanceRoutes(inst) {
 		if err := o.Router.Remove(ctx, rt.ID); err != nil {
-			if !errors.Is(err, router.ErrDown) {
+			if !errors.Is(err, router.ErrDown) && !errors.Is(err, router.ErrForeign) {
 				warn("route for %s not removed: %v", rt.Host, err)
 			}
 			return

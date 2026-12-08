@@ -83,6 +83,8 @@ echo "   Expect: link files--other files--www, link shop--www files--www, relay 
 holt approve
 
 echo "== holt up"
+echo "   Expect, if your own router is running: a warning of no route for market."
+echo "   The sandbox's state dir does not own that router, so holt adds no route to it."
 holt up
 
 echo "== starting api (a host process) in the background; log: $SANDBOX/api.log"

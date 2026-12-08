@@ -376,6 +376,8 @@ func (e ForeignError) Error() string {
 	return fmt.Sprintf("the router on %s serves %s, not %s; holt leaves its routes alone", Admin, whose, registry.StateDir())
 }
 
+func (ForeignError) Is(target error) bool { return target == router.ErrForeign }
+
 // owner marks holt's server with the state dir whose registry its routes
 // come from. The admin address is the same for every state dir, so without
 // it a holt with HOLT_STATE_DIR set (a test, a second setup) would rewrite the
