@@ -1,0 +1,411 @@
+package orchestrator
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/envgen"
+	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/manifest"
+	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/workspace"
+)
+
+// binding is where a member runs before any recorded binding applies.
+type binding struct {
+	Checkout      string
+	Pinned, Owned bool
+	Image, Ref    string
+}
+
+// defaultBinding binds the members whose repo holt runs in to that
+// checkout, a member the scenario binds to a ref or image to that, and
+// every other member to its repo's worktree on the branch, else its main
+// checkout.
+func defaultBinding(ws *workspace.Workspace, instance, name string, id gitwt.Identity, entry bool) (binding, error) {
+	mem := ws.Members[name]
+	switch {
+	case entry:
+		return binding{Checkout: id.Root}, nil
+	case mem.Image != "":
+		// Nothing runs from disk; the component's definition is read from its main checkout.
+		if err := present(name, mem); err != nil {
+			return binding{}, err
+		}
+		return binding{Checkout: mem.Path, Image: mem.Image}, nil
+	case mem.Ref != "":
+		path, err := RefCheckout(instance, name, mem.Path, mem.Ref)
+		return binding{Checkout: path, Owned: true, Ref: mem.Ref}, err
+	}
+	if err := present(name, mem); err != nil {
+		return binding{}, err
+	}
+	return binding{Checkout: ws.Checkout(name, id.Branch)}, nil
+}
+
+func present(name string, mem workspace.Member) error {
+	if _, err := os.Stat(mem.Path); err == nil {
+		return nil
+	}
+	if mem.URL != "" {
+		return fmt.Errorf("component %s: %s is not cloned: git clone %s %s", name, mem.Path, mem.URL, mem.Path)
+	}
+	return fmt.Errorf("member %s: %s does not exist", name, mem.Path)
+}
+
+// RefCheckout is the worktree holt keeps for a member bound to a git ref,
+// under its state dir, made from the member's repo on first use.
+func RefCheckout(instance, member, repo, ref string) (string, error) {
+	path := filepath.Join(registry.StateDir(), "worktrees", instance, member)
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	if _, err := os.Stat(repo); err != nil {
+		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if err := gitIn(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		// Not here yet: a tag or branch only the remote has.
+		if err := gitIn(repo, "fetch", "--quiet", "origin", ref); err != nil {
+			return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
+		}
+		ref = "FETCH_HEAD"
+	}
+	if err := gitIn(repo, "worktree", "add", "--quiet", "--detach", path, ref); err != nil {
+		return "", fmt.Errorf("member %s: checking out %s: %w", member, ref, err)
+	}
+	return path, nil
+}
+
+func gitIn(dir string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// dropOwned removes the worktrees holt made for an instance's ref bindings.
+func dropOwned(inst *registry.Instance) {
+	for _, name := range slices.Sorted(maps.Keys(inst.Members)) {
+		m := inst.Members[name]
+		if !m.Owned {
+			continue
+		}
+		if id, err := gitwt.Identify(m.Checkout); err == nil {
+			if err := gitwt.RemoveWorktree(id.MainRoot(), m.Checkout, true); err != nil {
+				warn("worktree %s of %s not removed: %v", m.Checkout, name, err)
+			}
+		} else {
+			os.RemoveAll(m.Checkout)
+		}
+	}
+	os.Remove(filepath.Join(registry.StateDir(), "worktrees", inst.Name))
+}
+
+// importScoped names each component's compose services and volumes
+// <component>--<name>, so components never share one, and collects the
+// container ports outputs need published.
+func (p *Plan) importScoped() error {
+	p.Expose = map[string][]int{}
+	for _, name := range slices.Sorted(maps.Keys(p.MemberCompose)) {
+		cs := p.MemberCompose[name]
+		if len(cs.Files) == 0 {
+			continue
+		}
+		if p.Members[name].AppPort != 0 {
+			return fmt.Errorf("component %s: compose: in the scenario builds one container, and its holt.yml brings compose files; use one", name)
+		}
+		names, err := manifest.ComposeServices(cs.Files)
+		if err != nil {
+			return err
+		}
+		vols, err := manifest.ComposeVolumes(cs.Files)
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			p.Imported = append(p.Imported, name+"--"+n)
+		}
+		for _, v := range vols {
+			p.Volumes = append(p.Volumes, name+"--"+v)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Provides)) {
+		for _, out := range slices.Sorted(maps.Keys(p.Provides[name])) {
+			pr := p.Provides[name][out]
+			switch {
+			case pr.Service != "" && pr.Process != "":
+				return fmt.Errorf("component %s provides %s from both service %s and process %s; pick one", name, out, pr.Service, pr.Process)
+			case pr.Service != "":
+				svc := name + "--" + pr.Service
+				if !slices.Contains(p.Imported, svc) {
+					return fmt.Errorf("component %s provides %s from service %s, which its compose files do not define", name, out, pr.Service)
+				}
+				if pr.Port == 0 {
+					return fmt.Errorf("component %s provides %s from service %s: port is required", name, out, pr.Service)
+				}
+				if !slices.Contains(p.Expose[svc], pr.Port) {
+					p.Expose[svc] = append(p.Expose[svc], pr.Port)
+				}
+			case pr.Process != "":
+				if _, ok := p.Processes[name][pr.Process]; !ok {
+					return fmt.Errorf("component %s provides %s from process %s, which it does not have", name, out, pr.Process)
+				}
+			default:
+				return fmt.Errorf("component %s provides %s from nothing: give it process: or service: and port:", name, out)
+			}
+		}
+	}
+	return nil
+}
+
+// output is what a component offers under a name. A component that
+// declares no outputs offers http: its web process, or its compose app.
+func (p *Plan) output(member, name string) (manifest.Provide, bool) {
+	if pr, ok := p.Provides[member][name]; ok {
+		return pr, true
+	}
+	if len(p.Provides[member]) == 0 && name == "http" {
+		if p.Members[member].AppPort != 0 {
+			return manifest.Provide{}, true
+		}
+		if _, ok := p.Processes[member]["web"]; ok {
+			return manifest.Provide{Process: "web"}, true
+		}
+	}
+	return manifest.Provide{}, false
+}
+
+// wires checks the scenario's wires against what components need and
+// provide, and resolves each to where the provider listens.
+func (p *Plan) wires() ([]registry.Wire, error) {
+	var out []registry.Wire
+	wired := map[string]bool{}
+	for _, w := range p.Workspace.Wires {
+		needs := p.Needs[w.Consumer]
+		need, declared := needs[w.Need]
+		if len(needs) > 0 && !declared {
+			return nil, fmt.Errorf("wire %s.%s: component %s needs %s, not %s", w.Consumer, w.Need, w.Consumer, strings.Join(slices.Sorted(maps.Keys(needs)), ", "), w.Need)
+		}
+		pr, ok := p.output(w.Provider, w.Output)
+		if !ok {
+			have := slices.Sorted(maps.Keys(p.Provides[w.Provider]))
+			return nil, fmt.Errorf("wire %s.%s: %s.%s: component %s provides %s", w.Consumer, w.Need, w.Provider, w.Output, w.Provider, or(strings.Join(have, ", "), "nothing it declares"))
+		}
+		kind := or(pr.Kind, w.Output)
+		if need.Kind != "" && need.Kind != kind {
+			return nil, fmt.Errorf("wire %s.%s: it needs %s, and %s.%s is %s", w.Consumer, w.Need, need.Kind, w.Provider, w.Output, kind)
+		}
+		if wired[w.Consumer+"."+w.Need] {
+			return nil, fmt.Errorf("wire %s.%s appears twice", w.Consumer, w.Need)
+		}
+		wired[w.Consumer+"."+w.Need] = true
+		rw := registry.Wire{Consumer: w.Consumer, Need: w.Need, Provider: w.Provider, Output: w.Output, Kind: kind}
+		switch {
+		case pr.Service != "":
+			rw.Service, rw.Port = w.Provider+"--"+pr.Service, pr.Port
+		case p.Members[w.Provider].AppPort != 0:
+			rw.Port = p.Members[w.Provider].AppPort
+		}
+		out = append(out, rw)
+	}
+	var missing []string
+	for _, name := range slices.Sorted(maps.Keys(p.Needs)) {
+		for _, n := range slices.Sorted(maps.Keys(p.Needs[name])) {
+			if !p.Needs[name][n].Optional && !wired[name+"."+n] {
+				missing = append(missing, name+"."+n)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("scenario %s does not wire %s: add wire: { %s: <component>.<output> }", p.Workspace.Name, strings.Join(missing, ", "), missing[0])
+	}
+	return out, nil
+}
+
+// containers is, per component, the containers it runs: its compose
+// services, or the one its scenario builds.
+func (p *Plan) containers() map[string][]string {
+	out := map[string][]string{}
+	for _, svc := range p.Imported {
+		comp, _, _ := strings.Cut(svc, "--")
+		out[comp] = append(out[comp], svc)
+	}
+	for name, m := range p.Members {
+		if m.AppPort != 0 {
+			out[name] = append(out[name], name)
+		}
+	}
+	return out
+}
+
+// scopedNetwork is a scenario's network policy. Containers of one
+// component reach each other under their own names; a consumer reaches
+// the containers of what it is wired to, or, for a host process, a relay;
+// every component reaches the scenario's catalog services. Egress is per
+// component.
+func (p *Plan) scopedNetwork() (*driver.Network, map[string]string, error) {
+	ws := p.Workspace
+	if ws.Network == nil {
+		return nil, nil, nil
+	}
+	for name := range ws.Network.Egress {
+		if _, ok := ws.Members[name]; !ok && !slices.ContainsFunc(p.Services, func(s catalog.Resolved) bool { return s.Name == name }) {
+			return nil, nil, fmt.Errorf("network egress: no component or service %q", name)
+		}
+	}
+	nw := &driver.Network{Egress: map[string]driver.Egress{}, Host: map[string]bool{}, Links: [][2]string{}, Alias: map[string]string{}, Relays: map[string]driver.Relay{}}
+	policy := map[string]string{}
+	set := func(container, owner string, onHost bool) {
+		e := ws.Network.For(owner)
+		nw.Egress[container] = driver.Egress{Mode: e.Mode, Allow: e.Allow}
+		text := "egress " + e.Mode
+		if e.Mode == "allow" {
+			text = "egress " + strings.Join(e.Allow, ", ")
+		}
+		if onHost {
+			text += " (advisory: not enforced on the host)"
+		} else {
+			text += " (enforced)"
+		}
+		policy[container] = text
+	}
+	link := func(a, b string) {
+		if a != b && !slices.Contains(nw.Links, [2]string{a, b}) && !slices.Contains(nw.Links, [2]string{b, a}) {
+			nw.Links = append(nw.Links, [2]string{a, b})
+		}
+	}
+	ctrs := p.containers()
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		if hostRun(p, name) {
+			nw.Host[name] = true
+			set(name, name, true)
+		}
+		cs := ctrs[name]
+		for i, c := range cs {
+			set(c, name, false)
+			if _, svc, ok := strings.Cut(c, "--"); ok {
+				nw.Alias[c] = svc
+			}
+			for _, d := range cs[i+1:] {
+				link(c, d)
+			}
+			for _, s := range p.Services {
+				link(c, s.Name)
+			}
+		}
+	}
+	for _, s := range p.Services {
+		set(s.Name, s.Name, false)
+	}
+	for _, w := range p.Wires {
+		var to []string
+		switch {
+		case w.Service != "":
+			to = []string{w.Service}
+		case w.Port != 0:
+			to = []string{w.Provider}
+		}
+		for _, c := range ctrs[w.Consumer] {
+			if to == nil {
+				r := nw.Relays[w.Provider]
+				if !slices.Contains(r.Consumers, c) {
+					r.Consumers = append(r.Consumers, c)
+				}
+				nw.Relays[w.Provider] = r
+			}
+			for _, t := range to {
+				link(c, t)
+			}
+		}
+	}
+	return nw, policy, nil
+}
+
+// hostRun reports whether a component runs a process on the host: it has
+// processes and is not one container its scenario builds or an image.
+func hostRun(p *Plan, name string) bool {
+	m := p.Members[name]
+	return m.AppPort == 0 && m.Image == "" && len(p.Processes[name]) > 0
+}
+
+// scopedPublished is, per <component>--<service>, the container ports it
+// publishes, those its outputs need appended, in the order the driver
+// publishes them.
+func (p *Plan) scopedPublished(ctx context.Context, imp driver.Importer) (map[string][]int, error) {
+	out := map[string][]int{}
+	for _, name := range slices.Sorted(maps.Keys(p.MemberCompose)) {
+		cs := p.MemberCompose[name]
+		if len(cs.Files) == 0 {
+			continue
+		}
+		pub, err := imp.Published(ctx, cs.Files, cs.Profiles)
+		if err != nil {
+			return nil, fmt.Errorf("component %s: %w", name, err)
+		}
+		for svc, ports := range pub {
+			key := name + "--" + svc
+			for _, t := range p.Expose[key] {
+				if !slices.Contains(ports, t) {
+					ports = append(ports, t)
+				}
+			}
+			out[key] = ports
+		}
+	}
+	return out, nil
+}
+
+// components is what the driver runs of each component's compose files.
+func (p *Plan) components(inst *registry.Instance) []driver.Component {
+	var out []driver.Component
+	for _, name := range slices.Sorted(maps.Keys(p.MemberCompose)) {
+		cs := p.MemberCompose[name]
+		if len(cs.Files) == 0 {
+			continue
+		}
+		c := driver.Component{Name: name, Files: cs.Files, Profiles: cs.Profiles, Env: envgen.WireEnv(inst, name, true),
+			Expose: map[string][]int{}, Image: p.Members[name].Image}
+		for key, ports := range p.Expose {
+			if comp, svc, _ := strings.Cut(key, "--"); comp == name {
+				c.Expose[svc] = ports
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// outputKeys are the port keys of host processes' outputs other than web.
+func (p *Plan) outputKeys() []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(p.Provides)) {
+		for _, o := range slices.Sorted(maps.Keys(p.Provides[name])) {
+			if pr := p.Provides[name][o]; pr.Process != "" && pr.Process != "web" {
+				out = append(out, envgen.OutputKey(name, o))
+			}
+		}
+	}
+	return out
+}
+
+// httpService is the published service a component's http output comes
+// from, whose port its host name routes to; "" for none.
+func (p *Plan) httpService(name string) string {
+	if pr, ok := p.Provides[name]["http"]; ok && pr.Service != "" {
+		return name + "--" + pr.Service
+	}
+	return ""
+}

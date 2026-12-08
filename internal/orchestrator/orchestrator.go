@@ -71,15 +71,29 @@ type Plan struct {
 	MemberHooks map[string]map[string][]string // each workspace member's hooks
 	MemberLinks map[string][]string            // each workspace member's link_files
 	Conflict    string                         // why holt up cannot bind the member it runs in
+
+	// Set for a scenario.
+	MemberCompose map[string]ComposeSet                  // each component's own compose files
+	Provides      map[string]map[string]manifest.Provide // each component's outputs
+	Needs         map[string]map[string]manifest.Need    // each component's inputs
+	Processes     map[string]map[string]catalog.Process  // each component's host processes
+	Expose        map[string][]int                       // container ports outputs need published, by <component>--<service>
+	Wires         []registry.Wire
 }
 
-func Resolve(dir string) (Plan, error) { return resolve(dir, "", false) }
+// ComposeSet is one component's compose files.
+type ComposeSet struct {
+	Files, Profiles []string
+	SecretsEnv      bool
+}
+
+func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "") }
 
 // ResolveInstance is the plan of a recorded instance: from its own checkout
 // and, in a workspace, its own label ("" for the main one), wherever the
 // command runs.
 func ResolveInstance(inst *registry.Instance) (Plan, error) {
-	return resolve(inst.Root, inst.Label, inst.Workspace != "")
+	return resolve(inst.Root, inst.Label, inst.Workspace != "", inst.Workspace)
 }
 
 // ResolveAs is Resolve for a workspace instance with a label of its own
@@ -87,11 +101,12 @@ func ResolveInstance(inst *registry.Instance) (Plan, error) {
 // instance-wide from the checkout it starts in: the project is the
 // workspace, the services are every member's, and an instance that exists
 // keeps the checkouts its members are bound to.
-func ResolveAs(dir, label string) (Plan, error) { return resolve(dir, label, label != "") }
+func ResolveAs(dir, label string) (Plan, error) { return resolve(dir, label, label != "", "") }
 
 // resolve is ResolveAs; labeled says label is the instance's, even "" (the
-// main one), rather than left to the checkout's branch.
-func resolve(dir, label string, labeled bool) (Plan, error) {
+// main one), rather than left to the checkout's branch. scenario names the
+// workspace or scenario when the repo is in several.
+func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 	id, err := gitwt.Identify(dir)
 	if err != nil {
 		return Plan{}, err
@@ -103,6 +118,16 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 	project := gitwt.Slug(m.Project)
 	if project == "" {
 		project = id.DefaultProject()
+	}
+	ws, members, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
+	if err != nil {
+		return Plan{}, err
+	}
+	if ws == nil && len(m.Components) > 0 {
+		// Outside a scenario, a repo of several components runs one.
+		if m, _, err = m.Component("", project); err != nil {
+			return Plan{}, err
+		}
 	}
 	// Merge order, last wins: preset, then holt.yml and holt.local.yml.
 	preset, err := presetOf(id.Root, m)
@@ -155,10 +180,6 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 		return Plan{}, err
 	}
 
-	ws, member, err := workspace.For(id.CommonDir, m.Workspace)
-	if err != nil {
-		return Plan{}, err
-	}
 	if ws == nil {
 		if label != "" && labeled {
 			return Plan{}, fmt.Errorf("a label names one of several instances of a workspace, and %s is in none", id.Root)
@@ -174,7 +195,11 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 	if variant != "" {
 		plan.Instance = ws.Name + "-" + variant
 	}
-	plan.Workspace, plan.Member, plan.Group = ws, member, ws.Name
+	entry := map[string]bool{}
+	for _, name := range members {
+		entry[name] = true
+	}
+	plan.Workspace, plan.Member, plan.Group = ws, members[0], ws.Name
 	var cur *registry.Instance
 	if reg, err := registry.Read(); err == nil {
 		if c := reg.Instances[plan.Instance]; c != nil && c.Workspace == ws.Name {
@@ -191,30 +216,41 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
 	plan.MemberHooks, plan.MemberLinks = map[string]map[string][]string{}, map[string][]string{}
 	plan.ComposeFiles, plan.ComposeProfiles = nil, nil
+	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
+	plan.Processes = map[string]map[string]catalog.Process{}
 	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
 		mem := ws.Members[name]
-		checkout := ws.Checkout(name, id.Branch)
-		if name == member {
-			checkout = id.Root
+		b, err := defaultBinding(ws, plan.Instance, name, id, entry[name])
+		if err != nil {
+			return Plan{}, err
 		}
-		pinned := false
 		if cur != nil {
 			var conflict bool
-			checkout, pinned, conflict = boundCheckout(cur, name, mem.Path, checkout, name == member)
+			b.Checkout, b.Pinned, conflict = boundCheckout(cur, name, mem.Path, b.Checkout, entry[name])
+			if rec := cur.Members[name]; rec.Checkout == b.Checkout {
+				b.Owned, b.Image, b.Ref = rec.Owned, rec.Image, rec.Ref
+			}
 			if conflict {
 				plan.Conflict = fmt.Sprintf("member %s of %s runs from %s; holt bind %s=%s --instance %s moves it here",
 					name, cur.Name, cur.Members[name].Checkout, name, id.Root, cur.Name)
 			}
 		}
-		mm, mp := m, preset
-		if name != member {
-			if mm, err = manifest.Load(checkout); err != nil {
-				return Plan{}, fmt.Errorf("member %s: %w", name, err)
-			}
-			if mp, err = presetOf(checkout, mm); err != nil {
+		checkout, pinned := b.Checkout, b.Pinned
+		base := m
+		if !entry[name] {
+			if base, err = manifest.Load(checkout); err != nil {
 				return Plan{}, fmt.Errorf("member %s: %w", name, err)
 			}
 		}
+		mm, component, err := base.Component(mem.Component, mem.Implicit(name))
+		if err != nil {
+			return Plan{}, fmt.Errorf("member %s: %w", name, err)
+		}
+		mp, err := presetOf(checkout, mm)
+		if err != nil {
+			return Plan{}, fmt.Errorf("member %s: %w", name, err)
+		}
+		plan.Provides[name], plan.Needs[name], plan.Processes[name] = mm.Provides, mm.Needs, mp.Processes
 		if plan.MemberHooks[name], err = hooksOf(mp, mm); err != nil {
 			return Plan{}, fmt.Errorf("member %s: %w", name, err)
 		}
@@ -236,9 +272,14 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 		}
 		layers = append(layers, mm.Services)
 		plan.Secrets = plan.Secrets.Merge(mm.Secrets)
-		plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
-		plan.ComposeProfiles = append(plan.ComposeProfiles, mm.ComposeProfiles...)
-		rec := registry.Member{Checkout: checkout, Pinned: pinned, Env: mem.Env, Preset: or(mp.Name, "none"), ManifestEnv: mm.Env}
+		if ws.Scoped {
+			plan.MemberCompose[name] = ComposeSet{Files: mm.ComposeFiles, Profiles: mm.ComposeProfiles, SecretsEnv: mm.SecretsEnv}
+		} else {
+			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
+			plan.ComposeProfiles = append(plan.ComposeProfiles, mm.ComposeProfiles...)
+		}
+		rec := registry.Member{Checkout: checkout, Pinned: pinned, Env: mem.Env, Preset: or(mp.Name, "none"), ManifestEnv: mm.Env,
+			Component: component, Owned: b.Owned, Image: b.Image, Ref: b.Ref}
 		if mem.Compose != nil {
 			rec.AppPort = mem.Compose.Port
 		}
@@ -275,10 +316,22 @@ func resolve(dir, label string, labeled bool) (Plan, error) {
 	slices.Sort(plan.ComposeFiles)
 	slices.Sort(plan.ComposeProfiles)
 	plan.ComposeProfiles = slices.Compact(plan.ComposeProfiles)
-	if err := plan.importCompose(ws); err != nil {
+	if ws.Scoped {
+		if err := plan.importScoped(); err != nil {
+			return Plan{}, err
+		}
+		if plan.Wires, err = plan.wires(); err != nil {
+			return Plan{}, err
+		}
+	} else if err := plan.importCompose(ws); err != nil {
 		return Plan{}, err
 	}
-	if plan.Network, plan.Policy, err = networkOf(ws, plan.Services, plan.Imported); err != nil {
+	if ws.Scoped {
+		plan.Network, plan.Policy, err = plan.scopedNetwork()
+	} else {
+		plan.Network, plan.Policy, err = networkOf(ws, plan.Services, plan.Imported)
+	}
+	if err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
@@ -331,7 +384,7 @@ func presetOf(root string, m manifest.Manifest) (catalog.Preset, error) {
 			procs = map[string]catalog.Process{}
 		}
 		for k, v := range m.Processes {
-			procs[k] = catalog.Process{Cmd: v.Cmd}
+			procs[k] = catalog.Process{Cmd: v.Cmd, Scope: v.Scope}
 		}
 		preset.Processes = procs
 	}
@@ -507,6 +560,7 @@ type UpOptions struct {
 	From     string // a new instance's data from this snapshot
 	Label    string // a workspace instance of this label instead of the branch's
 	Instance string // this recorded instance, from its own checkout and label
+	Scenario string // this scenario's instance, whatever repo dir is in
 }
 
 // UpWith is Up with options.
@@ -521,9 +575,9 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if inst == nil {
 			return nil, nil, fmt.Errorf("no instance %q: holt ls lists them", opts.Instance)
 		}
-		dir, opts.Label = inst.Root, inst.Label
+		dir, opts.Label, opts.Scenario = inst.Root, inst.Label, inst.Workspace
 	}
-	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "")
+	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -548,7 +602,15 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	}
 
 	var published map[string][]int
-	if len(plan.ComposeFiles) > 0 {
+	if len(plan.MemberCompose) > 0 {
+		imp, ok := o.Driver.(driver.Importer)
+		if !ok {
+			return nil, nil, fmt.Errorf("the %s driver cannot run compose files", o.Driver.Name())
+		}
+		if published, err = plan.scopedPublished(ctx, imp); err != nil {
+			return nil, nil, err
+		}
+	} else if len(plan.ComposeFiles) > 0 {
 		imp, ok := o.Driver.(driver.Importer)
 		if !ok {
 			return nil, nil, fmt.Errorf("the %s driver cannot run compose_files", o.Driver.Name())
@@ -585,6 +647,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			}
 			cur.Workspace, cur.Label, cur.Main, cur.Env = plan.Workspace.Name, plan.Label, plan.Label == "", nil
 			cur.Member = memberAt(plan.Members, root)
+			cur.Scoped, cur.Sealed, cur.Wires = plan.Workspace.Scoped, plan.Workspace.Sealed(), plan.Wires
 		}
 		cur.Root = root
 		cur.Services = map[string]string{}
@@ -659,6 +722,9 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 				probe[k], owner[k] = true, svc
 			}
 		}
+		for _, k := range plan.outputKeys() {
+			keys = append(keys, k)
+		}
 		if plan.Network != nil {
 			for m := range plan.Network.Host {
 				if plan.Network.Egress[m].Mode == "allow" {
@@ -683,6 +749,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			cur.Ports[k] = p
 		}
 		maps.Copy(cur.Ports, sharedPorts)
+		for name := range plan.Members {
+			if svc := plan.httpService(name); svc != "" {
+				cur.Ports[name] = cur.Ports[svc] // its host name routes to the service
+			}
+		}
 		if plan.WebPort != "" && plan.Workspace == nil {
 			if owner[plan.WebPort] == "" || !slices.Contains(keys, plan.WebPort) {
 				return fmt.Errorf("web_port %s is no port the compose files publish", plan.WebPort)
@@ -697,6 +768,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		return nil, nil, err
 	}
 
+	for _, m := range slices.Concat([]string{inst.Self()}, slices.Collect(maps.Keys(inst.Members))) {
+		if err := os.MkdirAll(envgen.StateDir(&inst, m), 0o755); err != nil {
+			return nil, nil, err
+		}
+	}
 	vars, err := envOf(&inst, "")
 	if err != nil {
 		return nil, nil, err
@@ -760,8 +836,17 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	if err := o.ensureServers(ctx, &inst); err != nil {
 		return nil, nil, err
 	}
-	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles, Profiles: plan.ComposeProfiles}); err != nil {
+	if plan.Network != nil {
+		for _, w := range inst.Wires {
+			if r, ok := plan.Network.Relays[w.Provider]; ok && w.Service == "" && w.Port == 0 {
+				r.Port = envgen.HostPort(&inst, w)
+				plan.Network.Relays[w.Provider] = r
+			}
+		}
+	}
+	comps := plan.components(&inst)
+	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 || len(comps) > 0 {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles, Profiles: plan.ComposeProfiles, Components: comps}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -986,6 +1071,7 @@ func (o Orchestrator) Destroy(ctx context.Context, t Target) (*registry.Instance
 			warn("%s: %v", dir, err)
 		}
 	}
+	dropOwned(inst)
 	return inst, registry.Update(func(r *registry.Registry) error {
 		delete(r.Instances, inst.Name)
 		return nil
@@ -1076,6 +1162,48 @@ func Process(dir, name string) (string, error) {
 		return "", fmt.Errorf("no process %q in preset %q or holt.yml's processes", name, plan.Preset.Name)
 	}
 	return p.Cmd, nil
+}
+
+// ProcessOf is a process of one member of an instance ("": its own), as
+// the checkout the member is bound to defines it.
+func ProcessOf(inst *registry.Instance, member, name string) (catalog.Process, error) {
+	if inst.Workspace == "" {
+		plan, err := Resolve(inst.Root)
+		if err != nil {
+			return catalog.Process{}, err
+		}
+		if p, ok := plan.Preset.Processes[name]; ok {
+			return p, nil
+		}
+		return catalog.Process{}, fmt.Errorf("no process %q in preset %q or holt.yml's processes", name, plan.Preset.Name)
+	}
+	plan, err := ResolveInstance(inst)
+	if err != nil {
+		return catalog.Process{}, err
+	}
+	member = or(member, inst.Self())
+	procs, ok := plan.Processes[member]
+	if !ok {
+		return catalog.Process{}, fmt.Errorf("%s has no member %q", inst.Name, member)
+	}
+	p, ok := procs[name]
+	if !ok {
+		have := slices.Sorted(maps.Keys(procs))
+		return catalog.Process{}, fmt.Errorf("%s of %s has no process %q (it has %s)", member, inst.Name, name, or(strings.Join(have, ", "), "none"))
+	}
+	return p, nil
+}
+
+// Processes names every process of a member of an instance.
+func Processes(inst *registry.Instance, member string) ([]string, error) {
+	plan, err := ResolveInstance(inst)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Workspace == "" {
+		return slices.Sorted(maps.Keys(plan.Preset.Processes)), nil
+	}
+	return slices.Sorted(maps.Keys(plan.Processes[or(member, inst.Self())])), nil
 }
 
 // runHook runs a stop-side hook in every checkout of the instance. A
@@ -1653,12 +1781,19 @@ func appsOf(plan Plan, inst *registry.Instance) ([]driver.App, error) {
 		if err != nil {
 			return nil, err
 		}
+		if wired := envgen.WireEnv(inst, name, true); len(wired) > 0 {
+			if env == nil {
+				env = map[string]string{}
+			}
+			maps.Copy(env, wired)
+		}
 		apps = append(apps, driver.App{
 			Name:       name,
 			Context:    filepath.Join(plan.Members[name].Checkout, m.Compose.Build),
 			Dockerfile: m.Compose.Dockerfile,
 			Port:       m.Compose.Port,
 			Env:        env,
+			Image:      plan.Members[name].Image,
 		})
 	}
 	slices.SortFunc(apps, func(a, b driver.App) int { return strings.Compare(a.Name, b.Name) })

@@ -314,6 +314,9 @@ func Root() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if len(args) == 0 {
+					name = "" // every process
+				}
 				return runAll(cmd.Context(), inst, name)
 			}
 			if instanceFlag != "" {
@@ -331,23 +334,37 @@ func Root() *cobra.Command {
 			if err := os.Chdir(dir); err != nil {
 				return err
 			}
-			line, err := orchestrator.Process(dir, name)
+			seen, err := orchestrator.FindAs(t) // the instance as this checkout's member sees it
 			if err != nil {
 				return err
 			}
-			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), line); err != nil {
+			member := seen.Self()
+			if inst.Workspace == "" {
+				member = ""
+			}
+			p, err := orchestrator.ProcessOf(inst, member, name)
+			if err != nil {
 				return err
 			}
-			sv, err := orchestrator.SecretEnv(cmd.Context(), inst.Root, "run "+name)
+			if p.Scope == "checkout" {
+				// The lock names this pid, which exec keeps; a stale one is taken over next time.
+				if _, err := checkoutLock(dir, name, inst.Name, os.Getpid()); err != nil {
+					return err
+				}
+			}
+			if err := orchestrator.Attach(inst.Name, seen.Self(), os.Getpid(), p.Cmd); err != nil {
+				return err
+			}
+			sv, err := orchestrator.SecretEnv(cmd.Context(), dir, "run "+name)
 			if err != nil {
 				return err
 			}
 			vars = append(vars, sv...)
 			sh, _ := exec.LookPath("sh")
-			return syscall.Exec(sh, []string{"sh", "-c", "exec " + line}, envgen.Environ(vars))
+			return syscall.Exec(sh, []string{"sh", "-c", "exec " + p.Cmd}, envgen.Environ(vars))
 		},
 	}
-	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the workspace instance at once, output prefixed")
+	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the instance at once, output prefixed; with no process, run every process of every member")
 	root.AddCommand(run)
 
 	root.AddCommand(&cobra.Command{

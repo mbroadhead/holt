@@ -26,7 +26,8 @@ type Preset struct {
 }
 
 type Process struct {
-	Cmd string `yaml:"cmd"`
+	Cmd   string `yaml:"cmd"`
+	Scope string `yaml:"scope"` // instance (default): one per instance; checkout: one per checkout, whatever instance asks
 }
 
 // HookNames are the lifecycle points a hook can run at.

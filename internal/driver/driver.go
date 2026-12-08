@@ -27,6 +27,19 @@ type Spec struct {
 	Restore  *Restore // a new instance's data, from a snapshot
 	Files    []string // compose files whose services run beside Services
 	Profiles []string // compose profiles of Files to turn on
+	// A scenario's components, each with its own compose files, whose
+	// services and volumes are named <component>--<name>.
+	Components []Component
+}
+
+// Component is one scenario component's compose files.
+type Component struct {
+	Name     string
+	Files    []string
+	Profiles []string
+	Env      map[string]string // added to each of its services: its wired needs
+	Expose   map[string][]int  // per service, container ports its outputs need published beyond its own
+	Image    string            // run this image in place of its one service that builds
 }
 
 // Importer runs services from compose files a repo already has. A driver
@@ -68,6 +81,18 @@ type Network struct {
 	Egress map[string]Egress // every container and host member
 	Links  [][2]string       // nil: every container reaches every other
 	Host   map[string]bool   // members that run on the host
+	// A scenario's: per container, the name it answers to on a link
+	// network shared with another container of its component.
+	Alias map[string]string
+	// A scenario's: relays to host processes, by provider, for the
+	// containers that consume them.
+	Relays map[string]Relay
+}
+
+// Relay carries containers of a sealed scenario to a host process's port.
+type Relay struct {
+	Port      int
+	Consumers []string
 }
 
 type Egress struct {
@@ -85,6 +110,7 @@ type App struct {
 	Dockerfile string // relative to Context; empty means Dockerfile
 	Port       int    // container port
 	Env        map[string]string
+	Image      string // run this image instead of building Context
 }
 
 type ServiceStatus struct {

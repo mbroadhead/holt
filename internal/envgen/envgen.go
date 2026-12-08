@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		{"HOLT_PROJECT", inst.Project},
 		{"HOLT_HOST", router.Host(inst)},
 		{"PORT", fmt.Sprint(inst.Ports[inst.Self()])},
+		{"HOLT_STATE", StateDir(inst, inst.Self())},
 	}
 	if inst.Workspace != "" {
 		out = append(out, Var{"HOLT_WORKSPACE", inst.Workspace}, Var{"HOLT_MEMBER", inst.Member})
@@ -58,8 +60,23 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 		v.Port = inst.Ports[inst.Member]
 		add, err = render("member "+inst.Member, inst.Members[inst.Member].Env, nil, v)
 		out = append(out, add...)
+		out = append(out, outputPorts(inst, inst.Member)...)
+		wired := WireEnv(inst, inst.Member, false)
+		for _, k := range slices.Sorted(maps.Keys(wired)) {
+			out = append(out, Var{k, wired[k]})
+		}
+		if m := inst.Members[inst.Member]; m.Component != "" || inst.Scoped {
+			out = append(out, Var{"HOLT_COMPONENT", inst.Member})
+		}
 	}
 	return out, err
+}
+
+// StateDir is where a member's processes keep what they make at run time
+// (queues, uploads, caches): one per instance and member, deleted with the
+// instance.
+func StateDir(inst *registry.Instance, member string) string {
+	return filepath.Join(registry.InstanceDir(inst.Name), "state", member)
 }
 
 // ServiceVars is what a service's templates see: its port and version, and

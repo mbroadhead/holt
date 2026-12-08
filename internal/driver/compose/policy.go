@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -80,6 +81,17 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		containers = append(containers, c)
 	}
 	sort.Strings(containers)
+	links := slices.Clone(nw.Links)
+	relays := slices.Sorted(maps.Keys(nw.Relays))
+	for _, p := range relays {
+		for _, c := range nw.Relays[p].Consumers {
+			links = append(links, [2]string{c, "relay-" + p})
+		}
+	}
+	if nw.Links == nil && len(relays) > 0 {
+		// Every container is on the mesh; a relay joins it too.
+		links = nil
+	}
 
 	for _, c := range containers {
 		svc := services[c].(map[string]any)
@@ -88,9 +100,13 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		if nw.Links == nil {
 			nets = append(nets, internal("mesh"))
 		}
-		for _, l := range nw.Links {
+		aliased := map[string]bool{} // link networks to another container of c's component
+		for _, l := range links {
 			if l[0] == c || l[1] == c {
 				nets = append(nets, internal(linkNet(l)))
+				if nw.Alias[l[0]] != "" && nw.Alias[l[1]] != "" && component(l[0]) == component(l[1]) {
+					aliased[linkNet(l)] = true
+				}
 			}
 		}
 		switch e := nw.Egress[c]; e.Mode {
@@ -107,7 +123,19 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 			services["proxy-"+c] = proxy(c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)
 		}
 		sort.Strings(nets)
-		svc["networks"] = dedupe(nets)
+		nets = dedupe(nets)
+		if len(aliased) == 0 {
+			svc["networks"] = nets
+		} else {
+			nm := map[string]any{}
+			for _, n := range nets {
+				nm[n] = nil
+				if aliased[n] {
+					nm[n] = map[string]any{"aliases": []string{nw.Alias[c]}}
+				}
+			}
+			svc["networks"] = nm
+		}
 
 		if len(ports[c]) == 0 {
 			continue // publishes nothing, so no gateway
@@ -131,6 +159,30 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 			"command":  command,
 			"restart":  "unless-stopped",
 			"labels":   with(labels, "dev.holt.service", "gw-"+c),
+		}
+	}
+
+	for _, p := range relays {
+		r := nw.Relays[p]
+		nets := []string{outside}
+		if links == nil {
+			nets = append(nets, internal("mesh"))
+		}
+		for _, l := range links {
+			if l[1] == "relay-"+p {
+				nets = append(nets, internal(linkNet(l)))
+			}
+		}
+		sort.Strings(nets)
+		fwd := fmt.Sprintf("exec socat TCP-LISTEN:%d,fork,reuseaddr TCP:host.docker.internal:%d", r.Port, r.Port)
+		services["relay-"+p] = map[string]any{
+			"image":       "holt-gateway:1",
+			"build":       map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
+			"networks":    dedupe(nets),
+			"command":     []string{"sh", "-c", fwd},
+			"restart":     "unless-stopped",
+			"extra_hosts": []string{"host.docker.internal:host-gateway"},
+			"labels":      with(labels, "dev.holt.service", "relay-"+p),
 		}
 	}
 
@@ -195,6 +247,16 @@ func proxyEnv(url string, containers []string) map[string]string {
 		"HTTP_PROXY": url, "HTTPS_PROXY": url, "http_proxy": url, "https_proxy": url,
 		"NO_PROXY": none, "no_proxy": none,
 	}
+}
+
+// component is the scenario component a container belongs to: the part of
+// its name before "--"; "" for a container of no component.
+func component(c string) string {
+	comp, _, ok := strings.Cut(c, "--")
+	if !ok {
+		return ""
+	}
+	return comp
 }
 
 func linkNet(l [2]string) string {

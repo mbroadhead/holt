@@ -71,7 +71,7 @@ func (m Mux) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) 
 			return err
 		}
 	}
-	if len(rest.Services) > 0 || len(rest.Apps) > 0 || len(rest.Files) > 0 {
+	if len(rest.Services) > 0 || len(rest.Apps) > 0 || len(rest.Files) > 0 || len(rest.Components) > 0 {
 		return m.Compose.Up(ctx, inst, rest)
 	}
 	// Every service moved to native: stop what compose ran for it; volumes stay until destroy.

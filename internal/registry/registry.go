@@ -67,7 +67,10 @@ type Instance struct {
 	SetUp    bool              `json:"set_up"`        // after_create hooks have succeeded
 	// Set for a workspace instance.
 	Workspace string            `json:"workspace,omitempty"`
-	Label     string            `json:"label,omitempty"`   // the instance's name after "<workspace>-"; "" for the main one
+	Label     string            `json:"label,omitempty"`  // the instance's name after "<workspace>-"; "" for the main one
+	Scoped    bool              `json:"scoped,omitempty"` // a scenario's: compose services named per component
+	Sealed    bool              `json:"sealed,omitempty"` // a scenario's network: sealed
+	Wires     []Wire            `json:"wires,omitempty"`
 	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
@@ -88,6 +91,22 @@ type Member struct {
 	Env         map[string]string `json:"env,omitempty"`          // templates from the workspace file
 	Preset      string            `json:"preset,omitempty"`       // its checkout's preset; "none" for none
 	ManifestEnv map[string]string `json:"manifest_env,omitempty"` // its holt.yml's env templates
+	Component   string            `json:"component,omitempty"`    // the component of its repo it runs
+	Owned       bool              `json:"owned,omitempty"`        // Checkout is a worktree holt made for a ref binding
+	Ref         string            `json:"ref,omitempty"`          // the git ref an owned worktree checks out
+	Image       string            `json:"image,omitempty"`        // runs this prebuilt image; nothing on disk
+}
+
+// Wire is one input of a component fed by another's output, as recorded at
+// holt up: enough to give the consumer the right address wherever it runs.
+type Wire struct {
+	Consumer string `json:"consumer"`
+	Need     string `json:"need"` // the consumer's env var
+	Provider string `json:"provider"`
+	Output   string `json:"output"`
+	Kind     string `json:"kind"`              // http, sftp, tcp, ...: the address's scheme
+	Service  string `json:"service,omitempty"` // the provider's compose service (<component>--<service>); "" for a host process or compose app
+	Port     int    `json:"port,omitempty"`    // its container port; 0 for a host process
 }
 
 // Proc is a host process started with an instance's env. gc counts an

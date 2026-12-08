@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -25,40 +26,59 @@ import (
 // its exit status is runAll's.
 func runAll(ctx context.Context, inst *registry.Instance, process string) error {
 	type proc struct {
-		name, dir, line string
-		vars            []envgen.Var
+		name, process, dir, line string
+		perCheckout              bool
+		vars                     []envgen.Var
 	}
 	var procs []proc
-	if inst.Workspace == "" {
-		_, vars, err := orchestrator.Env(orchestrator.Target{Instance: inst.Name})
-		if err != nil {
-			return err
-		}
-		line, err := orchestrator.Process(inst.Root, process)
-		if err != nil {
-			return err
-		}
-		procs = append(procs, proc{inst.Self(), inst.Root, line, vars})
-	} else {
-		for _, name := range slices.Sorted(maps.Keys(inst.Members)) {
-			m := inst.Members[name]
-			if m.AppPort != 0 {
+	members := []string{""}
+	if inst.Workspace != "" {
+		members = slices.Sorted(maps.Keys(inst.Members))
+	}
+	claimed := map[string]bool{} // checkout/process of scope: checkout ones started
+	for _, name := range members {
+		m, dir := inst.Members[name], inst.Root
+		if name != "" {
+			if m.AppPort != 0 || m.Image != "" {
 				continue // compose runs it
 			}
-			line, err := orchestrator.Process(m.Checkout, process)
+			dir = m.Checkout
+		}
+		names := []string{process}
+		if process == "" {
+			var err error
+			if names, err = orchestrator.Processes(inst, name); err != nil {
+				return err
+			}
+		}
+		for _, pn := range names {
+			p, err := orchestrator.ProcessOf(inst, name, pn)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "holt: %s: %v; skipped\n", name, err)
-				continue
+				if process != "" && name != "" {
+					fmt.Fprintf(os.Stderr, "holt: %s: %v; skipped\n", name, err)
+					continue
+				}
+				return err
+			}
+			if p.Scope == "checkout" {
+				if claimed[dir+"/"+pn] {
+					continue
+				}
+				claimed[dir+"/"+pn] = true
 			}
 			_, vars, err := orchestrator.Env(orchestrator.Target{Instance: inst.Name, Member: name})
 			if err != nil {
 				return err
 			}
-			procs = append(procs, proc{name, m.Checkout, line, vars})
+			label := or(name, inst.Self())
+			if process == "" {
+				label += "/" + pn
+			}
+			procs = append(procs, proc{label, pn, dir, p.Cmd, p.Scope == "checkout", vars})
 		}
 	}
 	if len(procs) == 0 {
-		return fmt.Errorf("no member of %s has a %s process", inst.Name, process)
+		return fmt.Errorf("no member of %s has a %s process", inst.Name, or(process, "single"))
 	}
 	width := 0
 	for _, p := range procs {
@@ -69,10 +89,19 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	var cmds []*exec.Cmd
 	var pipes sync.WaitGroup
 	for _, p := range procs {
-		sv, err := orchestrator.SecretEnv(ctx, p.dir, "run "+process)
+		sv, err := orchestrator.SecretEnv(ctx, p.dir, "run "+p.process)
 		if err != nil {
 			stopAll(cmds, syscall.SIGTERM)
 			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if p.perCheckout {
+			// holt holds it for as long as it runs the process.
+			release, err := checkoutLock(p.dir, p.process, inst.Name, os.Getpid())
+			if err != nil {
+				stopAll(cmds, syscall.SIGTERM)
+				return err
+			}
+			defer release()
 		}
 		cmd := exec.Command("sh", "-c", "exec "+p.line)
 		cmd.Dir, cmd.Env = p.dir, envgen.Environ(append(p.vars, sv...))
@@ -87,7 +116,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			return fmt.Errorf("%s: %w", p.name, err)
 		}
 		cmds = append(cmds, cmd)
-		if err := orchestrator.Attach(inst.Name, p.name, cmd.Process.Pid, p.line); err != nil {
+		if err := orchestrator.Attach(inst.Name, strings.SplitN(p.name, "/", 2)[0], cmd.Process.Pid, p.line); err != nil {
 			fmt.Fprintf(os.Stderr, "holt: %s: %v\n", p.name, err)
 		}
 		prefix := fmt.Sprintf("%-*s | ", width, p.name)
