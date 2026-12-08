@@ -35,6 +35,8 @@ services:
 hooks:                  # replaces the preset's list per hook; $HOLT_BIN calls holt back
   after_create: [bin/setup]
 link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
+env:                    # over the preset's env; templated like it
+  PERL5LIB: local/lib/perl5
 processes:              # replaces the preset's per process; holt run [name]
   web: { cmd: morbo -l http://127.0.0.1:$PORT script/reports }
 seed: { strategy: clone }  # new worktrees copy the main checkout's postgres databases
@@ -56,6 +58,7 @@ holt docs        # this guide and a command reference from the binary, in the br
 holt wt new feat/x   # worktree beside the main checkout (<main>-feat-x), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
+                     # (a workspace instance other members' worktrees still use stays up)
 holt prune           # dry run: instances whose checkout is gone, orphaned containers and state
 holt prune --yes     # remove them, with their data
 holt top             # memory and CPU per workspace, instance and service, largest first
@@ -83,8 +86,16 @@ that name or adds a new one, for every project on the machine. An executable
 `holt-<name>` on PATH runs as `holt <name>` when no built-in has that name, with
 the checkout's instance env and `HOLT_BIN` (secrets are not passed).
 
-`--instance <name>` makes `down`, `destroy`, `status`, `env`, `exec` and `open`
-act on any instance, including one whose checkout was deleted.
+`--instance <name>` makes `up`, `down`, `destroy`, `status`, `env`, `exec` and
+`open` act on any instance, including one whose checkout was deleted.
+
+`holt up` writes each instance's env to `.holt/instances/<instance>.env` in
+every checkout it runs from, and points `.holt/env` at one of them: a
+worktree's at its branch's instance, a main checkout's at the main instance,
+else at the first. `holt focus` lists a checkout's instances, and
+`holt focus <instance>` points `.holt/env` at another. Commands in a
+checkout act on, in order: `--instance`; the focused instance; the only one
+that runs from it; the main one; else they list the candidates and stop.
 
 Load the env into every shell in the checkout with `mise.toml`:
 
@@ -137,19 +148,56 @@ services:
   postgres: { version: "16" }
 bootstrap:                   # after services are up, before after_create
   - name: load-fixtures
-    in: api
+    in: api                  # default: the member whose checkout first brought the instance up
     run: ./bin/load-fixtures
     once: true               # or done_when: <shell test>
 ```
 
-Other members run from a worktree on the same branch when one exists, else
-from their main checkout. `holt env|exec|run --member api` act on another
-member of the instance; `holt ws ls` lists workspaces, instances and URLs.
-Every member's checkout finds the instance, not only the one `holt up` ran in,
-and acts as that member. A main checkout that several instances borrow picks
-the main instance, else asks for `--instance`.
+An instance is the workspace's, not a checkout's: `holt up` in any member's
+checkout brings up the same instance, built from every member's `holt.yml`.
+Its project is the workspace's name (`DATABASE_URL` ends
+`<workspace>_development` for every member), its services are every
+member's plus the workspace's (members asking for different versions of one
+must have it set in the workspace), and each member keeps its own preset,
+hooks, `link_files` and `env:`.
+
+Each member is bound to the checkout it runs from. A new instance binds the
+member `holt up` runs in to its checkout and the others to a worktree on the
+same branch, else to their main checkout. A member bound to its main checkout
+moves to a worktree of its own on the branch as soon as `holt up` (or
+`holt wt new`) runs there, so the repos of a feature branch can be branched
+in any order. `holt bind web=../shop-web-spike` runs a member from any
+checkout of its repo and pins it there; holt never moves a pinned member.
+
+Hooks run per member, in that member's checkout with its env: `after_create`
+once per member and checkout, so a member that moves to a worktree is set up
+there; `before_up`, `after_up` and the stop hooks every time. Hooks in a
+borrowed main checkout serve the branch's instance too, so keep them
+idempotent. Only host members get `.holt/env`.
+
+```sh
+holt up --label demo        # a second instance of this branch: shop-demo, web.demo.shop.localhost
+holt up --instance shop-demo  # bring a recorded instance up from anywhere
+holt run --all              # every host member's web process at once, output prefixed by member
+holt up --run               # holt up, then holt run --all
+holt bind web=<path>        # run a member from another checkout of its repo
+```
+
+`holt env|exec|run --member api` act on another member of the instance;
+`holt ws ls` lists workspaces, instances and URLs. Every member's checkout
+finds the instance and acts as that member.
 `workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
 `workspace: none` opts out.
+
+Workspace files can live in a team repo: list its folder in
+`~/.config/holt/config.yml` and member paths may be relative to the file.
+A file of the same name in `~/.config/holt/workspaces` overrides a shared
+one. `holt ws check` reports files that do not load, members that are no
+checkout, missing compose build folders and templates naming missing members.
+
+```yaml
+workspace_dirs: [~/src/team-config/holt]
+```
 
 ### Network policy
 

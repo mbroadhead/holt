@@ -71,7 +71,7 @@ func Root() *cobra.Command {
 				return err
 			}
 			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
-			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil {
+			if url, err := rt.URL(cmd.Context(), router.Host(seenFrom(inst, cwd()))); err == nil {
 				fmt.Println(url)
 			}
 			if upRun {
@@ -441,7 +441,7 @@ func Root() *cobra.Command {
 				return err
 			}
 			fmt.Printf("%s is up in %s: %s\n", inst.Name, path, portList(inst))
-			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil {
+			if url, err := rt.URL(cmd.Context(), router.Host(seenFrom(inst, path))); err == nil {
 				fmt.Println(url)
 			}
 			return nil
@@ -852,6 +852,21 @@ func cmpBool(a, b bool) int {
 		return 1
 	}
 	return -1
+}
+
+// seenFrom is inst as the member that runs from dir's checkout sees it,
+// for its own host and port; inst itself when dir runs none.
+func seenFrom(inst *registry.Instance, dir string) *registry.Instance {
+	id, err := gitwt.Identify(dir)
+	if err != nil {
+		return inst
+	}
+	if m := memberOf(inst, id.Root); m != "" {
+		as := *inst
+		as.Member = m
+		return &as
+	}
+	return inst
 }
 
 // memberOf is the member of a workspace instance that runs from checkout.

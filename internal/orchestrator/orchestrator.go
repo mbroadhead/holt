@@ -880,8 +880,9 @@ func runEach(runs []hookRun, name string) error {
 }
 
 // afterCreate runs after_create in each checkout until it succeeds there
-// once. A workspace records each member apart, so a member that joins
-// later is set up too.
+// once. A workspace records each member in each checkout apart, so a
+// member that joins later, or moves from its main checkout to a worktree,
+// is set up where it now runs.
 func afterCreate(inst *registry.Instance, runs []hookRun) error {
 	if inst.Workspace == "" {
 		if inst.SetUp {
@@ -909,19 +910,24 @@ func afterCreate(inst *registry.Instance, runs []hookRun) error {
 			return nil
 		})
 	}
+	key := func(r hookRun) string { return "after_create:" + r.member + "@" + r.dir }
 	// An instance set up before members were tracked apart ran only its
-	// anchor member's hooks.
+	// anchor member's hooks, in Root.
 	if inst.SetUp && !slices.ContainsFunc(slices.Collect(maps.Keys(inst.Done)), func(k string) bool { return strings.HasPrefix(k, "after_create:") }) {
-		if err := done("after_create:" + inst.Member); err != nil {
-			return err
+		for _, r := range runs {
+			if r.dir == inst.Root {
+				if err := done(key(r)); err != nil {
+					return err
+				}
+				if inst.Done == nil {
+					inst.Done = map[string]bool{}
+				}
+				inst.Done[key(r)] = true
+			}
 		}
-		if inst.Done == nil {
-			inst.Done = map[string]bool{}
-		}
-		inst.Done["after_create:"+inst.Member] = true
 	}
 	for _, r := range runs {
-		key := "after_create:" + r.member
+		key := key(r)
 		if inst.Done[key] {
 			continue
 		}

@@ -146,8 +146,19 @@ func TestEachMembersHooksRunInItsOwnCheckout(t *testing.T) {
 			t.Fatalf("%s: created %q, up %q", filepath.Base(dir), created, up)
 		}
 	}
-	if inst := instance(t, "shop"); !inst.Done["after_create:web"] || !inst.Done["after_create:api"] {
+	if inst := instance(t, "shop"); !inst.Done["after_create:web@"+web] || !inst.Done["after_create:api@"+api] {
 		t.Fatalf("done %v", inst.Done)
+	}
+	// A member that moves to a worktree on the branch is set up there.
+	if _, _, err := o.Up(ctx, worktree(t, api, "feat")); err != nil {
+		t.Fatal(err)
+	}
+	webWt := worktree(t, web, "feat")
+	if _, _, err := o.Up(ctx, webWt); err != nil {
+		t.Fatal(err)
+	}
+	if created, _ := os.ReadFile(filepath.Join(webWt, "created.log")); string(created) != "created\n" {
+		t.Fatalf("web worktree not set up: %q", created)
 	}
 }
 
