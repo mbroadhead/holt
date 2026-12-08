@@ -1494,7 +1494,9 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 		if project == "" {
 			project = id.DefaultProject()
 		}
-		path = cfg.WorktreePath(main, project, gitwt.Slug(branch))
+		if path, err = cfg.WorktreePath(main, project, gitwt.Slug(branch), gitwt.Origin(main)); err != nil {
+			return "", nil, err
+		}
 	}
 	if path, err = filepath.Abs(path); err != nil {
 		return "", nil, err

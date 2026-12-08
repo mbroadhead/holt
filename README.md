@@ -55,6 +55,7 @@ holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
 holt docs        # this guide and a command reference from the binary, in the browser
+holt clone <url>     # clone to config.yml's clones, e.g. ~/src/{host}/{owner}/{repo}
 holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-feat-x beside the main checkout), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
@@ -82,12 +83,23 @@ gc:
 
 `worktrees:` in the same file is where `holt wt new` checks a branch out:
 relative to the main checkout, `~/...`, or absolute. `{main}` is the project's
-name (below), `{branch}` the branch's slug; `--path` overrides it.
+name (below), `{branch}` the branch's slug, and `{host}`, `{owner}` and `{repo}`
+come from the origin remote's URL; `--path` overrides it.
 
 ```yaml
 worktrees: ../{main}-{branch}     # default: src/pbx-feat-x beside src/pbx
 worktrees: ../{branch}            # pbx/checkouts/main -> pbx/checkouts/feat-x
 worktrees: ~/wt/{main}/{branch}   # ghq: keep worktrees out of the ghq root
+worktrees: ~/worktrees/{host}/{owner}/{repo}/{branch}   # gwq's layout
+```
+
+`clones:` is where `holt clone <url>` puts a repo: `~/...` or absolute, with
+`{host}`, `{owner}` (GitLab subgroups included) and `{repo}` from the URL. It
+has no default; `--path` overrides it.
+
+```yaml
+clones: ~/src/{repo}/checkouts/main   # pair with worktrees: ../{branch}
+clones: ~/ghq/{host}/{owner}/{repo}   # ghq's layout
 ```
 
 A project's default name is its main checkout's folder name, skipping up past

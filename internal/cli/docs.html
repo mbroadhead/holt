@@ -302,9 +302,16 @@ web_port: gateway            <span class="c"># this compose port serves the chec
 
 <section id="worktrees">
   <h2 class="sec">Worktrees</h2>
-<pre><code>holt wt new feat/x        <span class="c"># worktree at &lt;main&gt;-feat-x, new or existing branch, then holt up</span>
+<pre><code>holt clone git@github.com:acme/pbx.git   <span class="c"># to config.yml's clones layout</span>
+holt wt new feat/x        <span class="c"># worktree at config.yml's worktrees (default &lt;project&gt;-feat-x), new or existing branch, then holt up</span>
 holt wt ls                <span class="c"># this repo's checkouts, their instances, state and URL</span>
 holt wt rm feat/x         <span class="c"># destroy its instance and data, then remove the worktree; the branch stays</span></code></pre>
+  <p>Where they go is yours to set in <code>~/.config/holt/config.yml</code>. <code>clones</code> takes <code>{host}</code>, <code>{owner}</code> (GitLab subgroups included) and <code>{repo}</code> from the URL and has no default; <code>worktrees</code> takes <code>{main}</code>, the project's name, <code>{branch}</code>, and the origin remote's <code>{host}</code>, <code>{owner}</code> and <code>{repo}</code>, and is relative to the main checkout unless it starts with <code>~</code> or <code>/</code>.</p>
+<pre><code>clones: ~/src/{repo}/checkouts/main     <span class="c"># pbx/checkouts/main, pbx/checkouts/feat-x</span>
+worktrees: ../{branch}
+
+clones: ~/ghq/{host}/{owner}/{repo}     <span class="c"># ghq's layout, so ghq list still sees them</span>
+worktrees: ~/worktrees/{host}/{owner}/{repo}/{branch}   <span class="c"># gwq's layout</span></code></pre>
   <p>Plain <code>git worktree add</code> works too: <code>holt up</code> in it creates the instance. A new worktree starts from the project's <a href="#snapshots">snapshot</a> when there is one, or from a copy of the main checkout's Postgres databases with <code>seed: { strategy: clone }</code>, else empty.</p>
 </section>
 
