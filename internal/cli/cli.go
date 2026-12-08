@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -53,16 +54,19 @@ func Root() *cobra.Command {
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
 	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")
 
-	var from string
+	var from, label string
+	var upRun bool
 	up := &cobra.Command{
 		Use:   "up",
 		Short: "Start this checkout's services and write .holt/env",
-		Args:  cobra.NoArgs,
+		Long: "Starts the instance of this checkout: in a workspace, the one of its branch (or of --label),\n" +
+			"with every member. --instance starts a recorded instance from anywhere.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if instanceFlag != "" {
-				return fmt.Errorf("up works on the current checkout; cd into it instead of --instance")
+			if instanceFlag != "" && label != "" {
+				return fmt.Errorf("--instance already names its label; drop --label")
 			}
-			inst, _, err := o.UpFrom(cmd.Context(), cwd(), from)
+			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag})
 			if err != nil {
 				return err
 			}
@@ -70,10 +74,15 @@ func Root() *cobra.Command {
 			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil {
 				fmt.Println(url)
 			}
+			if upRun {
+				return runAll(cmd.Context(), inst, "web")
+			}
 			return nil
 		},
 	}
 	up.Flags().StringVar(&from, "from", "", "a new instance's data from the workspace's snapshot of this name")
+	up.Flags().StringVar(&label, "label", "", "a workspace instance of this label (<workspace>-<label>) instead of the branch's")
+	up.Flags().BoolVar(&upRun, "run", false, "then run every host member's web process, as holt run --all")
 	root.AddCommand(up)
 
 	root.AddCommand(&cobra.Command{
@@ -126,7 +135,11 @@ func Root() *cobra.Command {
 			if statusJSON {
 				return printJSON(map[string]any{"instance": inst, "services": sts})
 			}
-			fmt.Printf("%s  %s  %s\nweb port %d\n", inst.Name, inst.State, inst.Root, inst.Ports[inst.Self()])
+			dir := inst.Root
+			if m, ok := inst.Members[inst.Self()]; ok {
+				dir = m.Checkout
+			}
+			fmt.Printf("%s  %s  %s\n%s port %d\n", inst.Name, inst.State, dir, inst.Self(), inst.Ports[inst.Self()])
 			if url, err := rt.URL(cmd.Context(), router.Host(inst)); err == nil && inst.State == "up" {
 				fmt.Println(url)
 			}
@@ -286,7 +299,8 @@ func Root() *cobra.Command {
 		},
 	})
 
-	root.AddCommand(&cobra.Command{
+	var runEvery bool
+	run := &cobra.Command{
 		Use:   "run [process]",
 		Short: "Run a preset process (default web) with this checkout's env",
 		Args:  cobra.MaximumNArgs(1),
@@ -294,6 +308,13 @@ func Root() *cobra.Command {
 			name := "web"
 			if len(args) == 1 {
 				name = args[0]
+			}
+			if runEvery {
+				inst, err := orchestrator.Find(target())
+				if err != nil {
+					return err
+				}
+				return runAll(cmd.Context(), inst, name)
 			}
 			if instanceFlag != "" {
 				return fmt.Errorf("run works on the current checkout; cd into it instead of --instance")
@@ -324,6 +345,61 @@ func Root() *cobra.Command {
 			vars = append(vars, sv...)
 			sh, _ := exec.LookPath("sh")
 			return syscall.Exec(sh, []string{"sh", "-c", "exec " + line}, envgen.Environ(vars))
+		},
+	}
+	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the workspace instance at once, output prefixed")
+	root.AddCommand(run)
+
+	root.AddCommand(&cobra.Command{
+		Use:   "bind <member>=<checkout>",
+		Short: "Run a workspace member from another checkout of its repo, and keep it there",
+		Long: "Pins the member to the checkout in this checkout's instance (or --instance's) and brings\n" +
+			"the instance up again. holt up never moves a pinned member by itself.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			member, path, ok := strings.Cut(args[0], "=")
+			if !ok || member == "" || path == "" {
+				return fmt.Errorf("want <member>=<checkout>, as in web=../web-feat-x")
+			}
+			inst, err := o.Bind(cmd.Context(), orchestrator.Target{Dir: cwd(), Instance: instanceFlag}, member, path)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s runs %s from %s: %s\n", inst.Name, member, inst.Members[member].Checkout, portList(inst))
+			return nil
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "focus [instance]",
+		Short: "Point this checkout's .holt/env at one of the instances that run from it",
+		Long:  "Without an argument, lists the instances that run from this checkout; * marks the focused one.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				if err := orchestrator.Focus(cwd(), args[0]); err != nil {
+					return err
+				}
+				fmt.Printf(".holt/env shows %s\n", args[0])
+				return nil
+			}
+			list, err := orchestrator.Bound(cwd())
+			if err != nil {
+				return err
+			}
+			id, err := gitwt.Identify(cwd())
+			if err != nil {
+				return err
+			}
+			focused := envgen.Focused(id.Root)
+			for _, inst := range list {
+				mark := " "
+				if inst.Name == focused {
+					mark = "*"
+				}
+				fmt.Printf("%s %s\n", mark, inst.Name)
+			}
+			return nil
 		},
 	})
 
@@ -385,13 +461,17 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !wtYes && !confirm(fmt.Sprintf("Remove worktree %s and delete its instance's data?", w.Path)) {
+			if !wtYes && !confirm(fmt.Sprintf("Remove worktree %s and delete its instance's data (unless other members' worktrees still use it)?", w.Path)) {
 				return fmt.Errorf("not removed")
 			}
-			if err := o.WorktreeRm(cmd.Context(), cwd(), w, wtForce); err != nil {
+			kept, err := o.WorktreeRm(cmd.Context(), cwd(), w, wtForce)
+			if err != nil {
 				return err
 			}
 			fmt.Printf("removed %s\n", w.Path)
+			for _, name := range kept {
+				fmt.Printf("%s stays up for its other members' worktrees; this member runs from its main checkout there now\n", name)
+			}
 			return nil
 		},
 	}
@@ -422,12 +502,28 @@ func Root() *cobra.Command {
 			var rows []row
 			for _, w := range list {
 				r := row{Worktree: w}
-				for _, inst := range reg.Instances {
-					if inst.Root == w.Path {
-						r.Instance, r.State = inst.Name, inst.State
-						if inst.State == "up" {
-							r.URL, _ = rt.URL(cmd.Context(), router.Host(inst))
+				// The checkout's focused instance first, then the rest that run from it.
+				bound, err := orchestrator.Bound(w.Path)
+				if err != nil {
+					return err
+				}
+				focused := envgen.Focused(w.Path)
+				slices.SortStableFunc(bound, func(a, b *registry.Instance) int {
+					return cmpBool(b.Name == focused, a.Name == focused)
+				})
+				var names []string
+				for _, inst := range bound {
+					names = append(names, inst.Name)
+				}
+				if len(bound) > 0 {
+					inst := reg.Instances[bound[0].Name]
+					r.Instance, r.State = strings.Join(names, ","), inst.State
+					if inst.State == "up" {
+						as := *inst
+						if m := memberOf(inst, w.Path); m != "" {
+							as.Member = m
 						}
+						r.URL, _ = rt.URL(cmd.Context(), router.Host(&as))
 					}
 				}
 				rows = append(rows, r)
@@ -722,6 +818,27 @@ func portList(inst *registry.Instance) string {
 		parts[i] = fmt.Sprintf("%s:%d", k, inst.Ports[k])
 	}
 	return strings.Join(parts, " ")
+}
+
+// cmpBool orders true before false when called as cmpBool(b, a).
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
+}
+
+// memberOf is the member of a workspace instance that runs from checkout.
+func memberOf(inst *registry.Instance, checkout string) string {
+	for name, m := range inst.Members {
+		if m.Checkout == checkout {
+			return name
+		}
+	}
+	return ""
 }
 
 func or(s, fallback string) string {

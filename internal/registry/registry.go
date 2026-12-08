@@ -63,10 +63,12 @@ type Instance struct {
 	Ports    map[string]int    `json:"ports"`    // "web" and one per service
 	Services map[string]string `json:"services"` // name -> version
 	Preset   string            `json:"preset,omitempty"`
-	SetUp    bool              `json:"set_up"` // after_create hooks have succeeded
+	Env      map[string]string `json:"env,omitempty"` // holt.yml's env templates
+	SetUp    bool              `json:"set_up"`        // after_create hooks have succeeded
 	// Set for a workspace instance.
 	Workspace string            `json:"workspace,omitempty"`
-	Member    string            `json:"member,omitempty"`  // the member this checkout is
+	Label     string            `json:"label,omitempty"`   // the instance's name after "<workspace>-"; "" for the main one
+	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
@@ -80,9 +82,12 @@ type Instance struct {
 }
 
 type Member struct {
-	Checkout string            `json:"checkout"`
-	AppPort  int               `json:"app_port,omitempty"` // container port, for a member run by compose
-	Env      map[string]string `json:"env,omitempty"`      // templates from the workspace file
+	Checkout    string            `json:"checkout"`
+	Pinned      bool              `json:"pinned,omitempty"`       // set by holt bind; never moved to another checkout by itself
+	AppPort     int               `json:"app_port,omitempty"`     // container port, for a member run by compose
+	Env         map[string]string `json:"env,omitempty"`          // templates from the workspace file
+	Preset      string            `json:"preset,omitempty"`       // its checkout's preset; "none" for none
+	ManifestEnv map[string]string `json:"manifest_env,omitempty"` // its holt.yml's env templates
 }
 
 // Proc is a host process started with an instance's env. gc counts an

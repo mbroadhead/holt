@@ -3,7 +3,9 @@ package envgen
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,18 +149,82 @@ func render(owner string, env map[string]string, drop []string, v catalog.Vars) 
 	return out, nil
 }
 
-// Write puts the dotenv form in <root>/.holt/env. A .gitignore of "*" beside it
-// keeps the directory out of git without touching the repo's own files.
-func Write(root string, vars []Var) error {
+// Write puts the dotenv form of one instance's env in
+// <root>/.holt/instances/<instance>.env, and makes .holt/env, the file mise
+// loads, a symlink to it: always when own (the checkout's own instance, as
+// a worktree's branch instance is), else only when nothing else is focused.
+// One checkout can serve several instances, and focus picks the one its
+// shells see. A .gitignore of "*" keeps the directory out of git without
+// touching the repo's own files.
+func Write(root, instance string, vars []Var, own bool) error {
 	dir := filepath.Join(root, ".holt")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "instances"), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o644); err != nil {
 		return err
 	}
 	out, _ := Format(vars, "dotenv")
-	return os.WriteFile(filepath.Join(dir, "env"), []byte(out), 0o644)
+	if err := os.WriteFile(InstanceFile(root, instance), []byte(out), 0o644); err != nil {
+		return err
+	}
+	if cur := Focused(root); !own && cur != "" && cur != instance {
+		if _, err := os.Stat(InstanceFile(root, cur)); err == nil {
+			return nil
+		}
+	}
+	return Focus(root, instance)
+}
+
+// InstanceFile is where Write puts an instance's env in a checkout.
+func InstanceFile(root, instance string) string {
+	return filepath.Join(root, ".holt", "instances", instance+".env")
+}
+
+// Focused is the instance <root>/.holt/env points at; "" when it is missing
+// or a plain file, as holt before per-instance files wrote it.
+func Focused(root string) string {
+	target, err := os.Readlink(filepath.Join(root, ".holt", "env"))
+	if err != nil {
+		return ""
+	}
+	name, ok := strings.CutSuffix(filepath.Base(target), ".env")
+	if !ok || filepath.Base(filepath.Dir(target)) != "instances" {
+		return ""
+	}
+	return name
+}
+
+// Focus points <root>/.holt/env at an instance's file, which must exist.
+func Focus(root, instance string) error {
+	if _, err := os.Stat(InstanceFile(root, instance)); err != nil {
+		return fmt.Errorf("%s has no env for %s: run holt up for it first", root, instance)
+	}
+	link := filepath.Join(root, ".holt", "env")
+	tmp := link + ".tmp"
+	os.Remove(tmp)
+	if err := os.Symlink(filepath.Join("instances", instance+".env"), tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, link)
+}
+
+// Unwrite removes an instance's env from a checkout. When .holt/env pointed
+// at it, focus moves to another instance's file there; with none left, the
+// .holt dir goes, a plain .holt/env from an older holt included.
+func Unwrite(root, instance string) error {
+	if err := os.Remove(InstanceFile(root, instance)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	rest, _ := filepath.Glob(filepath.Join(root, ".holt", "instances", "*.env"))
+	if len(rest) == 0 {
+		return os.RemoveAll(filepath.Join(root, ".holt"))
+	}
+	if cur := Focused(root); cur == "" || cur == instance {
+		slices.Sort(rest)
+		return Focus(root, strings.TrimSuffix(filepath.Base(rest[0]), ".env"))
+	}
+	return nil
 }
 
 // Format renders vars as sh (export lines), dotenv or json.

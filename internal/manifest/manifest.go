@@ -21,6 +21,7 @@ type Manifest struct {
 	Services  map[string]ServiceOpts `yaml:"services"`
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
 	Processes map[string]Process     `yaml:"processes"`  // replaces the preset's per process
+	Env       map[string]string      `yaml:"env"`        // templated as a preset's env, over it
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
 	Workspace string                 `yaml:"workspace"` // picks one when the repo is in several; "none" opts out
@@ -81,6 +82,12 @@ func Load(root string) (Manifest, error) {
 		}
 		for k, v := range part.Hooks {
 			m.Hooks[k] = v
+		}
+		for k, v := range part.Env {
+			if m.Env == nil {
+				m.Env = map[string]string{}
+			}
+			m.Env[k] = v
 		}
 		for k, v := range part.Processes {
 			if m.Processes == nil {
