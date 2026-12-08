@@ -251,10 +251,15 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func listening(port string) bool {
-	c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, time.Second)
-	if err == nil {
+// stillListening: something still accepts on port 5s after a stop returned.
+// Docker Desktop's port forwarder can accept for a moment after its container stops.
+func stillListening(port string) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, time.Second)
+		if err != nil {
+			return false
+		}
 		c.Close()
 	}
-	return err == nil
+	return true
 }

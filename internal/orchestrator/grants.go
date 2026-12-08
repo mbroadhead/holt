@@ -44,6 +44,11 @@ func Grants(plan Plan) []string {
 		for _, l := range nw.Links {
 			g = append(g, "link "+l[0]+" "+l[1])
 		}
+		for provider, r := range nw.Relays {
+			for _, c := range r.Consumers {
+				g = append(g, "relay "+c+" "+provider) // a container reaches a host process
+			}
+		}
 	}
 	for name, v := range plan.Secrets.Values {
 		switch {

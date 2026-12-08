@@ -152,7 +152,7 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 	// Drop routes for instances the registry no longer has.
 	if o.Router != nil {
 		if now, err := registry.Read(); err == nil {
-			if err := o.Router.Rebuild(ctx, router.Routes(now)); err != nil && !errors.Is(err, router.ErrDown) {
+			if err := o.Router.Rebuild(ctx, router.Routes(now)); err != nil && !errors.Is(err, router.ErrDown) && !errors.Is(err, router.ErrForeign) {
 				warn("routes not rebuilt: %v", err)
 			}
 		}

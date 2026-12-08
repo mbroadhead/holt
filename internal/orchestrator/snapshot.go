@@ -80,7 +80,7 @@ func (o Orchestrator) Snapshot(ctx context.Context, group, label string, refresh
 	}
 	// The main checkout's config names the compose_files volumes, and copying
 	// them needs a person's approval first.
-	plan, err := Resolve(from.Root)
+	plan, err := ResolveInstance(from)
 	if err != nil {
 		return nil, err
 	}

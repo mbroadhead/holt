@@ -32,7 +32,7 @@ func TestWorktreesKeepSeparateData(t *testing.T) {
 	}
 
 	r.must(main, "down")
-	if listening(a["PGPORT"]) {
+	if stillListening(a["PGPORT"]) {
 		t.Fatal("postgres still listening after down")
 	}
 	r.must(main, "up")

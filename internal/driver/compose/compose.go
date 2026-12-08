@@ -28,7 +28,12 @@ type Driver struct{}
 func (Driver) Name() string { return "compose" }
 
 // Project is the Compose project name for an instance.
-func Project(inst *registry.Instance) string { return "holt-" + inst.Name }
+func Project(inst *registry.Instance) string {
+	if s := registry.Setup(); s != "" {
+		return "holt_" + s + "_" + inst.Name // "_" is in no setup or instance name, so no two collide
+	}
+	return "holt-" + inst.Name
+}
 
 func file(inst *registry.Instance) string {
 	return filepath.Join(registry.InstanceDir(inst.Name), "compose.yml")
@@ -104,6 +109,10 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 			// Host processes of the workspace, from inside the container.
 			"extra_hosts": []string{"host.docker.internal:host-gateway"},
 		}
+		if a.Image != "" {
+			delete(app, "build")
+			app["image"], app["pull_policy"] = a.Image, "missing"
+		}
 		if len(a.Env) > 0 {
 			app["environment"] = a.Env
 		}
@@ -154,8 +163,13 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 
 func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) error {
 	var imported map[string]any
-	if len(spec.Files) > 0 {
-		var err error
+	var err error
+	switch {
+	case len(spec.Components) > 0:
+		if imported, err = loadComponents(ctx, Project(inst), spec.Components); err != nil {
+			return err
+		}
+	case len(spec.Files) > 0:
 		if imported, err = load(ctx, Project(inst), spec.Files, spec.Profiles); err != nil {
 			return err
 		}
@@ -164,7 +178,7 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
+	if err = os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {

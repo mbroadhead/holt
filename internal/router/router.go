@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -12,6 +14,18 @@ import (
 
 // ErrDown means the router is not running.
 var ErrDown = errors.New("router is not running: run holt router up")
+
+// Off: HOLT_ROUTER=off, or a named setup without HOLT_ROUTER=on, so holt
+// neither starts a router nor routes through one, and apps are reached at
+// localhost:<port>. A setup is off by default: the default setup's router
+// holds port 80 and localhost:2019.
+func Off() bool {
+	v := os.Getenv("HOLT_ROUTER")
+	return v == "off" || registry.Setup() != "" && v != "on"
+}
+
+// ErrForeign means the running router serves another state dir's routes.
+var ErrForeign = errors.New("router serves another state dir")
 
 type Route struct {
 	ID       string // stable, so upsert and remove are idempotent
@@ -47,6 +61,17 @@ func WebRoute(inst *registry.Instance) Route {
 		Host:     Host(inst),
 		Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports["web"]),
 	}
+}
+
+// LocalURL is the URL of the route to host without a router: its upstream
+// port on localhost; "" when the instance routes nothing to host.
+func LocalURL(inst *registry.Instance, host string) string {
+	for _, r := range InstanceRoutes(inst) {
+		if r.Host == host {
+			return "http://localhost" + r.Upstream[strings.LastIndex(r.Upstream, ":"):]
+		}
+	}
+	return ""
 }
 
 // InstanceRoutes are an instance's routes: one per workspace member, or its web route.

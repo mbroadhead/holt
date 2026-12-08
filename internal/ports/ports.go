@@ -25,6 +25,8 @@ func Free(port int) bool {
 }
 
 // Next returns the lowest port in range that is neither taken in the registry nor bound.
+// shortcut: another setup's registry is not read, so a port it holds for a
+// stopped instance can be handed out here; read every setup's registry if clashes show up.
 func Next(taken map[int]bool) (int, error) {
 	for p := Low; p <= High; p++ {
 		if !taken[p] && Free(p) {

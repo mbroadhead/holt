@@ -58,3 +58,52 @@ func TestUpRoutesEachWorktreeByHost(t *testing.T) {
 		t.Fatalf("after down: %+v", rt.routes)
 	}
 }
+
+func TestRoutingOffPointsAppsAtLocalhost(t *testing.T) {
+	t.Setenv("HOLT_ROUTER", "off")
+	_, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}} // the CLI drops the router when off
+	inst, _, err := o.Up(context.Background(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(filepath.Join(wt, ".holt", "env"))
+	if !strings.Contains(string(env), "HOLT_HOST=localhost\n") {
+		t.Fatalf("env:\n%s", env)
+	}
+	want := "http://localhost:" + strconv.Itoa(inst.Ports["web"])
+	if got := router.LocalURL(inst, router.Host(inst)); got != want {
+		t.Fatalf("LocalURL = %q, want %q", got, want)
+	}
+	if got := router.LocalURL(inst, "nothing.localhost"); got != "" {
+		t.Fatalf("LocalURL of an unrouted host = %q", got)
+	}
+}
+
+func TestNamedSetupKeepsItsEnvApartAndRoutesNothing(t *testing.T) {
+	_, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	if _, _, err := o.Up(context.Background(), wt); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOLT_SETUP", "ci")
+	if !router.Off() {
+		t.Fatal("a named setup routes by default")
+	}
+	inst, _, err := o.Up(context.Background(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci, _ := os.ReadFile(filepath.Join(wt, ".holt-ci", "env"))
+	if !strings.Contains(string(ci), "HOLT_HOST=localhost\n") || !strings.Contains(string(ci), "HOLT_INSTANCE="+inst.Name) {
+		t.Fatalf(".holt-ci/env:\n%s", ci)
+	}
+	def, _ := os.ReadFile(filepath.Join(wt, ".holt", "env"))
+	if !strings.Contains(string(def), "HOLT_HOST=feat-x.myapp.localhost") {
+		t.Fatalf(".holt/env, the default setup's, changed:\n%s", def)
+	}
+	t.Setenv("HOLT_ROUTER", "on")
+	if router.Off() {
+		t.Fatal("HOLT_ROUTER=on does not route a named setup")
+	}
+}

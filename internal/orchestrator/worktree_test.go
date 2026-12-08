@@ -54,7 +54,7 @@ func TestWorktreeNewAndRm(t *testing.T) {
 
 	// Local changes stop rm before anything is deleted.
 	os.WriteFile(filepath.Join(path, "notes.txt"), []byte("wip"), 0o644)
-	if err := o.WorktreeRm(ctx, main, wt, false); err == nil || !strings.Contains(err.Error(), "notes.txt") {
+	if _, err := o.WorktreeRm(ctx, main, wt, false); err == nil || !strings.Contains(err.Error(), "notes.txt") {
 		t.Fatalf("dirty rm: %v", err)
 	}
 	if _, err := Find(Target{Instance: "myapp-topic-one"}); err != nil {
@@ -62,7 +62,7 @@ func TestWorktreeNewAndRm(t *testing.T) {
 	}
 	os.Remove(filepath.Join(path, "notes.txt"))
 
-	if err := o.WorktreeRm(ctx, main, wt, false); err != nil {
+	if _, err := o.WorktreeRm(ctx, main, wt, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

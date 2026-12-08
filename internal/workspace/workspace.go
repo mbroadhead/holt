@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,6 +32,11 @@ type Workspace struct {
 	Network   *Network                        `yaml:"network"`
 	Secrets   secrets.Config                  `yaml:"secrets"`
 	File      string                          `yaml:"-"`
+
+	// Set for a scenario file.
+	Scoped bool   `yaml:"-"` // compose services are named per component
+	Wires  []Wire `yaml:"-"`
+	Data   Data   `yaml:"-"`
 }
 
 // Member is one repo of the workspace. Without compose it runs on the host,
@@ -38,6 +45,22 @@ type Member struct {
 	Path    string            `yaml:"path"` // its main checkout
 	Env     map[string]string `yaml:"env"`  // templated: .Services, .Members
 	Compose *App              `yaml:"compose"`
+	// The component of the repo it runs; empty: the repo's only one, or the
+	// one named after it (Repo, else the member's own name).
+	Component string `yaml:"component"`
+
+	Repo  string `yaml:"-"` // a scenario's repos.yml name
+	URL   string `yaml:"-"` // where repos.yml says it is cloned from
+	Ref   string `yaml:"-"` // a scenario's default binding to a git ref
+	Image string `yaml:"-"` // a scenario's default binding to an image
+}
+
+// Implicit is the name of the component a repo without components: is.
+func (m Member) Implicit(member string) string {
+	if m.Repo != "" {
+		return m.Repo
+	}
+	return member
 }
 
 // App is a member that runs in a container built from its checkout.
@@ -61,13 +84,38 @@ type Step struct {
 // Dir is the workspaces folder of holt's config dir.
 func Dir() string { return filepath.Join(config.Dir(), "workspaces") }
 
-// All reads every workspace file, by name.
-func All() ([]*Workspace, error) {
-	files, err := filepath.Glob(filepath.Join(Dir(), "*.yml"))
+// Files is every workspace file: Dir's, then those of config.yml's
+// workspace_dirs in order (a team repo's, say). A name already found wins,
+// so a file in Dir overrides a shared one of the same name.
+func Files() ([]string, error) {
+	c, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range slices.Concat([]string{Dir()}, c.WorkspaceDirs, c.Scenarios) {
+		files, err := filepath.Glob(filepath.Join(expand(dir, config.Dir()), "*.yml"))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			if name := filepath.Base(f); !seen[name] && name != "repos.yml" {
+				seen[name] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out, nil
+}
+
+// All reads every workspace file, by name.
+func All() ([]*Workspace, error) {
+	files, err := Files()
+	if err != nil {
+		return nil, err
+	}
 	var out []*Workspace
 	for _, f := range files {
 		ws, err := Load(f)
@@ -86,6 +134,9 @@ func Load(file string) (*Workspace, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
+	}
+	if isScenario(data) {
+		return loadScenario(file, data)
 	}
 	var ws Workspace
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -120,7 +171,7 @@ func (ws *Workspace) check() error {
 		if m.Path == "" {
 			return fmt.Errorf("member %s: path is required", name)
 		}
-		m.Path = expand(m.Path)
+		m.Path = expand(m.Path, filepath.Dir(ws.File))
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
 			return fmt.Errorf("member %s: compose.port is required", name)
@@ -157,10 +208,14 @@ func (ws *Workspace) check() error {
 	return nil
 }
 
-func expand(p string) string {
+// expand resolves ~ and a path relative to base, the workspace file's
+// folder, so a workspace file kept in a repo can name its siblings.
+func expand(p, base string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, _ := os.UserHomeDir()
 		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	} else if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
 	}
 	if abs, err := filepath.EvalSymlinks(p); err == nil {
 		return abs
@@ -168,49 +223,50 @@ func expand(p string) string {
 	return p
 }
 
-// For finds the workspace and member whose repo is the one at commonDir.
-// name, from holt.yml's workspace key, picks one when several match, and
-// "none" turns workspaces off. No match returns nil.
-func For(commonDir, name string) (*Workspace, string, error) {
+// For finds the workspace and its members whose repo is the one at
+// commonDir: several when the repo supplies several components. name, from
+// holt.yml's workspace key or holt up <scenario>, picks one workspace when
+// several match, and "none" turns workspaces off. No match returns nil.
+func For(commonDir, name string) (*Workspace, []string, error) {
 	if name == "none" {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	all, err := All()
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	type hit struct {
-		ws     *Workspace
-		member string
-	}
-	var hits []hit
+	var found []*Workspace
+	members := map[*Workspace][]string{}
 	for _, ws := range all {
 		if name != "" && ws.Name != name {
 			continue
 		}
-		for mname, m := range ws.Members {
-			id, err := gitwt.Identify(m.Path)
+		for _, mname := range slices.Sorted(maps.Keys(ws.Members)) {
+			id, err := gitwt.Identify(ws.Members[mname].Path)
 			if err == nil && id.CommonDir == commonDir {
-				hits = append(hits, hit{ws, mname})
+				if members[ws] == nil {
+					found = append(found, ws)
+				}
+				members[ws] = append(members[ws], mname)
 			}
 		}
 	}
 	switch {
-	case len(hits) == 1:
-		return hits[0].ws, hits[0].member, nil
-	case len(hits) == 0 && name != "":
-		return nil, "", fmt.Errorf("workspace %q has no member for this repo (workspaces live in %s)", name, Dir())
-	case len(hits) == 0:
-		return nil, "", nil
+	case len(found) == 1:
+		return found[0], members[found[0]], nil
+	case len(found) == 0 && name != "":
+		return nil, nil, fmt.Errorf("workspace %q has no member for this repo (workspaces live in %s)", name, Dir())
+	case len(found) == 0:
+		return nil, nil, nil
 	}
 	var names []string
-	for _, h := range hits {
-		names = append(names, h.ws.Name+" (member "+h.member+")")
+	for _, ws := range found {
+		names = append(names, ws.Name+" ("+strings.Join(members[ws], ", ")+")")
 	}
-	return nil, "", fmt.Errorf("this repo is in several workspaces: %s; set workspace: <name> in holt.local.yml", strings.Join(names, ", "))
+	return nil, nil, fmt.Errorf("this repo is in several workspaces: %s; name one with workspace: <name> in holt.local.yml, or start an instance already made with holt up --instance <instance>", strings.Join(names, ", "))
 }
 
 // Checkout is where a member runs in the variant on branch: a worktree of its
@@ -234,4 +290,54 @@ func (ws *Workspace) Host(member, variant string) string {
 		return member + "." + ws.Name + ".localhost"
 	}
 	return member + "." + variant + "." + ws.Name + ".localhost"
+}
+
+// Finding is one problem holt ws check found in a workspace file.
+type Finding struct {
+	File, Problem string
+}
+
+var memberRef = regexp.MustCompile(`\.Members\.([A-Za-z0-9_-]+)`)
+
+// Check reads every workspace file and reports, without stopping at the
+// first: files that do not load, member paths that are no git checkout,
+// compose build folders that are missing, and templates that name a
+// member the workspace does not have.
+func Check() ([]Finding, error) {
+	files, err := Files()
+	if err != nil {
+		return nil, err
+	}
+	var out []Finding
+	for _, f := range files {
+		ws, err := Load(f)
+		if err != nil {
+			out = append(out, Finding{f, err.Error()})
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+			m := ws.Members[name]
+			if id, err := gitwt.Identify(m.Path); err != nil || id.Root != m.Path {
+				out = append(out, Finding{f, fmt.Sprintf("member %s: %s is no git checkout", name, m.Path)})
+				continue
+			}
+			envs := []map[string]string{m.Env}
+			if m.Compose != nil {
+				envs = append(envs, m.Compose.Env)
+				if fi, err := os.Stat(filepath.Join(m.Path, m.Compose.Build)); err != nil || !fi.IsDir() {
+					out = append(out, Finding{f, fmt.Sprintf("member %s: compose build folder %s is missing", name, filepath.Join(m.Path, m.Compose.Build))})
+				}
+			}
+			for _, env := range envs {
+				for _, k := range slices.Sorted(maps.Keys(env)) {
+					for _, ref := range memberRef.FindAllStringSubmatch(env[k], -1) {
+						if _, ok := ws.Members[ref[1]]; !ok {
+							out = append(out, Finding{f, fmt.Sprintf("member %s env %s: no member %q", name, k, ref[1])})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }

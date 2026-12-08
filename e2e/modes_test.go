@@ -37,7 +37,7 @@ func TestNativeServicesRunWithoutDocker(t *testing.T) {
 	}
 
 	r.must(main, "down")
-	if listening(pg) || listening(redis) {
+	if stillListening(pg) || stillListening(redis) {
 		t.Fatal("native service still listening after down")
 	}
 	r.must(main, "destroy", "--yes")

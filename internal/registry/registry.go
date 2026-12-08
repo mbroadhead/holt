@@ -6,9 +6,11 @@ package registry
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -63,10 +65,15 @@ type Instance struct {
 	Ports    map[string]int    `json:"ports"`    // "web" and one per service
 	Services map[string]string `json:"services"` // name -> version
 	Preset   string            `json:"preset,omitempty"`
-	SetUp    bool              `json:"set_up"` // after_create hooks have succeeded
+	Env      map[string]string `json:"env,omitempty"` // holt.yml's env templates
+	SetUp    bool              `json:"set_up"`        // after_create hooks have succeeded
 	// Set for a workspace instance.
 	Workspace string            `json:"workspace,omitempty"`
-	Member    string            `json:"member,omitempty"`  // the member this checkout is
+	Label     string            `json:"label,omitempty"`  // the instance's name after "<workspace>-"; "" for the main one
+	Scoped    bool              `json:"scoped,omitempty"` // a scenario's: compose services named per component
+	Sealed    bool              `json:"sealed,omitempty"` // a scenario's network: sealed
+	Wires     []Wire            `json:"wires,omitempty"`
+	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
@@ -80,9 +87,28 @@ type Instance struct {
 }
 
 type Member struct {
-	Checkout string            `json:"checkout"`
-	AppPort  int               `json:"app_port,omitempty"` // container port, for a member run by compose
-	Env      map[string]string `json:"env,omitempty"`      // templates from the workspace file
+	Checkout    string            `json:"checkout"`
+	Pinned      bool              `json:"pinned,omitempty"`       // set by holt bind; never moved to another checkout by itself
+	AppPort     int               `json:"app_port,omitempty"`     // container port, for a member run by compose
+	Env         map[string]string `json:"env,omitempty"`          // templates from the workspace file
+	Preset      string            `json:"preset,omitempty"`       // its checkout's preset; "none" for none
+	ManifestEnv map[string]string `json:"manifest_env,omitempty"` // its holt.yml's env templates
+	Component   string            `json:"component,omitempty"`    // the component of its repo it runs
+	Owned       bool              `json:"owned,omitempty"`        // Checkout is a worktree holt made for a ref binding
+	Ref         string            `json:"ref,omitempty"`          // the git ref an owned worktree checks out
+	Image       string            `json:"image,omitempty"`        // runs this prebuilt image; nothing on disk
+}
+
+// Wire is one input of a component fed by another's output, as recorded at
+// holt up: enough to give the consumer the right address wherever it runs.
+type Wire struct {
+	Consumer string `json:"consumer"`
+	Need     string `json:"need"` // the consumer's env var
+	Provider string `json:"provider"`
+	Output   string `json:"output"`
+	Kind     string `json:"kind"`              // http, sftp, tcp, ...: the address's scheme
+	Service  string `json:"service,omitempty"` // the provider's compose service (<component>--<service>); "" for a host process or compose app
+	Port     int    `json:"port,omitempty"`    // its container port; 0 for a host process
 }
 
 // Proc is a host process started with an instance's env. gc counts an
@@ -115,10 +141,33 @@ func StateDir() string {
 		return d
 	}
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "holt")
+		return filepath.Join(d, DirName())
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "holt")
+	return filepath.Join(home, ".local", "state", DirName())
+}
+
+// Setup is $HOLT_SETUP: a named setup beside the default one, with its own
+// state and config dirs, Docker names and checkout env files. "" is the default.
+func Setup() string { return os.Getenv("HOLT_SETUP") }
+
+var setupName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// CheckSetup: a setup's name goes into dir and Docker project names, whose
+// "_" separates it from the instance's.
+func CheckSetup(name string) error {
+	if name != "" && !setupName.MatchString(name) {
+		return fmt.Errorf("setup %q: use lowercase letters, digits and -", name)
+	}
+	return nil
+}
+
+// DirName names a setup's dirs: holt, or holt-<setup>.
+func DirName() string {
+	if s := Setup(); s != "" {
+		return "holt-" + s
+	}
+	return "holt"
 }
 
 // InstanceDir holds an instance's generated files (compose.yml and later data and logs).
