@@ -6,9 +6,11 @@ package registry
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -139,10 +141,33 @@ func StateDir() string {
 		return d
 	}
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "holt")
+		return filepath.Join(d, DirName())
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "holt")
+	return filepath.Join(home, ".local", "state", DirName())
+}
+
+// Setup is $HOLT_SETUP: a named setup beside the default one, with its own
+// state and config dirs, Docker names and checkout env files. "" is the default.
+func Setup() string { return os.Getenv("HOLT_SETUP") }
+
+var setupName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// CheckSetup: a setup's name goes into dir and Docker project names, whose
+// "_" separates it from the instance's.
+func CheckSetup(name string) error {
+	if name != "" && !setupName.MatchString(name) {
+		return fmt.Errorf("setup %q: use lowercase letters, digits and -", name)
+	}
+	return nil
+}
+
+// DirName names a setup's dirs: holt, or holt-<setup>.
+func DirName() string {
+	if s := Setup(); s != "" {
+		return "holt-" + s
+	}
+	return "holt"
 }
 
 // InstanceDir holds an instance's generated files (compose.yml and later data and logs).

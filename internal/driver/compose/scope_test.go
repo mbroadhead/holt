@@ -101,3 +101,17 @@ func TestSealedPolicyAliasesAndRelays(t *testing.T) {
 		t.Fatalf("web networks %v", web)
 	}
 }
+
+func TestNamedSetupProjectsNeverCollide(t *testing.T) {
+	inst := &registry.Instance{Name: "ci-myapp"}
+	if got := Project(inst); got != "holt-ci-myapp" {
+		t.Fatalf("default: %s", got)
+	}
+	t.Setenv("HOLT_SETUP", "ci")
+	if got := Project(&registry.Instance{Name: "myapp"}); got != "holt_ci_myapp" {
+		t.Fatalf("setup ci: %s", got)
+	}
+	if registry.CheckSetup("ci") != nil || registry.CheckSetup("a_b") == nil || registry.CheckSetup("CI") == nil {
+		t.Fatal("CheckSetup")
+	}
+}

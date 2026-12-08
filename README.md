@@ -122,8 +122,17 @@ State lives in `~/.local/state/holt` (`$HOLT_STATE_DIR` overrides it).
 
 `HOLT_ROUTER=off` turns routing off: holt starts no router and adds no routes,
 `HOLT_HOST` is `localhost`, and `holt open` opens `http://localhost:<port>`.
-For a setup with its own `HOLT_STATE_DIR` beside your usual one: only one
-router can hold port 80 and localhost:2019.
+
+### Named setups
+
+`HOLT_SETUP=<name>` (or `--setup <name>`) runs a second holt beside your usual
+one, for tests, a dev build of holt, CI or agents: its own state
+(`~/.local/state/holt-<name>`) and config (`~/.config/holt-<name>`), Docker
+projects named `holt_<name>_<instance>`, and env files in a checkout's
+`.holt-<name>/`, so shells there still load your `.holt/env`. A setup starts
+no router, since yours holds port 80 and localhost:2019; `HOLT_ROUTER=on`
+routes it when no other router runs. `HOLT_STATE_DIR` and `HOLT_CONFIG_DIR`
+still override its dirs. Names are lowercase letters, digits and `-`.
 
 ## Workspaces
 

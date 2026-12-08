@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/mbroadhead/holt/internal/registry"
 )
 
 type Config struct {
@@ -28,16 +30,17 @@ type Config struct {
 	} `yaml:"gc"`
 }
 
-// Dir is $HOLT_CONFIG_DIR, else $XDG_CONFIG_HOME/holt, else ~/.config/holt.
+// Dir is $HOLT_CONFIG_DIR, else $XDG_CONFIG_HOME/holt, else ~/.config/holt;
+// holt-<setup> in place of holt for a named setup.
 func Dir() string {
 	if d := os.Getenv("HOLT_CONFIG_DIR"); d != "" {
 		return d
 	}
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
-		return filepath.Join(d, "holt")
+		return filepath.Join(d, registry.DirName())
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "holt")
+	return filepath.Join(home, ".config", registry.DirName())
 }
 
 // Load reads config.yml; a missing file is the defaults. Unknown keys are rejected.

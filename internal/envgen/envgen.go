@@ -182,7 +182,7 @@ func render(owner string, env map[string]string, drop []string, v catalog.Vars) 
 // shells see. A .gitignore of "*" keeps the directory out of git without
 // touching the repo's own files.
 func Write(root, instance string, vars []Var, own bool) error {
-	dir := filepath.Join(root, ".holt")
+	dir := dotDir(root)
 	if err := os.MkdirAll(filepath.Join(dir, "instances"), 0o755); err != nil {
 		return err
 	}
@@ -201,15 +201,24 @@ func Write(root, instance string, vars []Var, own bool) error {
 	return Focus(root, instance)
 }
 
+// dotDir is the checkout's .holt, or .holt-<setup> for a named setup, so a
+// setup's env never takes the place of the one the checkout's shells load.
+func dotDir(root string) string {
+	if s := registry.Setup(); s != "" {
+		return filepath.Join(root, ".holt-"+s)
+	}
+	return filepath.Join(root, ".holt")
+}
+
 // InstanceFile is where Write puts an instance's env in a checkout.
 func InstanceFile(root, instance string) string {
-	return filepath.Join(root, ".holt", "instances", instance+".env")
+	return filepath.Join(dotDir(root), "instances", instance+".env")
 }
 
 // Focused is the instance <root>/.holt/env points at; "" when it is missing
 // or a plain file, as holt before per-instance files wrote it.
 func Focused(root string) string {
-	target, err := os.Readlink(filepath.Join(root, ".holt", "env"))
+	target, err := os.Readlink(filepath.Join(dotDir(root), "env"))
 	if err != nil {
 		return ""
 	}
@@ -225,7 +234,7 @@ func Focus(root, instance string) error {
 	if _, err := os.Stat(InstanceFile(root, instance)); err != nil {
 		return fmt.Errorf("%s has no env for %s: run holt up for it first", root, instance)
 	}
-	link := filepath.Join(root, ".holt", "env")
+	link := filepath.Join(dotDir(root), "env")
 	tmp := link + ".tmp"
 	os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("instances", instance+".env"), tmp); err != nil {
@@ -241,9 +250,9 @@ func Unwrite(root, instance string) error {
 	if err := os.Remove(InstanceFile(root, instance)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	rest, _ := filepath.Glob(filepath.Join(root, ".holt", "instances", "*.env"))
+	rest, _ := filepath.Glob(filepath.Join(dotDir(root), "instances", "*.env"))
 	if len(rest) == 0 {
-		return os.RemoveAll(filepath.Join(root, ".holt"))
+		return os.RemoveAll(dotDir(root))
 	}
 	if cur := Focused(root); cur == "" || cur == instance {
 		slices.Sort(rest)

@@ -6,14 +6,15 @@
 #   e2e/manual/sealed-scenario.sh clean    tear it down
 #
 # Needs go, git, docker with compose, python3. Pulls alpine:latest.
-# Everything lives under $SANDBOX (default: a fixed dir in /tmp), with
-# its own HOLT_STATE_DIR and HOLT_CONFIG_DIR, and HOLT_ROUTER=off: no other
+# It runs as the named setup sealed-scenario, with its state and config dirs
+# under $SANDBOX (default: a fixed dir in /tmp): its Docker names, checkout
+# env files and dirs are its own, and a setup starts no router, so no other
 # holt instance, and no router, is touched.
 set -eu
 
 SANDBOX=${SANDBOX:-/tmp/holt-sealed-scenario}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-export HOLT_STATE_DIR="$SANDBOX/state" HOLT_CONFIG_DIR="$SANDBOX/config" HOLT_ROUTER=off
+export HOLT_SETUP=sealed-scenario HOLT_STATE_DIR="$SANDBOX/state" HOLT_CONFIG_DIR="$SANDBOX/config"
 export PATH="$SANDBOX/bin:$PATH"
 
 if [ "${1:-}" = clean ]; then
@@ -100,7 +101,8 @@ check() { # name, container, url, want ("" = must not connect)
 	fi
 }
 failed=0
-shop=holt-market-shop--www-1 files=holt-market-files--www-1 other=holt-market-files--other-1
+p=holt_sealed-scenario_market
+shop=$p-shop--www-1 files=$p-files--www-1 other=$p-files--other-1
 echo
 echo "== shop's wired env:"; docker exec $shop env | grep _URL
 check "shop reaches files.http through its wire"  $shop  '$FILES_URL'        files-www

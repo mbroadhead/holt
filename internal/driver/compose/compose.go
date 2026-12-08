@@ -28,7 +28,12 @@ type Driver struct{}
 func (Driver) Name() string { return "compose" }
 
 // Project is the Compose project name for an instance.
-func Project(inst *registry.Instance) string { return "holt-" + inst.Name }
+func Project(inst *registry.Instance) string {
+	if s := registry.Setup(); s != "" {
+		return "holt_" + s + "_" + inst.Name // "_" is in no setup or instance name, so no two collide
+	}
+	return "holt-" + inst.Name
+}
 
 func file(inst *registry.Instance) string {
 	return filepath.Join(registry.InstanceDir(inst.Name), "compose.yml")

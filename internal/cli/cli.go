@@ -71,6 +71,14 @@ func Root() *cobra.Command {
 
 	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
 	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")
+	var setup string
+	root.PersistentFlags().StringVar(&setup, "setup", "", "use this named setup (as HOLT_SETUP does): its own state, config, Docker names, and no router")
+	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		if setup != "" {
+			os.Setenv("HOLT_SETUP", setup) // and to what holt starts: hooks, processes, holt itself
+		}
+		return registry.CheckSetup(registry.Setup())
+	}
 
 	var from, label string
 	var upRun bool

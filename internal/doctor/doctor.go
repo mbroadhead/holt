@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/driver/native"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -47,7 +48,7 @@ func Run(ctx context.Context, dir string) []Check {
 				"install Docker Engine with the Compose v2 plugin (docker compose): https://docs.docker.com/engine/install/")),
 	}
 	if router.Off() {
-		checks = append(checks, Check{"router", OK, "off (HOLT_ROUTER=off): apps answer on localhost:<port>", ""})
+		checks = append(checks, Check{"router", OK, "off (HOLT_ROUTER=off, or a named setup): apps answer on localhost:<port>", ""})
 	} else {
 		checks = append(checks,
 			tool("caddy", "caddy", []string{"version"}, byOS("mise use -g caddy, or brew install caddy",
@@ -57,8 +58,12 @@ func Run(ctx context.Context, dir string) []Check {
 			localhostDNS(ctx),
 		)
 	}
+	if s := registry.Setup(); s != "" {
+		checks = append(checks, Check{"setup", OK, fmt.Sprintf("%s: state in %s, config in %s", s, registry.StateDir(), config.Dir()), ""})
+	}
 	checks = append(checks, stale()...)
-	if c, ok := envLoaded(ctx, dir); ok {
+	// A named setup's env is not for the checkout's shells: they load .holt/env.
+	if c, ok := envLoaded(ctx, dir); ok && registry.Setup() == "" {
 		checks = append(checks, c)
 	}
 	return append(checks, nativeTools(dir)...)

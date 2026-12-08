@@ -15,9 +15,14 @@ import (
 // ErrDown means the router is not running.
 var ErrDown = errors.New("router is not running: run holt router up")
 
-// Off: HOLT_ROUTER=off, so holt neither starts a router nor routes through
-// one, and apps are reached at localhost:<port>.
-func Off() bool { return os.Getenv("HOLT_ROUTER") == "off" }
+// Off: HOLT_ROUTER=off, or a named setup without HOLT_ROUTER=on, so holt
+// neither starts a router nor routes through one, and apps are reached at
+// localhost:<port>. A setup is off by default: the default setup's router
+// holds port 80 and localhost:2019.
+func Off() bool {
+	v := os.Getenv("HOLT_ROUTER")
+	return v == "off" || registry.Setup() != "" && v != "on"
+}
 
 // ErrForeign means the running router serves another state dir's routes.
 var ErrForeign = errors.New("router serves another state dir")
