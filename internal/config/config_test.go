@@ -40,12 +40,13 @@ func TestDurationAndIdle(t *testing.T) {
 func TestWorktreePath(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	for tmpl, want := range map[string]string{
-		"":                     "/src/pbx-feat-x",
-		"../{branch}":          "/src/feat-x",
+		"":                     "/src/pbx/checkouts/pbx-feat-x",
+		"../{main}/{branch}":   "/src/pbx/checkouts/pbx/feat-x",
+		"../{branch}":          "/src/pbx/checkouts/feat-x",
 		"~/wt/{main}/{branch}": filepath.Join(home, "wt/pbx/feat-x"),
 		"/wt/{main}/{branch}":  "/wt/pbx/feat-x",
 	} {
-		if got := (Config{Worktrees: tmpl}).WorktreePath("/src/pbx", "feat-x"); got != want {
+		if got := (Config{Worktrees: tmpl}).WorktreePath("/src/pbx/checkouts/main", "pbx", "feat-x"); got != want {
 			t.Errorf("%q: %s, want %s", tmpl, got, want)
 		}
 	}

@@ -493,7 +493,7 @@ func Root() *cobra.Command {
 			return nil
 		},
 	}
-	wtNew.Flags().StringVar(&wtPath, "path", "", "where to check it out (default: config.yml's worktrees, else <main>-<branch> beside the main checkout)")
+	wtNew.Flags().StringVar(&wtPath, "path", "", "where to check it out (default: config.yml's worktrees, else <project>-<branch> beside the main checkout)")
 	wtNew.Flags().StringVar(&wtBase, "base", "", "where a new branch starts (default: this checkout's HEAD)")
 	wt.AddCommand(wtNew)
 

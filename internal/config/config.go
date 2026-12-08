@@ -26,8 +26,8 @@ type Config struct {
 	// a team repo's; read as workspace_dirs are.
 	Scenarios []string `yaml:"scenarios"`
 	// Worktrees is where holt wt new checks a branch out: a path relative to
-	// the main checkout, ~/..., or absolute; {main} is the main checkout's
-	// folder name, {branch} the branch's slug. Default ../{main}-{branch}.
+	// the main checkout, ~/..., or absolute; {main} is the project's name,
+	// {branch} the branch's slug. Default ../{main}-{branch}.
 	Worktrees string `yaml:"worktrees"`
 	GC        struct {
 		Idle string `yaml:"idle"` // stop instances idle longer than this; default 12h
@@ -66,14 +66,14 @@ func Load() (Config, error) {
 	return c, nil
 }
 
-// WorktreePath is the worktrees template filled in for a main checkout and
-// a branch slug.
-func (c Config) WorktreePath(main, branch string) string {
+// WorktreePath is the worktrees template filled in for a main checkout, its
+// project's name and a branch slug.
+func (c Config) WorktreePath(main, project, branch string) string {
 	t := c.Worktrees
 	if t == "" {
 		t = "../{main}-{branch}"
 	}
-	p := strings.NewReplacer("{main}", filepath.Base(main), "{branch}", branch).Replace(t)
+	p := strings.NewReplacer("{main}", project, "{branch}", branch).Replace(t)
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, _ := os.UserHomeDir()
 		return filepath.Join(home, p[1:])

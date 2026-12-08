@@ -55,7 +55,7 @@ holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
 holt docs        # this guide and a command reference from the binary, in the browser
-holt wt new feat/x   # worktree at config.yml's worktrees (default <main>-feat-x beside the main checkout), linked files, holt up
+holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-feat-x beside the main checkout), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
                      # (a workspace instance other members' worktrees still use stays up)
@@ -81,11 +81,11 @@ gc:
 ```
 
 `worktrees:` in the same file is where `holt wt new` checks a branch out:
-relative to the main checkout, `~/...`, or absolute. `{main}` is the main
-checkout's folder name, `{branch}` the branch's slug; `--path` overrides it.
+relative to the main checkout, `~/...`, or absolute. `{main}` is the project's
+name (below), `{branch}` the branch's slug; `--path` overrides it.
 
 ```yaml
-worktrees: ../{main}-{branch}     # default: src/pbx-feat-x
+worktrees: ../{main}-{branch}     # default: src/pbx-feat-x beside src/pbx
 worktrees: ../{branch}            # pbx/checkouts/main -> pbx/checkouts/feat-x
 worktrees: ~/wt/{main}/{branch}   # ghq: keep worktrees out of the ghq root
 ```
