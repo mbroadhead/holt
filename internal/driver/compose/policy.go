@@ -100,7 +100,11 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		if nw.Links == nil {
 			nets = append(nets, internal("mesh"))
 		}
-		aliased := map[string]bool{} // link networks to another container of c's component
+		aliased := map[string]bool{} // networks where c answers to its name in its component's compose files
+		if nw.Alias[c] != "" {
+			// Its own ingress network, so it reaches itself by that name even with no sibling.
+			aliased["ingress-"+c] = true
+		}
 		for _, l := range links {
 			if l[0] == c || l[1] == c {
 				nets = append(nets, internal(linkNet(l)))

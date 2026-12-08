@@ -84,6 +84,9 @@ func TestSealedPolicyAliasesAndRelays(t *testing.T) {
 	if a := sftp["link-files--db--files--sftp"]; a == nil || a.(map[string]any)["aliases"].([]string)[0] != "sftp" {
 		t.Fatalf("alias in the component:\n%s", out)
 	}
+	if a := sftp["ingress-files--sftp"]; a == nil || a.(map[string]any)["aliases"].([]string)[0] != "sftp" {
+		t.Fatalf("no alias on its own network, so it cannot reach itself by name:\n%s", out)
+	}
 	if a := sftp["link-files--sftp--web"]; a != nil {
 		t.Fatalf("alias outside the component:\n%s", out)
 	}
