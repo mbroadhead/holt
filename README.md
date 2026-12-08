@@ -90,6 +90,10 @@ worktrees: ../{branch}            # pbx/checkouts/main -> pbx/checkouts/feat-x
 worktrees: ~/wt/{main}/{branch}   # ghq: keep worktrees out of the ghq root
 ```
 
+A project's default name is its main checkout's folder name, skipping up past
+`main`, `master`, `checkouts` and `worktrees`: `pbx/checkouts/main` is project
+`pbx`. `project:` in `holt.yml` sets it outright.
+
 A YAML file in `~/.config/holt/services/` or `~/.config/holt/presets/` (same
 format as `catalog/`, `name:` matching the file name) shadows the built-in of
 that name or adds a new one, for every project on the machine. An executable

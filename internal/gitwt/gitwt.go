@@ -44,9 +44,21 @@ func Identify(dir string) (Identity, error) {
 	}, nil
 }
 
-// DefaultProject is the main checkout's directory name, the same from every worktree.
+// layoutDirs are folder names that say where a checkout sits, not which
+// repo it is: in <repo>/checkouts/main the project is <repo>.
+var layoutDirs = map[string]bool{"main": true, "master": true, "checkouts": true, "worktrees": true}
+
+// DefaultProject is the main checkout's directory name, the same from every
+// worktree, skipping up past layout folders such as checkouts/main.
 func (id Identity) DefaultProject() string {
-	return Slug(filepath.Base(filepath.Dir(id.CommonDir)))
+	return projectName(filepath.Dir(id.CommonDir))
+}
+
+func projectName(dir string) string {
+	for layoutDirs[filepath.Base(dir)] && filepath.Dir(dir) != dir {
+		dir = filepath.Dir(dir)
+	}
+	return Slug(filepath.Base(dir))
 }
 
 // Instance is <project> for the main checkout and <project>-<branch> for others.
