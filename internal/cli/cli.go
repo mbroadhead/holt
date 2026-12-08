@@ -667,6 +667,29 @@ func Root() *cobra.Command {
 			return nil
 		},
 	})
+	ws.AddCommand(&cobra.Command{
+		Use:   "check",
+		Short: "Check every workspace file: it loads, members are checkouts, templates name real members",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			files, err := workspace.Files()
+			if err != nil {
+				return err
+			}
+			found, err := workspace.Check()
+			if err != nil {
+				return err
+			}
+			for _, f := range found {
+				fmt.Printf("%s: %s\n", f.File, f.Problem)
+			}
+			if len(found) > 0 {
+				return fmt.Errorf("%d problem(s) in %d workspace file(s)", len(found), len(files))
+			}
+			fmt.Printf("%d workspace file(s) ok\n", len(files))
+			return nil
+		},
+	})
 	root.AddCommand(ws)
 
 	var doctorJSON bool

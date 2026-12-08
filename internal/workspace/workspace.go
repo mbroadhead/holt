@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,13 +63,38 @@ type Step struct {
 // Dir is the workspaces folder of holt's config dir.
 func Dir() string { return filepath.Join(config.Dir(), "workspaces") }
 
-// All reads every workspace file, by name.
-func All() ([]*Workspace, error) {
-	files, err := filepath.Glob(filepath.Join(Dir(), "*.yml"))
+// Files is every workspace file: Dir's, then those of config.yml's
+// workspace_dirs in order (a team repo's, say). A name already found wins,
+// so a file in Dir overrides a shared one of the same name.
+func Files() ([]string, error) {
+	c, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range append([]string{Dir()}, c.WorkspaceDirs...) {
+		files, err := filepath.Glob(filepath.Join(expand(dir, config.Dir()), "*.yml"))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			if name := filepath.Base(f); !seen[name] {
+				seen[name] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out, nil
+}
+
+// All reads every workspace file, by name.
+func All() ([]*Workspace, error) {
+	files, err := Files()
+	if err != nil {
+		return nil, err
+	}
 	var out []*Workspace
 	for _, f := range files {
 		ws, err := Load(f)
@@ -120,7 +147,7 @@ func (ws *Workspace) check() error {
 		if m.Path == "" {
 			return fmt.Errorf("member %s: path is required", name)
 		}
-		m.Path = expand(m.Path)
+		m.Path = expand(m.Path, filepath.Dir(ws.File))
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
 			return fmt.Errorf("member %s: compose.port is required", name)
@@ -157,10 +184,14 @@ func (ws *Workspace) check() error {
 	return nil
 }
 
-func expand(p string) string {
+// expand resolves ~ and a path relative to base, the workspace file's
+// folder, so a workspace file kept in a repo can name its siblings.
+func expand(p, base string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, _ := os.UserHomeDir()
 		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	} else if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
 	}
 	if abs, err := filepath.EvalSymlinks(p); err == nil {
 		return abs
@@ -234,4 +265,54 @@ func (ws *Workspace) Host(member, variant string) string {
 		return member + "." + ws.Name + ".localhost"
 	}
 	return member + "." + variant + "." + ws.Name + ".localhost"
+}
+
+// Finding is one problem holt ws check found in a workspace file.
+type Finding struct {
+	File, Problem string
+}
+
+var memberRef = regexp.MustCompile(`\.Members\.([A-Za-z0-9_-]+)`)
+
+// Check reads every workspace file and reports, without stopping at the
+// first: files that do not load, member paths that are no git checkout,
+// compose build folders that are missing, and templates that name a
+// member the workspace does not have.
+func Check() ([]Finding, error) {
+	files, err := Files()
+	if err != nil {
+		return nil, err
+	}
+	var out []Finding
+	for _, f := range files {
+		ws, err := Load(f)
+		if err != nil {
+			out = append(out, Finding{f, err.Error()})
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+			m := ws.Members[name]
+			if id, err := gitwt.Identify(m.Path); err != nil || id.Root != m.Path {
+				out = append(out, Finding{f, fmt.Sprintf("member %s: %s is no git checkout", name, m.Path)})
+				continue
+			}
+			envs := []map[string]string{m.Env}
+			if m.Compose != nil {
+				envs = append(envs, m.Compose.Env)
+				if fi, err := os.Stat(filepath.Join(m.Path, m.Compose.Build)); err != nil || !fi.IsDir() {
+					out = append(out, Finding{f, fmt.Sprintf("member %s: compose build folder %s is missing", name, filepath.Join(m.Path, m.Compose.Build))})
+				}
+			}
+			for _, env := range envs {
+				for _, k := range slices.Sorted(maps.Keys(env)) {
+					for _, ref := range memberRef.FindAllStringSubmatch(env[k], -1) {
+						if _, ok := ws.Members[ref[1]]; !ok {
+							out = append(out, Finding{f, fmt.Sprintf("member %s env %s: no member %q", name, k, ref[1])})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }

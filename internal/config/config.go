@@ -17,7 +17,10 @@ import (
 )
 
 type Config struct {
-	GC struct {
+	// More folders of workspace files, such as a team repo's; ~ and paths
+	// relative to the config dir work.
+	WorkspaceDirs []string `yaml:"workspace_dirs"`
+	GC            struct {
 		Idle string `yaml:"idle"` // stop instances idle longer than this; default 12h
 	} `yaml:"gc"`
 }
