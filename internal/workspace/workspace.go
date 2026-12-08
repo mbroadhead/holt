@@ -266,7 +266,7 @@ func For(commonDir, name string) (*Workspace, []string, error) {
 	for _, ws := range found {
 		names = append(names, ws.Name+" ("+strings.Join(members[ws], ", ")+")")
 	}
-	return nil, nil, fmt.Errorf("this repo is in several workspaces: %s; name one (holt up <name>[/<label>], or workspace: <name> in holt.local.yml)", strings.Join(names, ", "))
+	return nil, nil, fmt.Errorf("this repo is in several workspaces: %s; name one with workspace: <name> in holt.local.yml, or start an instance already made with holt up --instance <instance>", strings.Join(names, ", "))
 }
 
 // Checkout is where a member runs in the variant on branch: a worktree of its
