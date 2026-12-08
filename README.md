@@ -55,7 +55,7 @@ holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
 holt docs        # this guide and a command reference from the binary, in the browser
-holt wt new feat/x   # worktree beside the main checkout (<main>-feat-x), linked files, holt up
+holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-feat-x beside the main checkout), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
                      # (a workspace instance other members' worktrees still use stays up)
@@ -79,6 +79,20 @@ Set the threshold in `~/.config/holt/config.yml`:
 gc:
   idle: 12h   # or 90m, 2d
 ```
+
+`worktrees:` in the same file is where `holt wt new` checks a branch out:
+relative to the main checkout, `~/...`, or absolute. `{main}` is the project's
+name (below), `{branch}` the branch's slug; `--path` overrides it.
+
+```yaml
+worktrees: ../{main}-{branch}     # default: src/pbx-feat-x beside src/pbx
+worktrees: ../{branch}            # pbx/checkouts/main -> pbx/checkouts/feat-x
+worktrees: ~/wt/{main}/{branch}   # ghq: keep worktrees out of the ghq root
+```
+
+A project's default name is its main checkout's folder name, skipping up past
+`main`, `master`, `checkouts` and `worktrees`: `pbx/checkouts/main` is project
+`pbx`. `project:` in `holt.yml` sets it outright.
 
 A YAML file in `~/.config/holt/services/` or `~/.config/holt/presets/` (same
 format as `catalog/`, `name:` matching the file name) shadows the built-in of

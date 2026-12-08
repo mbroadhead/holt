@@ -1469,7 +1469,8 @@ func setState(name, state string) error {
 }
 
 // WorktreeNew adds a worktree for branch and brings its instance up. path
-// defaults to a sibling of the main checkout: <main>-<branch slug>. base is
+// defaults to config.yml's worktrees template, <project>-<branch slug> beside
+// the main checkout unless set. base is
 // where a new branch starts (default: the current checkout's HEAD).
 func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base string) (string, *registry.Instance, error) {
 	id, err := gitwt.Identify(dir)
@@ -1481,7 +1482,19 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 		if main == "" {
 			return "", nil, errors.New("a bare repo has no main checkout to put the worktree beside: pass --path")
 		}
-		path = main + "-" + gitwt.Slug(branch)
+		cfg, err := config.Load()
+		if err != nil {
+			return "", nil, err
+		}
+		m, err := manifest.Load(main)
+		if err != nil {
+			return "", nil, err
+		}
+		project := gitwt.Slug(m.Project)
+		if project == "" {
+			project = id.DefaultProject()
+		}
+		path = cfg.WorktreePath(main, project, gitwt.Slug(branch))
 	}
 	if path, err = filepath.Abs(path); err != nil {
 		return "", nil, err
