@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -135,6 +136,8 @@ type ServiceOpts struct {
 	Driver string `yaml:"driver"`
 }
 
+var warned sync.Map // roots already warned of a tracked holt.local.yml, once per run
+
 // Load reads holt.yml then holt.local.yml from root; the local file wins per key.
 // Neither file is required.
 func Load(root string) (Manifest, error) {
@@ -149,7 +152,12 @@ func Load(root string) (Manifest, error) {
 			continue
 		}
 		if name == "holt.local.yml" {
-			_ = gitwt.Exclude(root, name) // best effort: it may hold secrets; outside git there is nothing to do
+			// Best effort: outside git there is nothing to do. It may hold secrets.
+			if err := gitwt.Exclude(root, name); errors.Is(err, gitwt.ErrTracked) {
+				if _, seen := warned.LoadOrStore(root, true); !seen {
+					fmt.Fprintf(os.Stderr, "holt: warning: %s is tracked by git, so it is committed with any secret in it: run git rm --cached holt.local.yml, commit, and rotate any secret it ever held\n", filepath.Join(root, name))
+				}
+			}
 		}
 		if part.Project != "" {
 			m.Project = part.Project

@@ -1,6 +1,7 @@
 package gitwt
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +83,20 @@ func TestExclude(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "holt.local.yml"), nil, 0o644)
 	if out, _ := exec.Command("git", "-C", dir, "status", "--porcelain").Output(); strings.Contains(string(out), "holt.local.yml") {
 		t.Fatal("git still sees holt.local.yml")
+	}
+
+	// A tracked one: ErrTracked, and the exclude is still there for after git rm --cached.
+	tracked := t.TempDir()
+	exec.Command("git", "-C", tracked, "init", "-q").Run()
+	os.WriteFile(filepath.Join(tracked, "holt.local.yml"), nil, 0o644)
+	exec.Command("git", "-C", tracked, "add", "holt.local.yml").Run()
+	for range 2 {
+		if err := Exclude(tracked, "holt.local.yml"); !errors.Is(err, ErrTracked) {
+			t.Fatalf("tracked: %v", err)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(tracked, ".git", "info", "exclude")); !strings.Contains(string(data), "\nholt.local.yml\n") {
+		t.Fatal("no exclude for a tracked file")
 	}
 
 	// Already ignored by .gitignore: exclude is left alone.

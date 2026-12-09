@@ -390,7 +390,9 @@ from, and optionally an age store that keeps a copy. It never holds a value;
 only `holt.local.yml` may, as a local override. The first time holt reads a
 `holt.local.yml`, it adds the file to the repo's `.git/info/exclude` (shared by
 every worktree, never committed) unless git already ignores it, so a value put
-there is not committed by accident. A file git already tracks stays tracked.
+there is not committed by accident. A file git already tracks stays tracked,
+and holt warns about it: `git rm --cached holt.local.yml`, commit, and rotate
+any secret it held.
 
 ```yaml
 secrets:

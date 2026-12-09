@@ -121,10 +121,26 @@ func btoi(b bool) int {
 // Repair relinks a moved main checkout and its worktrees.
 func Repair(dir string) error { return gitLoud(dir, "worktree", "repair") }
 
+// ErrTracked says git already tracks the file Exclude was asked to keep out:
+// an exclude cannot untrack it, so it is committed with every change.
+var ErrTracked = errors.New("tracked by git")
+
 // Exclude adds pattern to the repo's .git/info/exclude, shared by every
 // worktree and never committed, unless git already ignores it there or
-// elsewhere (.gitignore, a global excludes file).
+// elsewhere (.gitignore, a global excludes file). ErrTracked when dir holds
+// a tracked file of that name; the exclude is still written, for after it
+// is untracked.
 func Exclude(dir, pattern string) error {
+	if err := exclude(dir, pattern); err != nil {
+		return err
+	}
+	if out, err := git(dir, "ls-files", "--", pattern); err == nil && out != "" {
+		return ErrTracked
+	}
+	return nil
+}
+
+func exclude(dir, pattern string) error {
 	common, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
