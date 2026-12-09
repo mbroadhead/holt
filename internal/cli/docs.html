@@ -312,6 +312,7 @@ worktrees: ../{branch}
 
 clones: ~/ghq/{host}/{owner}/{repo}     <span class="c"># ghq's layout, so ghq list still sees them</span>
 worktrees: ~/worktrees/{host}/{owner}/{repo}/{branch}   <span class="c"># gwq's layout</span></code></pre>
+  <p>In a bare repo, such as <code>ghq get --clean-bare</code>'s <code>repo/.git</code>, the main checkout is the worktree on the repo's default branch (<code>repo/main</code>), and with no <code>worktrees</code> set, new worktrees go beside it (<code>repo/feat-x</code>).</p>
   <p>Plain <code>git worktree add</code> works too: <code>holt up</code> in it creates the instance. A new worktree starts from the project's <a href="#snapshots">snapshot</a> when there is one, or from a copy of the main checkout's Postgres databases with <code>seed: { strategy: clone }</code>, else empty.</p>
 </section>
 

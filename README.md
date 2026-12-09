@@ -93,6 +93,10 @@ worktrees: ~/wt/{main}/{branch}   # ghq: keep worktrees out of the ghq root
 worktrees: ~/worktrees/{host}/{owner}/{repo}/{branch}   # gwq's layout
 ```
 
+In a bare repo, such as `ghq get --clean-bare`'s `repo/.git`, the main
+checkout is the worktree on the repo's default branch (`repo/main`), and with
+no `worktrees:` set, new worktrees go beside it (`repo/feat-x`).
+
 `clones:` is where `holt clone <url>` puts a repo: `~/...` or absolute, with
 `{host}`, `{owner}` (GitLab subgroups included) and `{repo}` from the URL. It
 has no default; `--path` overrides it.
