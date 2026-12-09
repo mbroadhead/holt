@@ -47,9 +47,9 @@ func Origin(dir string) string {
 	return url
 }
 
-// Clone runs git clone, its progress on the terminal.
+// Clone runs git clone, its output on stderr.
 func Clone(remote, path string) error {
 	cmd := exec.Command("git", "clone", remote, path)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // stdout is holt clone's path alone
 	return cmd.Run()
 }

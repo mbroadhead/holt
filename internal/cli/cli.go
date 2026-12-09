@@ -502,7 +502,8 @@ func Root() *cobra.Command {
 			if err := gitwt.Clone(args[0], path); err != nil {
 				return err
 			}
-			fmt.Println(path)
+			fmt.Println(path) // alone on stdout, so cd "$(holt clone <url>)" works
+			fmt.Fprintf(os.Stderr, "next: cd %s && holt up\n", path)
 			return nil
 		},
 	}
