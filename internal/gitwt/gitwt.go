@@ -14,7 +14,9 @@ type Identity struct {
 	Root      string // top level of this checkout
 	CommonDir string // the .git dir every worktree of the repo shares
 	Main      bool   // the main checkout, not a linked worktree
+	Bare      bool   // the repo is bare, as in ghq --clean-bare's repo/.git
 	Branch    string
+	mainRoot  string
 }
 
 // Identify reads the checkout that contains dir.
@@ -36,11 +38,15 @@ func Identify(dir string) (Identity, error) {
 	}
 	root, _ = filepath.EvalSymlinks(root)
 	common, _ = filepath.EvalSymlinks(common)
+	bare, _ := git(common, "config", "--bool", "core.bare")
+	main := mainRoot(common, bare == "true")
 	return Identity{
 		Root:      root,
 		CommonDir: common,
-		Main:      filepath.Join(root, ".git") == common,
+		Main:      main != "" && root == main,
+		Bare:      bare == "true",
 		Branch:    branch,
+		mainRoot:  main,
 	}, nil
 }
 

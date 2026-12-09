@@ -1480,11 +1480,14 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 	if path == "" {
 		main := id.MainRoot()
 		if main == "" {
-			return "", nil, errors.New("a bare repo has no main checkout to put the worktree beside: pass --path")
+			return "", nil, errors.New("this bare repo has no worktree on its default branch to put the new one beside: add one, or pass --path")
 		}
 		cfg, err := config.Load()
 		if err != nil {
 			return "", nil, err
+		}
+		if id.Bare && cfg.Worktrees == "" {
+			cfg.Worktrees = "../{branch}" // beside the default branch's, as ghq --clean-bare lays them out
 		}
 		m, err := manifest.Load(main)
 		if err != nil {
@@ -1494,7 +1497,9 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 		if project == "" {
 			project = id.DefaultProject()
 		}
-		path = cfg.WorktreePath(main, project, gitwt.Slug(branch))
+		if path, err = cfg.WorktreePath(main, project, gitwt.Slug(branch), gitwt.Origin(main)); err != nil {
+			return "", nil, err
+		}
 	}
 	if path, err = filepath.Abs(path); err != nil {
 		return "", nil, err

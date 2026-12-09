@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -27,9 +28,13 @@ type Config struct {
 	Scenarios []string `yaml:"scenarios"`
 	// Worktrees is where holt wt new checks a branch out: a path relative to
 	// the main checkout, ~/..., or absolute; {main} is the project's name,
-	// {branch} the branch's slug. Default ../{main}-{branch}.
+	// {branch} the branch's slug, {host}, {owner} and {repo} come from the
+	// origin remote. Default ../{main}-{branch}.
 	Worktrees string `yaml:"worktrees"`
-	GC        struct {
+	// Clones is where holt clone puts a repo: ~/... or absolute, with
+	// {host}, {owner} and {repo} from the URL. No default.
+	Clones string `yaml:"clones"`
+	GC     struct {
 		Idle string `yaml:"idle"` // stop instances idle longer than this; default 12h
 	} `yaml:"gc"`
 }
@@ -67,21 +72,48 @@ func Load() (Config, error) {
 }
 
 // WorktreePath is the worktrees template filled in for a main checkout, its
-// project's name and a branch slug.
-func (c Config) WorktreePath(main, project, branch string) string {
+// project's name, a branch slug and its origin remote's URL ("" for none).
+func (c Config) WorktreePath(main, project, branch, origin string) (string, error) {
 	t := c.Worktrees
 	if t == "" {
 		t = "../{main}-{branch}"
 	}
-	p := strings.NewReplacer("{main}", project, "{branch}", branch).Replace(t)
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, p[1:])
+	var host, owner, repo string
+	if strings.Contains(t, "{host}") || strings.Contains(t, "{owner}") || strings.Contains(t, "{repo}") {
+		if origin == "" {
+			return "", fmt.Errorf("worktrees: %q needs an origin remote; pass --path", t)
+		}
+		var err error
+		if host, owner, repo, err = gitwt.ParseRemote(origin); err != nil {
+			return "", fmt.Errorf("worktrees: origin %w; pass --path", err)
+		}
 	}
+	p := home(strings.NewReplacer("{main}", project, "{branch}", branch, "{host}", host, "{owner}", owner, "{repo}", repo).Replace(t))
 	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
+		return filepath.Clean(p), nil
 	}
-	return filepath.Join(main, p)
+	return filepath.Join(main, p), nil
+}
+
+// ClonePath is the clones template filled in for a repo's URL parts.
+func (c Config) ClonePath(host, owner, repo string) (string, error) {
+	if c.Clones == "" {
+		return "", errors.New("set clones: in config.yml, such as ~/src/{host}/{owner}/{repo}, or pass --path")
+	}
+	p := home(strings.NewReplacer("{host}", host, "{owner}", owner, "{repo}", repo).Replace(c.Clones))
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("clones: %q is neither ~/... nor absolute", c.Clones)
+	}
+	return filepath.Clean(p), nil
+}
+
+// home expands a leading ~.
+func home(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		h, _ := os.UserHomeDir()
+		return filepath.Join(h, p[1:])
+	}
+	return p
 }
 
 // Idle is gc.idle, default 12h.

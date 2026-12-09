@@ -1,9 +1,11 @@
 package gitwt
 
 import (
+	"cmp"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -14,12 +16,14 @@ type Worktree struct {
 }
 
 // Worktrees lists the repo's checkouts, main first, as git worktree list does.
+// A bare repo's main is the worktree on its default branch (the repo's HEAD).
 func Worktrees(dir string) ([]Worktree, error) {
 	out, err := git(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list: %w", err)
 	}
 	var list []Worktree
+	head, bareRepo := "", false
 	for i, block := range strings.Split(strings.TrimSpace(out), "\n\n") {
 		var wt Worktree
 		bare := false
@@ -37,11 +41,22 @@ func Worktrees(dir string) ([]Worktree, error) {
 			}
 		}
 		if bare {
+			bareRepo = true
+			head, _ = git(wt.Path, "symbolic-ref", "--short", "HEAD")
 			continue
 		}
-		wt.Main = i == 0
+		if bareRepo {
+			if wt.Main = head != "" && wt.Branch == head; wt.Main {
+				head = "" // one main
+			}
+		} else {
+			wt.Main = i == 0
+		}
 		list = append(list, wt)
 	}
+	slices.SortStableFunc(list, func(a, b Worktree) int { // main first, as in a non-bare repo
+		return cmp.Compare(btoi(b.Main), btoi(a.Main))
+	})
 	return list, nil
 }
 
@@ -91,3 +106,13 @@ func gitLoud(dir string, args ...string) error {
 	}
 	return nil
 }
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// Repair relinks a moved main checkout and its worktrees.
+func Repair(dir string) error { return gitLoud(dir, "worktree", "repair") }

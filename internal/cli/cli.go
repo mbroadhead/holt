@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/doctor"
 	"github.com/mbroadhead/holt/internal/driver/compose"
 	"github.com/mbroadhead/holt/internal/driver/mux"
@@ -474,6 +475,68 @@ func Root() *cobra.Command {
 	open.Flags().BoolVar(&openHTTPS, "https", false, "open the https:// URL")
 	root.AddCommand(open)
 	root.AddCommand(docsCmd())
+
+	var clonePath string
+	clone := &cobra.Command{
+		Use:   "clone <url>",
+		Short: "Clone a repo to config.yml's clones layout, such as ~/src/{host}/{owner}/{repo}",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path := clonePath
+			if path == "" {
+				host, owner, repo, err := gitwt.ParseRemote(args[0])
+				if err != nil {
+					return fmt.Errorf("%w: pass --path", err)
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					return err
+				}
+				if path, err = cfg.ClonePath(host, owner, repo); err != nil {
+					return err
+				}
+			}
+			if _, err := os.Stat(path); err == nil {
+				return fmt.Errorf("%s already exists", path)
+			}
+			if err := gitwt.Clone(args[0], path); err != nil {
+				return err
+			}
+			fmt.Println(path) // alone on stdout, so cd "$(holt clone <url>)" works
+			fmt.Fprintf(os.Stderr, "next: cd %s && holt up\n", path)
+			return nil
+		},
+	}
+	clone.Flags().StringVar(&clonePath, "path", "", "where to clone it (default: config.yml's clones)")
+	root.AddCommand(clone)
+
+	var migratePath string
+	var migrateYes bool
+	migrate := &cobra.Command{
+		Use:   "migrate [dir]",
+		Short: "Move a repo's main checkout to config.yml's clones layout, keeping its worktrees and instances",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := cwd()
+			if len(args) == 1 {
+				dir = args[0]
+			}
+			to, warnings, err := orchestrator.Migrate(dir, migratePath, func(from, to string) bool {
+				return migrateYes || confirm(fmt.Sprintf("Move %s to %s?", from, to))
+			})
+			if err != nil {
+				return err
+			}
+			for _, w := range warnings {
+				fmt.Fprintln(os.Stderr, "warning:", w)
+			}
+			fmt.Println(to)
+			return nil
+		},
+	}
+	migrate.Flags().StringVar(&migratePath, "path", "", "where to move it (default: config.yml's clones for its origin)")
+	migrate.Flags().BoolVarP(&migrateYes, "yes", "y", false, "do not ask first")
+	root.AddCommand(migrate)
 
 	wt := &cobra.Command{Use: "wt", Short: "Worktrees, each with its own instance"}
 	var wtPath, wtBase string

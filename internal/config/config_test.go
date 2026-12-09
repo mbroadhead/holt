@@ -45,9 +45,36 @@ func TestWorktreePath(t *testing.T) {
 		"../{branch}":          "/src/pbx/checkouts/feat-x",
 		"~/wt/{main}/{branch}": filepath.Join(home, "wt/pbx/feat-x"),
 		"/wt/{main}/{branch}":  "/wt/pbx/feat-x",
+		"~/worktrees/{host}/{owner}/{repo}/{branch}": filepath.Join(home, "worktrees/gitlab.com/group/sub/pbx/feat-x"),
 	} {
-		if got := (Config{Worktrees: tmpl}).WorktreePath("/src/pbx/checkouts/main", "pbx", "feat-x"); got != want {
-			t.Errorf("%q: %s, want %s", tmpl, got, want)
+		if got, err := (Config{Worktrees: tmpl}).WorktreePath("/src/pbx/checkouts/main", "pbx", "feat-x", "git@gitlab.com:group/sub/pbx.git"); err != nil || got != want {
+			t.Errorf("%q: %s %v, want %s", tmpl, got, err, want)
+		}
+	}
+	// Without the placeholders, no origin is needed; with them, a readable one is.
+	if _, err := (Config{}).WorktreePath("/src/pbx", "pbx", "feat-x", ""); err != nil {
+		t.Error(err)
+	}
+	for _, origin := range []string{"", "/local/pbx"} {
+		if _, err := (Config{Worktrees: "~/wt/{owner}/{repo}/{branch}"}).WorktreePath("/src/pbx", "pbx", "feat-x", origin); err == nil {
+			t.Errorf("origin %q accepted", origin)
+		}
+	}
+}
+
+func TestClonePath(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for tmpl, want := range map[string]string{
+		"~/src/{host}/{owner}/{repo}": filepath.Join(home, "src/github.com/acme/pbx"),
+		"/src/{repo}/checkouts/main":  "/src/pbx/checkouts/main",
+	} {
+		if got, err := (Config{Clones: tmpl}).ClonePath("github.com", "acme", "pbx"); err != nil || got != want {
+			t.Errorf("%q: %s %v, want %s", tmpl, got, err, want)
+		}
+	}
+	for _, tmpl := range []string{"", "src/{repo}"} {
+		if _, err := (Config{Clones: tmpl}).ClonePath("github.com", "acme", "pbx"); err == nil {
+			t.Errorf("%q accepted", tmpl)
 		}
 	}
 }

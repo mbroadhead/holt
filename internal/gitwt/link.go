@@ -9,12 +9,24 @@ import (
 	"strings"
 )
 
-// MainRoot is the main checkout's directory, or "" for a bare repo, which has none.
-func (id Identity) MainRoot() string {
-	if filepath.Base(id.CommonDir) != ".git" {
-		return ""
+// MainRoot is the main checkout's directory: in a bare repo, the worktree
+// on the repo's default branch (its HEAD), else "" when there is none.
+func (id Identity) MainRoot() string { return id.mainRoot }
+
+func mainRoot(common string, bare bool) string {
+	if !bare {
+		if filepath.Base(common) != ".git" {
+			return ""
+		}
+		return filepath.Dir(common)
 	}
-	return filepath.Dir(id.CommonDir)
+	list, _ := Worktrees(common)
+	for _, wt := range list {
+		if wt.Main {
+			return wt.Path
+		}
+	}
+	return ""
 }
 
 // LinkFiles symlinks into a worktree the files the main checkout has and git
