@@ -211,7 +211,7 @@ func Load(root string) (Manifest, error) {
 			m.Seed.From = part.Seed.From
 		}
 		if lit := part.Secrets.HasLiterals(); len(lit) > 0 && name == "holt.yml" {
-			return m, fmt.Errorf("%s: secret %s holds a literal value; put it in holt.local.yml, which git ignores", filepath.Join(root, name), lit[0])
+			return m, fmt.Errorf("%s: secret %s holds a literal value; put it in holt.local.yml and add that file to .gitignore", filepath.Join(root, name), lit[0])
 		}
 		m.Secrets = m.Secrets.Merge(part.Secrets.Absolute(root))
 	}

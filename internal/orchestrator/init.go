@@ -30,7 +30,7 @@ func Init(dir string) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	b.WriteString("# What this repo needs to run; holt.local.yml (not in git) overrides it.\n")
+	b.WriteString("# What this repo needs to run; holt.local.yml overrides it (add that file to .gitignore).\n")
 	fmt.Fprintf(&b, "# project: %s   # the default, from the repo's directory\n", id.DefaultProject())
 	if name == "" {
 		fmt.Fprintf(&b, "# preset: none   # none detected (have: %s)\n", strings.Join(catalog.PresetNames(), ", "))
