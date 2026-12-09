@@ -56,6 +56,7 @@ holt destroy     # stop, delete data, release ports
 holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
 holt docs        # this guide and a command reference from the binary, in the browser
 holt clone <url>     # clone to config.yml's clones, e.g. ~/src/{host}/{owner}/{repo}
+holt migrate         # move this repo's main checkout to its clones path; worktrees and instances follow
 holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-feat-x beside the main checkout), linked files, holt up
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
@@ -105,6 +106,13 @@ has no default; `--path` overrides it.
 clones: ~/src/{repo}/checkouts/main   # pair with worktrees: ../{branch}
 clones: ~/ghq/{host}/{owner}/{repo}   # ghq's layout
 ```
+
+`holt migrate [dir]` moves an existing repo's main checkout to its `clones:`
+path (from its origin; `--path` to pick one), runs `git worktree repair` so
+its worktrees still find it, and points holt's instances at the new path. It
+refuses while an instance there is up, and when the move would rename a
+project that has instances (`project:` in `holt.yml` keeps the name). Workspace
+files that name the old path are listed, not rewritten.
 
 A project's default name is its main checkout's folder name, skipping up past
 `main`, `master`, `checkouts` and `worktrees`: `pbx/checkouts/main` is project

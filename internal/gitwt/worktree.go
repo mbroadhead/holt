@@ -113,3 +113,6 @@ func btoi(b bool) int {
 	}
 	return 0
 }
+
+// Repair relinks a moved main checkout and its worktrees.
+func Repair(dir string) error { return gitLoud(dir, "worktree", "repair") }

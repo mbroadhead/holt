@@ -510,6 +510,34 @@ func Root() *cobra.Command {
 	clone.Flags().StringVar(&clonePath, "path", "", "where to clone it (default: config.yml's clones)")
 	root.AddCommand(clone)
 
+	var migratePath string
+	var migrateYes bool
+	migrate := &cobra.Command{
+		Use:   "migrate [dir]",
+		Short: "Move a repo's main checkout to config.yml's clones layout, keeping its worktrees and instances",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := cwd()
+			if len(args) == 1 {
+				dir = args[0]
+			}
+			to, warnings, err := orchestrator.Migrate(dir, migratePath, func(from, to string) bool {
+				return migrateYes || confirm(fmt.Sprintf("Move %s to %s?", from, to))
+			})
+			if err != nil {
+				return err
+			}
+			for _, w := range warnings {
+				fmt.Fprintln(os.Stderr, "warning:", w)
+			}
+			fmt.Println(to)
+			return nil
+		},
+	}
+	migrate.Flags().StringVar(&migratePath, "path", "", "where to move it (default: config.yml's clones for its origin)")
+	migrate.Flags().BoolVarP(&migrateYes, "yes", "y", false, "do not ask first")
+	root.AddCommand(migrate)
+
 	wt := &cobra.Command{Use: "wt", Short: "Worktrees, each with its own instance"}
 	var wtPath, wtBase string
 	wtNew := &cobra.Command{
