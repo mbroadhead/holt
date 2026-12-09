@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/secrets"
 )
 
@@ -134,6 +136,8 @@ type ServiceOpts struct {
 	Driver string `yaml:"driver"`
 }
 
+var warned sync.Map // roots already warned of a tracked holt.local.yml, once per run
+
 // Load reads holt.yml then holt.local.yml from root; the local file wins per key.
 // Neither file is required.
 func Load(root string) (Manifest, error) {
@@ -146,6 +150,14 @@ func Load(root string) (Manifest, error) {
 		}
 		if !ok {
 			continue
+		}
+		if name == "holt.local.yml" {
+			// Best effort: outside git there is nothing to do. It may hold secrets.
+			if err := gitwt.Exclude(root, name); errors.Is(err, gitwt.ErrTracked) {
+				if _, seen := warned.LoadOrStore(root, true); !seen {
+					fmt.Fprintf(os.Stderr, "holt: warning: %s is tracked by git, so it is committed with any secret in it: run git rm --cached holt.local.yml, commit, and rotate any secret it ever held\n", filepath.Join(root, name))
+				}
+			}
 		}
 		if part.Project != "" {
 			m.Project = part.Project
@@ -211,7 +223,7 @@ func Load(root string) (Manifest, error) {
 			m.Seed.From = part.Seed.From
 		}
 		if lit := part.Secrets.HasLiterals(); len(lit) > 0 && name == "holt.yml" {
-			return m, fmt.Errorf("%s: secret %s holds a literal value; put it in holt.local.yml, which git ignores", filepath.Join(root, name), lit[0])
+			return m, fmt.Errorf("%s: secret %s holds a literal value; put it in holt.local.yml, which holt adds to .git/info/exclude when it reads it", filepath.Join(root, name), lit[0])
 		}
 		m.Secrets = m.Secrets.Merge(part.Secrets.Absolute(root))
 	}

@@ -1,8 +1,11 @@
 package gitwt
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +57,56 @@ func TestCleanBare(t *testing.T) {
 	list, err := Worktrees(repo)
 	if err != nil || len(list) != 2 || !list[0].Main || list[0].Branch != "main" || list[1].Main {
 		t.Fatalf("%+v %v", list, err)
+	}
+}
+
+func TestExclude(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull) // a global excludes file must not decide it
+	dir := t.TempDir()
+	if err := Exclude(dir, "holt.local.yml"); err == nil {
+		t.Fatal("outside a repo: no error")
+	}
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	exclude := filepath.Join(dir, ".git", "info", "exclude")
+	os.WriteFile(exclude, []byte("*.log"), 0o644) // no trailing newline
+	for range 2 {
+		if err := Exclude(dir, "holt.local.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(exclude)
+	if got := string(data); strings.Count(got, "\nholt.local.yml\n") != 1 || !strings.HasPrefix(got, "*.log\n#") {
+		t.Fatalf("%q", got)
+	}
+	os.WriteFile(filepath.Join(dir, "holt.local.yml"), nil, 0o644)
+	if out, _ := exec.Command("git", "-C", dir, "status", "--porcelain").Output(); strings.Contains(string(out), "holt.local.yml") {
+		t.Fatal("git still sees holt.local.yml")
+	}
+
+	// A tracked one: ErrTracked, and the exclude is still there for after git rm --cached.
+	tracked := t.TempDir()
+	exec.Command("git", "-C", tracked, "init", "-q").Run()
+	os.WriteFile(filepath.Join(tracked, "holt.local.yml"), nil, 0o644)
+	exec.Command("git", "-C", tracked, "add", "holt.local.yml").Run()
+	for range 2 {
+		if err := Exclude(tracked, "holt.local.yml"); !errors.Is(err, ErrTracked) {
+			t.Fatalf("tracked: %v", err)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(tracked, ".git", "info", "exclude")); !strings.Contains(string(data), "\nholt.local.yml\n") {
+		t.Fatal("no exclude for a tracked file")
+	}
+
+	// Already ignored by .gitignore: exclude is left alone.
+	other := t.TempDir()
+	exec.Command("git", "-C", other, "init", "-q").Run()
+	os.WriteFile(filepath.Join(other, ".gitignore"), []byte("holt.local.yml\n"), 0o644)
+	if err := Exclude(other, "holt.local.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(other, ".git", "info", "exclude")); strings.Contains(string(data), "holt.local.yml") {
+		t.Fatal("wrote exclude though .gitignore covers it")
 	}
 }
