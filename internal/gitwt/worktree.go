@@ -1,8 +1,12 @@
 package gitwt
 
 import (
+	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -116,3 +120,39 @@ func btoi(b bool) int {
 
 // Repair relinks a moved main checkout and its worktrees.
 func Repair(dir string) error { return gitLoud(dir, "worktree", "repair") }
+
+// Exclude adds pattern to the repo's .git/info/exclude, shared by every
+// worktree and never committed, unless git already ignores it there or
+// elsewhere (.gitignore, a global excludes file).
+func Exclude(dir, pattern string) error {
+	common, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(common, "info", "exclude")
+	data, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == pattern {
+			return nil
+		}
+	}
+	if _, err := git(dir, "check-ignore", "-q", pattern); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
+		f.WriteString("\n")
+	}
+	_, err = f.WriteString("# added by holt: personal overrides and secrets\n" + pattern + "\n")
+	return err
+}
