@@ -57,8 +57,12 @@ func TestPrepareRolls(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Path(dir, "api")
-	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("log not created 0600: %v %v", fi, err)
+	// The proxy writes as nobody; the folder is what keeps other users out.
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o666 {
+		t.Fatalf("log not created 0666: %v %v", fi, err)
+	}
+	if fi, err := os.Stat(filepath.Dir(p)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("egress dir not 0700: %v %v", fi, err)
 	}
 	line := "CONNECT   Dec 10 18:29:57.443 [1]: Request (file descriptor 5): CONNECT a.example:443 HTTP/1.1\n"
 	for range 2 { // two runs: both end up in .1, the log is empty

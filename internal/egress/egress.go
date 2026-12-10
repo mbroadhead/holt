@@ -3,7 +3,8 @@
 // proxy-<c> is a tinyproxy whose log is bind-mounted from
 // <instance dir>/egress/<c>.log. holt creates that file before the proxy
 // starts, so it stays owned by the user and not by the container's root,
-// and turns its lines into Records when read.
+// and writable by the proxy's own user; it turns the lines into Records
+// when read.
 package egress
 
 import (
@@ -62,7 +63,12 @@ func Prepare(instDir string, owners []string) error {
 		if err != nil {
 			return err
 		}
-		err = roll(f, p+".1")
+		// tinyproxy opens its log after dropping to nobody, whom a 0600 file of
+		// the user's refuses on Linux. The 0700 dir above still keeps other users out.
+		err = f.Chmod(0o666)
+		if err == nil {
+			err = roll(f, p+".1")
+		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
