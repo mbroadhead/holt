@@ -27,6 +27,47 @@ type Result struct {
 	Where             string // where, in words: no value
 	Refused           string // why a value found was refused
 	Mint              bool   // none found, but the registry mints one
+	Skipped           bool   // a command lookup was not run
+}
+
+// check reads a value found and says why it is refused, "" for none.
+func check(ctx context.Context, from, looksLike string) string {
+	val, err := secrets.Read(ctx, from)
+	defer clear(val)
+	switch {
+	case err != nil:
+		return "unreadable: " + err.Error()
+	case len(val) == 0:
+		return "empty"
+	}
+	if err := (secrets.Value{LooksLike: looksLike}).Check(val); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// Commands is every command lookup of the named services (all when none):
+// shell a registry, perhaps a remote team repo's, would run here.
+func Commands(reg map[string]*workspace.Service, names []string) []string {
+	if len(names) == 0 {
+		names = slices.Sorted(maps.Keys(reg))
+	}
+	var out []string
+	for _, n := range names {
+		if s := reg[n]; s != nil {
+			for _, e := range s.Envs {
+				for _, c := range e.Credentials {
+					for _, l := range c.Find {
+						if l.Command != "" && e.Class != "production" && !slices.Contains(out, l.Command) {
+							out = append(out, l.Command)
+						}
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Bindable reports whether the result is a new binding to offer.
@@ -34,7 +75,8 @@ func (r Result) Bindable() bool { return r.From != "" && r.Refused == "" && r.Fr
 
 // Discover runs the lookups of every credential of the named services (all
 // when none), in order, skipping production environments.
-func Discover(ctx context.Context, reg map[string]*workspace.Service, names []string, b config.Bindings) ([]Result, error) {
+// Command lookups run only with commands set, which a person allows.
+func Discover(ctx context.Context, reg map[string]*workspace.Service, names []string, b config.Bindings, commands bool) ([]Result, error) {
 	if len(names) == 0 {
 		names = slices.Sorted(maps.Keys(reg))
 	}
@@ -53,28 +95,28 @@ func Discover(ctx context.Context, reg map[string]*workspace.Service, names []st
 				c := e.Credentials[cname]
 				r := Result{Service: sname, Env: ename, Var: cname, Bound: b.Get(sname, ename, cname)}
 				for _, l := range c.Find {
+					if l.Command != "" && !commands {
+						r.Skipped = true // a shell command from the registry: a person allows it first
+						continue
+					}
 					from, where, err := find(ctx, l)
 					if err != nil {
-						r.Where = err.Error()
+						if r.From == "" {
+							r.Where = err.Error()
+						}
 						continue
 					}
 					if from == "" {
 						continue
 					}
-					r.From, r.Where = from, where
-					val, err := secrets.Read(ctx, from)
-					switch {
-					case err != nil:
-						r.Refused = "unreadable: " + err.Error()
-					case len(val) == 0:
-						r.Refused = "empty"
-					default:
-						if err := (secrets.Value{LooksLike: c.LooksLike}).Check(val); err != nil {
-							r.Refused = err.Error()
-						}
+					refused := check(ctx, from, c.LooksLike)
+					if refused == "" {
+						r.From, r.Where, r.Refused = from, where, ""
+						break
 					}
-					clear(val)
-					break
+					if r.From == "" { // keep the first refusal unless a later lookup does better
+						r.From, r.Where, r.Refused = from, where, refused
+					}
 				}
 				r.Mint = r.From == "" && c.Mint != ""
 				out = append(out, r)
@@ -137,7 +179,12 @@ func find(ctx context.Context, l workspace.Lookup) (from, where string, err erro
 		if len(names) == 0 {
 			return "", "", nil
 		}
-		return "gcp:" + names[0], fmt.Sprintf("gcp secret %s, labelled %s", names[0], l.GCP.Label), nil
+		name := names[0][strings.LastIndex(names[0], "/")+1:]
+		ref := name
+		if l.GCP.Project != "" {
+			ref = "projects/" + l.GCP.Project + "/secrets/" + name // read from that project, not gcloud's default
+		}
+		return "gcp:" + ref, fmt.Sprintf("gcp secret %s, labelled %s", ref, l.GCP.Label), nil
 	case l.Keychain != nil:
 		ref, args := l.Keychain.Service, []string{"find-generic-password", "-s", l.Keychain.Service}
 		if l.Keychain.Account != "" {

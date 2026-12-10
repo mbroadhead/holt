@@ -48,7 +48,7 @@ esac
 		}},
 	}
 	b := config.Bindings{}
-	rs, err := Discover(context.Background(), reg, nil, b)
+	rs, err := Discover(context.Background(), reg, nil, b, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +74,48 @@ esac
 
 	// Bound already: not offered again.
 	b.Set("billing", "sandbox", "BILLING_API_KEY", "1password:op://Dev/abc/credential")
-	rs, _ = Discover(context.Background(), reg, []string{"billing"}, b)
+	rs, _ = Discover(context.Background(), reg, []string{"billing"}, b, true)
 	if len(rs) != 1 || rs[0].Bindable() {
 		t.Fatalf("rebind offered: %+v", rs)
+	}
+}
+
+// A refused value does not stop the lookups after it; command lookups wait
+// for a person; a gcp lookup's project carries into the binding.
+func TestDiscoverOrderCommandsAndProject(t *testing.T) {
+	bin := t.TempDir()
+	gcloud := `#!/bin/sh
+case "$*" in
+  *"secrets list"*"--project=billing-dev"*) echo projects/123/secrets/billing-key ;;
+  *"versions access latest --secret=projects/billing-dev/secrets/billing-key"*) echo '{"name":"projects/123/secrets/billing-key/versions/3","payload":{"data":"dGVzdF9r"}}' ;;
+  *) exit 1 ;;
+esac
+`
+	os.WriteFile(filepath.Join(bin, "gcloud"), []byte(gcloud), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	gcp := workspace.Lookup{}
+	gcp.GCP = &struct {
+		Label   string `yaml:"label"`
+		Project string `yaml:"project"`
+	}{"team=billing", "billing-dev"}
+	reg := map[string]*workspace.Service{"ship": {Name: "ship", Envs: map[string]workspace.ServiceEnv{"sandbox": {Credentials: map[string]workspace.Credential{
+		"KEY": {LooksLike: "^test_", Find: []workspace.Lookup{{Command: "printf live_1"}, {Command: "printf test_2"}}},
+		"GCP": {LooksLike: "^test_", Find: []workspace.Lookup{gcp}},
+	}}}}}
+	rs, err := Discover(context.Background(), reg, nil, config.Bindings{}, true)
+	if err != nil || len(rs) != 2 {
+		t.Fatal(rs, err)
+	}
+	if r := rs[1]; r.Var != "KEY" || r.From != "command:printf test_2" || r.Refused != "" {
+		t.Fatalf("later lookup not tried: %+v", r)
+	}
+	if r := rs[0]; r.From != "gcp:projects/billing-dev/secrets/billing-key" || r.Refused != "" {
+		t.Fatalf("gcp project: %+v", r)
+	}
+	if rs, _ = Discover(context.Background(), reg, nil, config.Bindings{}, false); !rs[1].Skipped || rs[1].From != "" {
+		t.Fatalf("command ran without a person: %+v", rs[1])
+	}
+	if got := Commands(reg, nil); len(got) != 2 {
+		t.Fatalf("commands %q", got)
 	}
 }

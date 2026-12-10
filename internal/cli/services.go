@@ -64,7 +64,7 @@ func servicesCmd() *cobra.Command {
 			return tw.Flush()
 		},
 	})
-	var yes bool
+	var yes, commands bool
 	discover := &cobra.Command{
 		Use:   "discover [service...]",
 		Short: "Run the registry's lookups for your own credentials, report where they are (never values), and bind them",
@@ -81,7 +81,12 @@ func servicesCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rs, err := services.Discover(cmd.Context(), reg, args, b)
+			run := commands
+			if cmds := services.Commands(reg, args); len(cmds) > 0 && !run {
+				// The registry may be a remote team repo's: its shell runs only once a person says so.
+				run = interactive() && confirm(fmt.Sprintf("The registry's lookups run these commands here:\n  %s\nRun them?", strings.Join(cmds, "\n  ")))
+			}
+			rs, err := services.Discover(cmd.Context(), reg, args, b, run)
 			if err != nil {
 				return err
 			}
@@ -101,6 +106,8 @@ func servicesCmd() *cobra.Command {
 					state = "bound (no lookup found it now)"
 				case r.Mint:
 					state = "not found; each instance mints its own"
+				case r.Skipped:
+					state = "not found; command lookups not run (answer yes, or pass --commands)"
 				default:
 					state = "not found"
 					if r.Where != "" {
@@ -129,6 +136,7 @@ func servicesCmd() *cobra.Command {
 		},
 	}
 	discover.Flags().BoolVar(&yes, "yes", false, "bind what was found without asking")
+	discover.Flags().BoolVar(&commands, "commands", false, "run the registry's command lookups without asking")
 	cmd.AddCommand(discover)
 	return cmd
 }

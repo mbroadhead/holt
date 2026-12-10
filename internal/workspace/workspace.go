@@ -115,7 +115,11 @@ func Files() ([]string, error) {
 	var out []string
 	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources()) {
 		if src.Remote() {
-			if _, _, err := src.Fetched(); err != nil {
+			if _, _, err := src.Fetched(); errors.Is(err, config.ErrNotFetched) {
+				// A repo of no workspace must not fail for a source it never uses.
+				fmt.Fprintf(os.Stderr, "holt: skipping workspace source %s: never fetched; run holt ws pull\n", src)
+				continue
+			} else if err != nil {
 				return nil, err
 			}
 		}
@@ -216,7 +220,10 @@ func trust(ws *Workspace) ([]string, error) {
 			t = append(t, "compose "+f) // outside the source: a path on this machine
 			continue
 		}
-		folder := strings.TrimPrefix(filepath.ToSlash(rel), ".")
+		folder := filepath.ToSlash(rel)
+		if folder == "." {
+			folder = "" // HEAD: is the root tree
+		}
 		out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD:"+folder).Output()
 		if err != nil {
 			return nil, fmt.Errorf("compose_files %s: %w", f, err)

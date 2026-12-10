@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1089,8 +1090,10 @@ func printSources() error {
 		if ref == "" {
 			ref = "(remote HEAD)"
 		}
-		if commit, at, err := s.Fetched(); err != nil {
+		if commit, at, err := s.Fetched(); errors.Is(err, config.ErrNotFetched) {
 			fmt.Fprintf(tw, "source\t%s\t%s\tnever fetched: holt ws pull\n", s.Git, ref)
+		} else if err != nil {
+			fmt.Fprintf(tw, "source\t%s\t%s\t%v\n", s.Git, ref, err)
 		} else {
 			fmt.Fprintf(tw, "source\t%s\t%s\t%.12s\tfetched %s\n", s.Git, ref, commit, at.Local().Format("2006-01-02 15:04"))
 		}

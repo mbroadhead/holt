@@ -93,8 +93,11 @@ func (c Config) Sources() []Source {
 // RepoPath is where this machine checks out a repos.yml entry, when
 // config.yml's repos: says; "" otherwise.
 func (c Config) RepoPath(name string) string {
-	if p := c.Repos[name].Path; p != "" {
-		return home(p)
+	if p := home(c.Repos[name].Path); p != "" {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(Dir(), p) // as workspace_dirs resolves
+		}
+		return p
 	}
 	return ""
 }

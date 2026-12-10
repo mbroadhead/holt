@@ -72,12 +72,22 @@ func (s Source) Dir() string {
 		}
 		return p
 	}
+	var dir string
 	if host, owner, repo, err := gitwt.ParseRemote(s.Git); err == nil {
-		return filepath.Join(SourcesDir(), host, owner, repo)
+		dir = filepath.Join(SourcesDir(), host, owner, repo)
+	} else {
+		sum := sha256.Sum256([]byte(s.Git)) // a local path or file:// URL
+		dir = filepath.Join(SourcesDir(), "other", hex.EncodeToString(sum[:6]))
 	}
-	sum := sha256.Sum256([]byte(s.Git)) // a local path or file:// URL
-	return filepath.Join(SourcesDir(), "other", hex.EncodeToString(sum[:6]))
+	if s.Ref != "" {
+		dir += "@" + strings.ReplaceAll(s.Ref, "/", "_") // one URL at two refs: a clone each
+	}
+	return dir
 }
+
+// pulled marks a clone whose last pull checked its ref out completely; its
+// time is the fetch time.
+func (s Source) pulled() string { return filepath.Join(s.Dir(), ".git", "holt-pulled") }
 
 // ErrNotFetched is a remote source holt ws pull has never fetched.
 var ErrNotFetched = errors.New("never fetched")
@@ -86,12 +96,16 @@ var ErrNotFetched = errors.New("never fetched")
 // fetched. holt up reads only this: it never reaches the network.
 func (s Source) Fetched() (commit string, at time.Time, err error) {
 	dir := s.Dir()
-	fi, err := os.Stat(filepath.Join(dir, ".git", "FETCH_HEAD"))
+	fi, err := os.Stat(s.pulled())
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", time.Time{}, fmt.Errorf("source %s: %w: run holt ws pull", s, ErrNotFetched)
 	}
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	// What holt approved is the fetched commit; an edit in the clone would run unapproved.
+	if dirty, err := git(dir, "status", "--porcelain"); err != nil || dirty != "" {
+		return "", time.Time{}, fmt.Errorf("source %s: %s has local edits, which holt does not run: undo them with git -C %s checkout -- . && git -C %s clean -fd, and edit a local workspace_dirs folder instead", s, dir, dir, dir)
 	}
 	out, err := git(dir, "rev-parse", "HEAD")
 	return out, fi.ModTime(), err
@@ -110,7 +124,7 @@ func (s Source) Pull() (from, to string, err error) {
 		if _, err := git("", "clone", "--quiet", "--no-checkout", s.Git, dir); err != nil {
 			return "", "", err
 		}
-	} else {
+	} else if _, err := os.Stat(s.pulled()); err == nil { // else a first pull that failed: nothing checked out yet
 		from, _ = git(dir, "rev-parse", "HEAD")
 		if dirty, err := git(dir, "status", "--porcelain"); err != nil || dirty != "" {
 			return "", "", fmt.Errorf("source %s: %s has local edits; holt never merges them: put edited files in a local workspace_dirs folder, then delete %s", s, dir, dir)
@@ -126,8 +140,10 @@ func (s Source) Pull() (from, to string, err error) {
 	if _, err := git(dir, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {
 		return "", "", err
 	}
-	to, err = git(dir, "rev-parse", "HEAD")
-	return from, to, err
+	if to, err = git(dir, "rev-parse", "HEAD"); err != nil {
+		return "", "", err
+	}
+	return from, to, os.WriteFile(s.pulled(), nil, 0o600)
 }
 
 func git(dir string, args ...string) (string, error) {
