@@ -30,8 +30,8 @@ release bump="auto":
     head=$(git rev-parse HEAD)
     [ "$head" = "$(git rev-parse origin/main)" ] || { echo "main is not origin/main: pull or push first" >&2; exit 1; }
     # release.yml does not wait for CI, so the gate is here.
-    ci=$(gh run list --commit "$head" --workflow CI --event push --json status,conclusion --jq '.[0] // empty | "\(.status)/\(.conclusion)"')
-    [ "$ci" = completed/success ] || { echo "CI on $head is '${ci:-not run}', not completed/success" >&2; exit 1; }
+    read -r ci url < <(gh run list --commit "$head" --workflow CI --event push --json status,conclusion,url --jq '.[0] // empty | "\(.status)/\(.conclusion) \(.url)"') || true
+    [ "${ci:-}" = completed/success ] || { echo "CI on $head is '${ci:-not run}', not completed/success${url:+: $url}" >&2; exit 1; }
     last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')
     next=$(git-cliff --bumped-version --bump "{{bump}}" 2>/dev/null)
     [ "$next" != "$last" ] || { echo "nothing to release since $last: only docs, ci, test or chore commits" >&2; exit 1; }
