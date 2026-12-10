@@ -46,8 +46,19 @@ func networkExtras(src *workspace.Network, nw *driver.Network, known func(string
 	if src.Capture != nil {
 		nw.Capture = &driver.Capture{Forward: src.Capture.Forward}
 		policy["capture"] = captureText(nw.Capture)
+		capturedEgress(nw, policy)
 	}
 	return nil
+}
+
+// capturedEgress says, for each container, that capture overrides its
+// egress: the compose driver makes it deny and sends its lookups to capture.
+func capturedEgress(nw *driver.Network, policy map[string]string) {
+	for c := range nw.Egress {
+		if !nw.Host[c] {
+			policy[c] = "egress deny under capture (enforced)"
+		}
+	}
 }
 
 func captureText(c *driver.Capture) string {
@@ -93,5 +104,6 @@ func (p *Plan) captureRun() error {
 		p.Policy = map[string]string{}
 	}
 	p.Policy["capture"] = captureText(p.Network.Capture) + " [holt up --capture]"
+	capturedEgress(p.Network, p.Policy)
 	return nil
 }

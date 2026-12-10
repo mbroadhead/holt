@@ -197,7 +197,7 @@ func TestCaptureLogsWhatNothingElseAnswers(t *testing.T) {
 	if out := r.must(app, "capture", "suggest"); !strings.Contains(out, "api.stripe.example: TODO-mock:8080") {
 		t.Fatalf("suggest:\n%s", out)
 	}
-	if out := r.must(app, "status"); !strings.Contains(out, "capture's CA is in every container's trust bundle") {
+	if out := r.must(app, "status"); !strings.Contains(out, "capture's CA is in the containers' trust bundle") {
 		t.Fatalf("status:\n%s", out)
 	}
 

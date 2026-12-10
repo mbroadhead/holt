@@ -21,7 +21,10 @@ LOG = "/holt/capture.log"
 CATCH_ALL = 9999
 NETS = [(ipaddress.ip_network(n), v["container"], v["ip"]) for n, v in sorted(CONF["nets"].items())]
 lock = threading.Lock()
-last = {}  # client address -> (name, time): what it looked up last, for the catch-all
+seen = {}  # client address -> {name: time of its last lookup}, for the catch-all
+# How long a lookup names the connections that follow it: pools and resolver
+# caches reconnect long after the lookup, without another one.
+WINDOW = 600
 
 
 def container(addr):
@@ -72,8 +75,9 @@ def dns(ip):
         (qflags,) = struct.unpack(">H", q[2:4])
         header = q[:2] + struct.pack(">HHHHH", 0x8080 | (qflags & 0x0100), 1, 1 if answer else 0, 0, 0)
         s.sendto(header + q[12:end] + answer, (src, port))
-        if qtype != 28:  # one record per lookup, not one per address family
-            last[src] = (name, time.time())
+        if qtype == 1:  # one record per lookup, not one per AAAA or HTTPS query beside it
+            with lock:
+                seen.setdefault(src, {})[name] = time.time()
             write(container=container(src), host=name, port=0, method="DNS", decision="captured")
 
 
@@ -91,9 +95,14 @@ def pipe(a, b):
 def catch(conn, src):
     dst = conn.getsockopt(socket.SOL_IP, 80, 16)  # SO_ORIGINAL_DST: the port before the redirect
     (port,) = struct.unpack(">H", dst[2:4])
-    name, at = last.get(src, ("", 0))
-    host = name if time.time() - at < 60 else ""  # the name it looked up just before
-    ok = bool(host) and forwarded(host)
+    # Every name answers with this one address, so the port says nothing of the
+    # host: it is the name the client looked up. With several recent names it is
+    # a guess, logged as the latest but never forwarded.
+    now = time.time()
+    with lock:
+        recent = sorted((at, n) for n, at in seen.get(src, {}).items() if now - at < WINDOW)
+    host = recent[-1][1] if recent else ""
+    ok = len(recent) == 1 and forwarded(host)
     write(container=container(src), host=host, port=port, method="TCP", decision="forwarded" if ok else "refused")
     if not ok:
         conn.close()

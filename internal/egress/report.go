@@ -21,12 +21,18 @@ type Host struct {
 	HTTP        bool      `json:"http"`              // capture saw requests, so a mock can stand in
 }
 
+// Unknown stands for the host of a connection no recent lookup named.
+const Unknown = "(unknown)"
+
 // Report groups capture's records by host, most connections first.
 func Report(rs []Record) []Host {
 	by := map[string]*Host{}
 	for _, r := range rs {
-		if r.Container == Capture || r.Container == Intercept || r.Host == "" {
+		if r.Container == Capture || r.Container == Intercept || r.Host == "" && r.Method == "DNS" {
 			continue
+		}
+		if r.Host == "" {
+			r.Host = Unknown // a connection no lookup named
 		}
 		h := by[r.Host]
 		if h == nil {
@@ -79,6 +85,10 @@ func Suggest(hosts []Host) string {
 	allow := map[string][]string{} // container -> hosts
 	notes := map[string][]string{}
 	for _, h := range hosts {
+		if h.Host == Unknown {
+			fmt.Fprintf(&b, "# Not in the draft: %s that no lookup named (an address written into the app, or a lookup more than 10 minutes old).\n", seen(h))
+			continue
+		}
 		if h.HTTP {
 			mocks = append(mocks, h)
 			continue

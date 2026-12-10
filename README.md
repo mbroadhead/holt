@@ -333,7 +333,11 @@ is active. Without it (or with `ca_bundle: false`) a container's TLS fails,
 but the hostname is logged first. `forward` sends real requests (charges,
 emails, webhooks), so it needs `holt approve` and is refused under
 `data: { class: production }`. Only what runs during the capture is seen;
-addresses hard-coded as IPs skip DNS and are not caught.
+addresses hard-coded as IPs skip DNS and are not caught. Capture replaces a
+service's own `dns:` setting. A connection on a port other than 80 and 443
+carries no hostname, so capture names it by the container's lookups in the
+last 10 minutes: with several, the latest is logged as a guess and the
+connection is never forwarded; with none, it shows as `(unknown)`.
 
 ### Snapshots
 

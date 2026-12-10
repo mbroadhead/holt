@@ -198,7 +198,7 @@ func Root() *cobra.Command {
 				}
 				if _, ok := inst.Policy["capture"]; ok {
 					if exp, err := pki.Expiry(filepath.Join(compose.CaptureCADir(inst.Name), "ca.crt")); err == nil {
-						fmt.Printf("  capture's CA is in every container's trust bundle, valid until %s\n", exp.Local().Format("2006-01-02"))
+						fmt.Printf("  capture's CA is in the containers' trust bundle (not those with ca_bundle: false), valid until %s\n", exp.Local().Format("2006-01-02"))
 					}
 				}
 			}

@@ -128,7 +128,11 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		case "allow":
 			nets = append(nets, internal("egress-"+c))
 			env := envOf(svc)
-			for k, v := range proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), containers) {
+			direct := slices.Clone(containers)
+			for _, i := range nw.Intercept {
+				direct = append(direct, i.Host) // the front end answers it inside; the proxy would refuse it
+			}
+			for k, v := range proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), direct) {
 				env[k] = v
 			}
 			services["proxy-"+c] = proxy(inst, c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)

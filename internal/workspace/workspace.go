@@ -162,8 +162,8 @@ func (ws *Workspace) check() error {
 		return errors.New("no members")
 	}
 	for name, m := range ws.Members {
-		if !nameRE.MatchString(name) || strings.HasPrefix(name, "gw-") || strings.HasPrefix(name, "proxy-") {
-			return fmt.Errorf("member %q: use lowercase letters, digits and dashes, not starting gw- or proxy-", name)
+		if !nameRE.MatchString(name) || strings.HasPrefix(name, "gw-") || strings.HasPrefix(name, "proxy-") || strings.HasPrefix(name, "holt-") {
+			return fmt.Errorf("member %q: use lowercase letters, digits and dashes, not starting gw-, proxy- or holt-", name)
 		}
 		if _, clash := ws.Services[name]; clash {
 			return fmt.Errorf("%q is both a member and a service", name)

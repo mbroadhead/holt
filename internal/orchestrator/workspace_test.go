@@ -396,7 +396,9 @@ func TestWorkspaceInterceptAndCapture(t *testing.T) {
 		!nw.Intercept[1].HTTP || !nw.NoCABundle["postgres"] || nw.Capture == nil || !slices.Equal(nw.Capture.Forward, []string{"example.com"}) {
 		t.Fatalf("network %+v", nw)
 	}
-	if inst.Policy["intercept api.tax.example"] != "-> postgres:5432 (https, http)" || !strings.HasPrefix(inst.Policy["capture"], "forward example.com") {
+	// Status says what capture enforces on containers, not the egress it overrides; web runs on the host.
+	if inst.Policy["intercept api.tax.example"] != "-> postgres:5432 (https, http)" || !strings.HasPrefix(inst.Policy["capture"], "forward example.com") ||
+		inst.Policy["api"] != "egress deny under capture (enforced)" || strings.Contains(inst.Policy["web"], "capture") {
 		t.Fatalf("policy %v", inst.Policy)
 	}
 	if plan, _ = Resolve(web); !slices.Contains(Grants(plan), "capture forward example.com") {

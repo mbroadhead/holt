@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -252,7 +253,14 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 			return nil, fmt.Errorf("capture's CA: %w", err)
 		}
 		if made {
+			// mitmproxy loads the new CA, and so must every container that read the
+			// old bundle at start (Node's NODE_EXTRA_CA_CERTS, Go's cached roots).
 			restart = append(restart, captureSvc)
+			for _, c := range slices.Sorted(maps.Keys(nw.Egress)) {
+				if !nw.Host[c] && !nw.NoCABundle[c] {
+					restart = append(restart, c)
+				}
+			}
 		}
 		parts = append(parts, ca)
 		if err := os.MkdirAll(filepath.Dir(CaptureFlows(inst.Name)), 0o700); err != nil {

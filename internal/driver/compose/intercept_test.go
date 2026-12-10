@@ -184,6 +184,22 @@ func netNames(v any) []string {
 	return nil
 }
 
+// A container behind an allow-list proxy reaches an intercepted host directly:
+// the proxy would refuse it, since intercept and allow cannot both name it.
+func TestInterceptedHostBypassesTheProxy(t *testing.T) {
+	nw := &driver.Network{
+		Egress:    map[string]driver.Egress{"api": {Mode: "allow", Allow: []string{"example.com"}}, "mock": {Mode: "deny"}, "postgres": {Mode: "deny"}},
+		Intercept: []driver.Intercept{{Host: "api.payments.example", To: "mock", Port: 8080}},
+	}
+	inst, spec := shopSpec(nw)
+	env := svcOf(renderDoc(t, inst, spec), "api")["environment"].(map[string]any)
+	for _, k := range []string{"NO_PROXY", "no_proxy"} {
+		if v, _ := env[k].(string); !slices.Contains(strings.Split(v, ","), "api.payments.example") {
+			t.Errorf("%s=%v", k, env[k])
+		}
+	}
+}
+
 func toStrings(v any) []string {
 	l, _ := v.([]any)
 	out := make([]string, len(l))

@@ -97,14 +97,15 @@ func TestReportAndSuggest(t *testing.T) {
 {"time": "2026-12-10T18:45:12.489Z", "instance": "shop", "container": "worker", "host": "smtp.example.org", "port": 0, "method": "DNS", "decision": "captured"}
 {"time": "2026-12-10T18:45:12.489Z", "instance": "shop", "container": "worker", "host": "smtp.example.org", "port": 587, "method": "TCP", "decision": "refused"}
 {"time": "2026-12-10T18:45:13.000Z", "instance": "shop", "container": "api", "host": "telemetry.example", "port": 0, "method": "DNS", "decision": "captured"}
+{"time": "2026-12-10T18:45:14.000Z", "instance": "shop", "container": "worker", "host": "", "port": 5432, "method": "TCP", "decision": "refused"}
 not json
 `
 	rs, err := ParseJSONL(strings.NewReader(log))
-	if err != nil || len(rs) != 6 {
+	if err != nil || len(rs) != 7 {
 		t.Fatalf("%d records, %v", len(rs), err)
 	}
 	hosts := Report(rs)
-	if len(hosts) != 3 || hosts[0].Host != "api.payments.example" || hosts[0].Connections != 2 || hosts[0].Lookups != 1 ||
+	if len(hosts) != 4 || hosts[0].Host != "api.payments.example" || hosts[0].Connections != 2 || hosts[0].Lookups != 1 ||
 		!hosts[0].HTTP || len(hosts[0].Samples) != 1 || hosts[0].Samples[0] != "POST /v1/charges" {
 		t.Fatalf("report %+v", hosts)
 	}
@@ -114,6 +115,7 @@ not json
 		"    worker: { allow: [smtp.example.org] }\n",
 		"    api: { allow: [telemetry.example] }\n",
 		"1 lookups from api, no connection",
+		"# Not in the draft: 1 connections from worker, port 5432 that no lookup named",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("suggest lacks %q:\n%s", want, got)
