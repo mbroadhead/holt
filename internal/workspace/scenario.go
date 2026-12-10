@@ -34,6 +34,7 @@ type scenarioFile struct {
 	Bootstrap  []Step                          `yaml:"bootstrap"`
 	Data       Data                            `yaml:"data"`
 	Secrets    secrets.Config                  `yaml:"secrets"`
+	Uses       map[string]string               `yaml:"uses"`
 }
 
 type scenarioComponent struct {
@@ -145,7 +146,7 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 		return nil, err
 	}
 	ws := &Workspace{Name: sf.Scenario, Members: map[string]Member{}, Services: sf.Services, Bootstrap: sf.Bootstrap,
-		Secrets: sf.Secrets, File: file, Scoped: true, Data: sf.Data}
+		Secrets: sf.Secrets, File: file, Scoped: true, Data: sf.Data, Uses: sf.Uses}
 	if sf.Network != nil {
 		nw := sf.Network.Network
 		if len(nw.Links) > 0 {

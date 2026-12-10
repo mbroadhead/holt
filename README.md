@@ -570,6 +570,61 @@ Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
 what asked (`exec <cmd>`, `run <process>`, a hook or step) and the pid; never
 the value. `holt secret log [-n N] [--json]` shows the latest.
 
+Two more sources: `command:<shell>` takes a command's output, such as a vendor
+CLI's "print the key", and `looks_like: '^test_'` on any secret refuses a
+value that does not match.
+
+### Service registry
+
+A team describes the services its apps use, one file each in `services/`
+beside the workspace files of any source (`~/.config/holt/workspaces/services`
+too). An entry holds environments and where a developer's own credential may
+be; never a value.
+
+```yaml
+# services/billing.yml
+name: billing
+envs:
+  mock:
+    intercept: { api.billing.example: billing-mock:8080 }
+  sandbox:
+    url: https://api.sandbox.billing.example   # set as BILLING_URL
+    egress: [api.sandbox.billing.example]
+    credentials:
+      BILLING_API_KEY:
+        looks_like: '^test_'
+        find:                                  # tried in order
+          - 1password: { tag: "holt:billing-sandbox" }
+          - gcp: { label: "holt-service=billing-sandbox" }
+          - keychain: { service: billing-sandbox }
+          - command: billing-cli config get test_key
+        mint: bin/billing-sandbox-key          # else a value per instance; revoke: optional
+  production:
+    class: production                          # never used by a local instance
+```
+
+`holt services discover [service...]` runs only those lookups and reports
+where each credential is, and whether it matches `looks_like`, never the
+value. Confirming writes references to `~/.config/holt/bindings.yml`, on
+this machine alone; `holt services ls` shows what is bound. A workspace or
+scenario picks an environment per service:
+
+```yaml
+uses:
+  billing: sandbox     # mock: the network follows
+```
+
+holt then sets `BILLING_URL` on every member, adds each credential as a
+secret from your binding (or minted; the workspace's own `secrets:` entry
+wins), puts the environment's `egress` hosts in each member's allow list
+under a network policy, or its `intercept` in the network for a mock. A
+credential nobody bound refuses `holt up` with the command to run, and a new
+binding is a new secret source, so `holt approve` asks. `holt capture report`
+names the registry service each host belongs to, and which hosts no entry
+has. Discovery finds only what a convention makes findable: agree a tag or
+label such as `holt:<service>-<env>`. Credentials reach `exec`, `run` and
+hooks; container members do not get secrets yet.
+
 ## Tests
 
 `go test ./...` runs the unit tests, with fake drivers and no Docker.

@@ -148,6 +148,32 @@ func (keychain) Get(ctx context.Context, ref string) ([]byte, Version, error) {
 
 func (keychain) Latest(context.Context, string) (Version, error) { return Version{}, ErrNoVersion }
 
+// command runs a shell command, such as a vendor CLI's "print the key", and
+// takes its output. Bound from a service registry's find, approved like any source.
+type command struct{}
+
+func (command) Get(ctx context.Context, ref string) ([]byte, Version, error) {
+	out, err := run(ctx, "sh", "-c", ref)
+	if err != nil {
+		return nil, Version{}, err
+	}
+	return bytes.TrimRight(out, "\r\n"), Version{}, nil
+}
+
+func (command) Latest(context.Context, string) (Version, error) { return Version{}, ErrNoVersion }
+
+// Read fetches a value from a from: of a builtin backend, outside any
+// config: discovery checks a value it found without keeping it.
+func Read(ctx context.Context, from string) ([]byte, error) {
+	r := &Resolver{}
+	bc, ref, err := Config{}.backendOf("VALUE", from)
+	if err != nil {
+		return nil, err
+	}
+	val, _, err := r.backend(bc).Get(ctx, ref)
+	return val, err
+}
+
 // file reads a file, such as a key a developer saved for a tool; ~ is home.
 type file struct{}
 

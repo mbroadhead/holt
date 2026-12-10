@@ -216,3 +216,22 @@ func TestAuditRecordsAccessNeverValues(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 }
+
+// A command source's output is the value, and looks_like refuses one that
+// does not match, such as a live key where a sandbox key belongs.
+func TestCommandSourceAndLooksLike(t *testing.T) {
+	cfg := Config{Values: map[string]Value{
+		"SANDBOX": {From: "command:printf test_1", LooksLike: "^test_"},
+		"LIVE":    {From: "command:printf live_1", LooksLike: "^test_"},
+	}}
+	if err := cfg.Check(); err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{Config: cfg, Group: "shop", StateDir: t.TempDir(), ConfigDir: t.TempDir()}
+	if v, err := r.resolve(context.Background(), "SANDBOX", false); err != nil || string(v) != "test_1" {
+		t.Fatalf("sandbox: %q %v", v, err)
+	}
+	if _, err := r.resolve(context.Background(), "LIVE", false); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("live key: %v", err)
+	}
+}

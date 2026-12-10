@@ -35,7 +35,12 @@ type Workspace struct {
 	// ComposeFiles run beside the members' own, so a repo needs no
 	// infrastructure files; relative to the workspace file, absolute once loaded.
 	ComposeFiles []string `yaml:"compose_files"`
-	File         string   `yaml:"-"`
+	// Uses picks an environment of each registry service: { billing: sandbox }.
+	Uses map[string]string `yaml:"uses"`
+	File string            `yaml:"-"`
+	// Unbound lists the credentials uses: needs that this developer has no
+	// binding for, as "<service> <env> <VAR>": holt up refuses until discovered.
+	Unbound []string `yaml:"-"`
 
 	// Set for a file from a remote source: the source, its fetched commit,
 	// and what holt approve must see again when a pull changes it.
@@ -295,6 +300,9 @@ func (ws *Workspace) check() error {
 		if _, err := catalog.Get(name); err != nil {
 			return err
 		}
+	}
+	if err := ws.applyUses(); err != nil {
+		return err
 	}
 	if err := ws.checkNetwork(); err != nil {
 		return err

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // Confirm asks a person to approve; nil, or false, refuses. The CLI sets it
@@ -182,6 +184,9 @@ var ErrNotApproved = errors.New("not approved")
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
 // With snapshot it also needs the plan's snapshot grants.
 func approve(plan Plan, snapshot bool) error {
+	if ws := plan.Workspace; ws != nil && len(ws.Unbound) > 0 {
+		return fmt.Errorf("%w: %s; run holt services discover, or bind it in %s", workspace.ErrUnbound, strings.Join(ws.Unbound, ", "), config.BindingsPath())
+	}
 	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {
 		return err

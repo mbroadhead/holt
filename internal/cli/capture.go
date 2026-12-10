@@ -54,7 +54,10 @@ func captureCmd() *cobra.Command {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", h.Host, or(strings.Join(ports, ","), "-"), strings.Join(h.Containers, ","),
 					h.Lookups, h.Connections, h.First.Local().Format("15:04:05"), h.Last.Local().Format("15:04:05"), or(strings.Join(h.Samples, "; "), "-"))
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			return printRegistryMatches(hosts)
 		},
 	}
 	report.Flags().BoolVar(&asJSON, "json", false, "print JSON")

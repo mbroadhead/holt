@@ -140,3 +140,11 @@ func TestRemoteSourceApproval(t *testing.T) {
 		t.Fatalf("no person: %v", err)
 	}
 }
+
+func TestUnboundCredentialRefusesUp(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	plan := Plan{Group: "shop", Workspace: &workspace.Workspace{Unbound: []string{"billing sandbox BILLING_API_KEY"}}}
+	if err := approve(plan, false); !errors.Is(err, workspace.ErrUnbound) || !strings.Contains(err.Error(), "holt services discover") {
+		t.Fatalf("unbound: %v", err)
+	}
+}

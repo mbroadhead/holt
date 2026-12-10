@@ -116,6 +116,8 @@ func (r *Resolver) backend(b BackendConfig) Backend {
 		return keychain{}
 	case "file":
 		return file{}
+	case "command":
+		return command{}
 	}
 	return pluginBackend{b}
 }
@@ -165,6 +167,17 @@ func (r *Resolver) names() []string {
 // max_age, or older but still the source's latest version; the source,
 // whose value is then kept; a stale copy when the source is unreachable.
 func (r *Resolver) resolve(ctx context.Context, name string, force bool) ([]byte, error) {
+	val, err := r.fetch(ctx, name, force)
+	if err == nil {
+		err = r.Config.Values[name].Check(val)
+		if err != nil {
+			err = fmt.Errorf("secret %s: %w", name, err)
+		}
+	}
+	return val, err
+}
+
+func (r *Resolver) fetch(ctx context.Context, name string, force bool) ([]byte, error) {
 	v := r.Config.Values[name]
 	if v.Value != "" {
 		r.audit(name, "holt.local.yml", "literal")
