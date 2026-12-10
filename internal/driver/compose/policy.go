@@ -96,6 +96,9 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 	for _, c := range containers {
 		svc := services[c].(map[string]any)
 		delete(svc, "ports")
+		// Read before the networks below replace the compose file's. Its bare name
+		// within its component (scope.go adds it) keeps to the rules for nw.Alias below.
+		declared := slices.DeleteFunc(declaredAliases(svc), func(a string) bool { return a == nw.Alias[c] })
 		nets := []string{internal("ingress-" + c)}
 		if nw.Links == nil {
 			nets = append(nets, internal("mesh"))
@@ -128,14 +131,24 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		}
 		sort.Strings(nets)
 		nets = dedupe(nets)
-		if len(aliased) == 0 {
+		if len(aliased) == 0 && len(declared) == 0 {
 			svc["networks"] = nets
 		} else {
 			nm := map[string]any{}
 			for _, n := range nets {
-				nm[n] = nil
+				var names []string
 				if aliased[n] {
-					nm[n] = map[string]any{"aliases": []string{nw.Alias[c]}}
+					names = append(names, nw.Alias[c])
+				}
+				// Never on a network that leaves Docker or reaches the proxy: an alias
+				// such as a mocked real host must not shadow that host on the way out.
+				if n != outside && n != "egress-"+c {
+					names = append(names, declared...)
+				}
+				nm[n] = nil
+				slices.Sort(names)
+				if names = slices.Compact(names); len(names) > 0 {
+					nm[n] = map[string]any{"aliases": names}
 				}
 			}
 			svc["networks"] = nm
@@ -275,6 +288,28 @@ func with(labels map[string]string, k, v string) map[string]string {
 	out := maps.Clone(labels)
 	out[k] = v
 	return out
+}
+
+// declaredAliases are the aliases svc's compose file gives it, on any of its
+// networks, sorted and without repeats.
+func declaredAliases(svc map[string]any) []string {
+	nets, _ := svc["networks"].(map[string]any) // a list form has no aliases
+	var out []string
+	for _, v := range nets {
+		opts, _ := v.(map[string]any)
+		switch as := opts["aliases"].(type) {
+		case []any:
+			for _, a := range as {
+				if s, ok := a.(string); ok && s != "" {
+					out = append(out, s)
+				}
+			}
+		case []string:
+			out = append(out, as...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func dedupe(s []string) []string {
