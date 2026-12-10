@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 func TestParse(t *testing.T) {
@@ -78,5 +82,42 @@ func TestPrepareRolls(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "egress")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReportAndSuggest(t *testing.T) {
+	// Lines as capture.py writes them (from a run against mitmproxy 11.1.3).
+	log := `{"time": "2026-12-10T18:45:11.344Z", "instance": "shop", "container": "api", "host": "api.payments.example", "port": 0, "method": "DNS", "decision": "captured"}
+{"time": "2026-12-10T18:45:11.793Z", "instance": "shop", "container": "api", "host": "api.payments.example", "port": 443, "method": "POST", "path": "/v1/charges", "status": 502, "decision": "refused"}
+{"time": "2026-12-10T18:45:11.800Z", "instance": "shop", "container": "api", "host": "api.payments.example", "port": 443, "method": "POST", "path": "/v1/charges", "status": 502, "decision": "refused"}
+{"time": "2026-12-10T18:45:12.489Z", "instance": "shop", "container": "worker", "host": "smtp.example.org", "port": 0, "method": "DNS", "decision": "captured"}
+{"time": "2026-12-10T18:45:12.489Z", "instance": "shop", "container": "worker", "host": "smtp.example.org", "port": 587, "method": "TCP", "decision": "refused"}
+{"time": "2026-12-10T18:45:13.000Z", "instance": "shop", "container": "api", "host": "telemetry.example", "port": 0, "method": "DNS", "decision": "captured"}
+not json
+`
+	rs, err := ParseJSONL(strings.NewReader(log))
+	if err != nil || len(rs) != 6 {
+		t.Fatalf("%d records, %v", len(rs), err)
+	}
+	hosts := Report(rs)
+	if len(hosts) != 3 || hosts[0].Host != "api.payments.example" || hosts[0].Connections != 2 || hosts[0].Lookups != 1 ||
+		!hosts[0].HTTP || len(hosts[0].Samples) != 1 || hosts[0].Samples[0] != "POST /v1/charges" {
+		t.Fatalf("report %+v", hosts)
+	}
+	got := Suggest(hosts)
+	for _, want := range []string{
+		"    api.payments.example: TODO-mock:8080   # 2 connections from api, port 443: POST /v1/charges\n",
+		"    worker: { allow: [smtp.example.org] }\n",
+		"    api: { allow: [telemetry.example] }\n",
+		"1 lookups from api, no connection",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("suggest lacks %q:\n%s", want, got)
+		}
+	}
+	var doc struct{ Network workspace.Network }
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil || doc.Network.Intercept["api.payments.example"].To != "TODO-mock" ||
+		doc.Network.Egress["worker"].Allow[0] != "smtp.example.org" {
+		t.Fatalf("the draft does not read as a network section: %v %+v", err, doc.Network)
 	}
 }

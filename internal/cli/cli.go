@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/orchestrator"
+	"github.com/mbroadhead/holt/internal/pki"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
 	"github.com/mbroadhead/holt/internal/router/caddy"
@@ -82,7 +84,7 @@ func Root() *cobra.Command {
 	}
 
 	var from, label string
-	var upRun bool
+	var upRun, upCapture bool
 	up := &cobra.Command{
 		Use:   "up",
 		Short: "Start this checkout's services and write .holt/env",
@@ -93,7 +95,7 @@ func Root() *cobra.Command {
 			if instanceFlag != "" && label != "" {
 				return fmt.Errorf("--instance already names its label; drop --label")
 			}
-			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag})
+			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag, Capture: upCapture})
 			if err != nil {
 				return err
 			}
@@ -110,6 +112,7 @@ func Root() *cobra.Command {
 	up.Flags().StringVar(&from, "from", "", "a new instance's data from the workspace's snapshot of this name")
 	up.Flags().StringVar(&label, "label", "", "a workspace instance of this label (<workspace>-<label>) instead of the branch's")
 	up.Flags().BoolVar(&upRun, "run", false, "then run every host member's web process, as holt run --all")
+	up.Flags().BoolVar(&upCapture, "capture", false, "capture this run: log every outbound lookup and connection, refuse them; see holt capture")
 	root.AddCommand(up)
 
 	root.AddCommand(&cobra.Command{
@@ -192,6 +195,11 @@ func Root() *cobra.Command {
 						line += fmt.Sprintf("  (%d allowed, %d refused since up)", c[0], c[1])
 					}
 					fmt.Println(line)
+				}
+				if _, ok := inst.Policy["capture"]; ok {
+					if exp, err := pki.Expiry(filepath.Join(compose.CaptureCADir(inst.Name), "ca.crt")); err == nil {
+						fmt.Printf("  capture's CA is in every container's trust bundle, valid until %s\n", exp.Local().Format("2006-01-02"))
+					}
 				}
 			}
 			return nil
@@ -699,6 +707,7 @@ func Root() *cobra.Command {
 	root.AddCommand(snapshotCmd(o))
 	root.AddCommand(secretCmd())
 	root.AddCommand(egressCmd())
+	root.AddCommand(captureCmd())
 	root.AddCommand(&cobra.Command{
 		Use:   "approve",
 		Short: "Approve what this checkout's config newly grants: container egress, links, secrets",

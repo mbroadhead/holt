@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
 )
@@ -352,5 +354,73 @@ func TestAnotherMembersCheckoutFindsTheInstance(t *testing.T) {
 	}
 	if _, err := Find(Target{Dir: api}); err == nil || !strings.Contains(err.Error(), "shop-feat-a, shop-feat-b: pass --instance") {
 		t.Fatalf("ambiguous: %v", err)
+	}
+}
+
+func TestWorkspaceInterceptAndCapture(t *testing.T) {
+	web, _ := shop(t)
+	file := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "shop.yml")
+	base, _ := os.ReadFile(file)
+	write := func(network string) {
+		os.WriteFile(file, append(append([]byte{}, base...), []byte(network)...), 0o644)
+	}
+	f := &fakeDriver{ups: map[string][]string{}}
+	o := Orchestrator{Driver: f}
+	Confirm = func(string) bool { return true } // a person approves capture's forwarding
+	t.Cleanup(func() { Confirm = nil })
+
+	// --capture on a workspace with no network section: this run only, and
+	// the approval stays what the config grants.
+	if _, _, err := o.UpWith(context.Background(), web, UpOptions{Capture: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f.network == nil || f.network.Capture == nil || len(f.network.Capture.Forward) != 0 {
+		t.Fatalf("--capture network %+v", f.network)
+	}
+	plan, err := Resolve(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := readApproval(plan.Group); a != nil && slices.ContainsFunc(a.Grants, func(g string) bool { return strings.HasPrefix(g, "capture") }) {
+		t.Fatalf("--capture recorded %v", a.Grants)
+	}
+
+	write("network:\n  intercept:\n    api.payments.example: api:8080\n    api.tax.example: { to: postgres:5432, http: true }\n" +
+		"  ca_bundle: { postgres: false }\n  capture: { forward: [example.com] }\n")
+	inst, _, err := o.Up(context.Background(), web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nw := f.network
+	if len(nw.Intercept) != 2 || nw.Intercept[0] != (driver.Intercept{Host: "api.payments.example", To: "api", Port: 8080}) ||
+		!nw.Intercept[1].HTTP || !nw.NoCABundle["postgres"] || nw.Capture == nil || !slices.Equal(nw.Capture.Forward, []string{"example.com"}) {
+		t.Fatalf("network %+v", nw)
+	}
+	if inst.Policy["intercept api.tax.example"] != "-> postgres:5432 (https, http)" || !strings.HasPrefix(inst.Policy["capture"], "forward example.com") {
+		t.Fatalf("policy %v", inst.Policy)
+	}
+	if plan, _ = Resolve(web); !slices.Contains(Grants(plan), "capture forward example.com") {
+		t.Fatalf("grants %v", Grants(plan))
+	}
+
+	for network, want := range map[string]string{
+		"network:\n  intercept:\n    api.payments.example: web:3000\n":                                                               "no container \"web\"",
+		"network:\n  intercept:\n    api.payments.example: nope:80\n":                                                                "no container \"nope\"",
+		"network:\n  intercept:\n    api.payments.example: api\n":                                                                    "container:port",
+		"network:\n  intercept:\n    '*.payments.example': api:80\n":                                                                 "not a hostname",
+		"network:\n  ca_bundle: { nope: false }\n":                                                                                   "no container \"nope\"",
+		"network:\n  capture: sometimes\n":                                                                                           "use refuse, forward",
+		"network:\n  capture: { forward: [bad_host] }\n":                                                                             "not a domain",
+		"network:\n  egress:\n    api: { allow: [\"*.payments.example\"] }\n  intercept:\n    api.payments.example: postgres:5432\n": "egress of api also allows it",
+	} {
+		write(network)
+		if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", network, err, want)
+		}
+	}
+	// With links, an allow list only conflicts where the container reaches the target.
+	write("network:\n  egress:\n    api: { allow: [api.payments.example] }\n  links: [api -> postgres]\n  intercept:\n    api.payments.example: postgres:5432\n")
+	if _, err := Resolve(web); err == nil {
+		t.Error("api reaches postgres and allows the host: no conflict reported")
 	}
 }

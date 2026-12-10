@@ -70,7 +70,7 @@ func supervise(forwards []string) string {
 	return b.String()
 }
 
-func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network, ports map[string][]gate, labels map[string]string) {
+func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network, ports map[string][]gate, labels map[string]string) error {
 	services := doc["services"].(map[string]any)
 	networks := map[string]any{outside: map[string]any{}}
 	internal := func(name string) string {
@@ -118,17 +118,19 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 				}
 			}
 		}
-		switch e := nw.Egress[c]; e.Mode {
+		e := nw.Egress[c]
+		if nw.Capture != nil {
+			e = driver.Egress{Mode: "deny"} // capture answers every name, and decides what goes out
+		}
+		switch e.Mode {
 		case "open":
 			nets = append(nets, outside)
 		case "allow":
 			nets = append(nets, internal("egress-"+c))
-			env := map[string]string{}
-			if old, ok := svc["environment"].(map[string]string); ok {
-				maps.Copy(env, old)
+			env := envOf(svc)
+			for k, v := range proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), containers) {
+				env[k] = v
 			}
-			maps.Copy(env, proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), containers))
-			svc["environment"] = env
 			services["proxy-"+c] = proxy(inst, c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)
 		}
 		sort.Strings(nets)
@@ -216,10 +218,14 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 			services["proxy-"+m] = proxy(inst, m, e.Allow, []string{outside}, published, labels, configs)
 		}
 	}
+	if err := applyTrust(doc, inst, nw, containers, links, labels, networks, configs); err != nil {
+		return err
+	}
 	doc["networks"] = networks
 	if len(configs) > 0 {
 		doc["configs"] = configs
 	}
+	return nil
 }
 
 // proxy is a tinyproxy that only opens connections to allow, and logs each

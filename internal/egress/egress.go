@@ -8,6 +8,7 @@ package egress
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,10 +28,19 @@ type Record struct {
 	Host      string    `json:"host"`
 	Port      int       `json:"port"`
 	Method    string    `json:"method"`
-	Decision  string    `json:"decision"` // allowed, refused, failed (the proxy could not reach it), pending
-	Path      string    `json:"path,omitempty"`
-	Status    int       `json:"status,omitempty"`
+	// allowed, refused, failed (could not reach it), pending; intercepted;
+	// capture's: captured (a DNS lookup it answered), refused, forwarded.
+	Decision string `json:"decision"`
+	Path     string `json:"path,omitempty"`
+	Status   int    `json:"status,omitempty"`
 }
+
+// The intercept front end's and the capture container's logs, beside the
+// proxies' (whose owners holt's reserved prefix keeps from these names).
+const (
+	Intercept = "holt-intercept"
+	Capture   = "holt-capture"
+)
 
 // rollMax is the size past which the previous runs' log is dropped.
 const rollMax = 10 << 20
@@ -95,28 +105,51 @@ func Read(instDir, instance string, all bool) ([]Record, error) {
 	}
 	var out []Record
 	for _, p := range logs {
-		owner := strings.TrimSuffix(filepath.Base(p), ".log")
-		files := []string{p}
-		if all {
-			files = []string{p + ".1", p}
+		rs, err := readLog(p, instance, all)
+		if err != nil {
+			return nil, err
 		}
-		for _, name := range files {
-			f, err := os.Open(name)
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			rs, err := Parse(f, instance, owner, time.Now())
-			f.Close()
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, rs...)
-		}
+		out = append(out, rs...)
 	}
 	slices.SortStableFunc(out, func(a, b Record) int { return a.Time.Compare(b.Time) })
+	return out, nil
+}
+
+// ReadCapture is Read of capture's log alone.
+func ReadCapture(instDir, instance string, all bool) ([]Record, error) {
+	return readLog(Path(instDir, Capture), instance, all)
+}
+
+func readLog(p, instance string, all bool) ([]Record, error) {
+	owner := strings.TrimSuffix(filepath.Base(p), ".log")
+	files := []string{p}
+	if all {
+		files = []string{p + ".1", p}
+	}
+	var out []Record
+	for _, name := range files {
+		f, err := os.Open(name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var rs []Record
+		switch owner {
+		case Intercept:
+			rs, err = ParseCaddy(f, instance)
+		case Capture:
+			rs, err = ParseJSONL(f)
+		default:
+			rs, err = Parse(f, instance, owner, time.Now())
+		}
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rs...)
+	}
 	return out, nil
 }
 
@@ -207,4 +240,57 @@ func stamp(s string, now time.Time) time.Time {
 		t = t.AddDate(-1, 0, 0)
 	}
 	return t
+}
+
+// ParseCaddy reads the intercept front end's access log: Caddy's JSON lines.
+// shortcut: Container is the front end, not the caller; map the request's
+// remote_ip to its container if a report needs the caller.
+func ParseCaddy(r io.Reader, instance string) ([]Record, error) {
+	var out []Record
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var l struct {
+			TS      float64 `json:"ts"`
+			Status  int     `json:"status"`
+			Request struct {
+				Method string    `json:"method"`
+				Host   string    `json:"host"`
+				URI    string    `json:"uri"`
+				TLS    *struct{} `json:"tls"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Request.Method == "" {
+			continue
+		}
+		port, host := 80, l.Request.Host
+		if l.Request.TLS != nil {
+			port = 443
+		}
+		if h, p, ok := strings.Cut(host, ":"); ok {
+			host = h
+			if n, err := strconv.Atoi(p); err == nil {
+				port = n
+			}
+		}
+		sec := int64(l.TS)
+		out = append(out, Record{Time: time.Unix(sec, int64((l.TS-float64(sec))*1e9)).UTC(), Instance: instance,
+			Container: Intercept, Host: host, Port: port, Method: l.Request.Method, Path: l.Request.URI,
+			Status: l.Status, Decision: "intercepted"})
+	}
+	return out, sc.Err()
+}
+
+// ParseJSONL reads records written as they are: capture's log.
+func ParseJSONL(r io.Reader) ([]Record, error) {
+	var out []Record
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var rec Record
+		if json.Unmarshal(sc.Bytes(), &rec) == nil && rec.Decision != "" {
+			out = append(out, rec)
+		}
+	}
+	return out, sc.Err()
 }

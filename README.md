@@ -281,6 +281,60 @@ network:
   enforced or advisory.
 - Under policy, containers cannot reach host members (`host.docker.internal`).
 
+#### Intercept: a real hostname answered by a mock
+
+```yaml
+network:
+  default: { egress: deny }
+  intercept:
+    api.payments.example: payments-mock:8080              # https://api.payments.example -> http://payments-mock:8080
+    api.tax.example: { to: tax-mock:8080, http: true }    # plain http on port 80 too
+  ca_bundle: { legacy-java: false }                      # keep this container's own trust store
+```
+
+Inside the instance each host resolves to one TLS front end (Caddy), which
+holds a certificate for exactly that name, signed on the host by the router's
+CA (run `holt router up` once first), and forwards with the original `Host`
+and `X-Forwarded-*`. The name resolves only on the target's networks: the
+mesh, or with `links`, the networks of containers linked to the target. The
+router CA's key never enters a container. Every container gets a CA bundle
+(the public roots plus holt's CA) mounted over `/etc/ssl/certs/ca-certificates.crt`
+and `/etc/ssl/cert.pem`, and `SSL_CERT_FILE`, `CURL_CA_BUNDLE`,
+`REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` unless set. Java keystores
+and apps that pin certificates need their own setup. A host both intercepted
+and in an `allow:` list of a container that reaches its target is refused.
+Requests through the front end show in `holt egress log` as `intercepted`.
+
+#### Capture: find the hosts an app calls
+
+`holt up --capture` (one run), `network: { capture: refuse }` in a
+workspace, or `network: capture` in a scenario. Every container's egress
+becomes deny, and each container's DNS falls through to a capture container:
+names the instance answers itself (containers, aliases, intercepted hosts)
+resolve as before; every other name resolves to capture, which logs the
+lookup and what connects next (HTTP and HTTPS through mitmproxy, any other
+TCP port through a catch-all) and refuses it.
+
+```yaml
+network:
+  capture: refuse                    # or forward (needs holt approve), or { forward: [registry.example.org] }
+```
+
+```sh
+holt capture report     # host, ports, containers, counts, first/last seen, sample requests
+holt capture suggest    # a network section to edit, not to apply blindly
+holt capture reset      # delete capture's CA, log and saved flows
+```
+
+Capture's CA is its own: self-signed per instance, valid 30 days, its key
+mounted only into the capture container, in the containers' bundle only while
+capture is on, never in the host's trust store; `holt status` shows when it
+is active. Without it (or with `ca_bundle: false`) a container's TLS fails,
+but the hostname is logged first. `forward` sends real requests (charges,
+emails, webhooks), so it needs `holt approve` and is refused under
+`data: { class: production }`. Only what runs during the capture is seen;
+addresses hard-coded as IPs skip DNS and are not caught.
+
 ### Snapshots
 
 Restoring a big dump takes minutes; do it once, in the main checkout, and let

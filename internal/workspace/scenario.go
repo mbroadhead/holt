@@ -58,8 +58,10 @@ func (n *scenarioNetwork) UnmarshalYAML(node *yaml.Node) error {
 			n.Default.Egress = Egress{Mode: "deny"}
 		case "open":
 			n.Default.Egress = Egress{Mode: "open"}
+		case "capture":
+			n.Default.Egress, n.Capture = Egress{Mode: "deny"}, &Capture{}
 		default:
-			return fmt.Errorf("line %d: network %q: use sealed, open or { default: …, egress: … }", node.Line, node.Value)
+			return fmt.Errorf("line %d: network %q: use sealed, open, capture or { default: …, egress: … }", node.Line, node.Value)
 		}
 		return nil
 	}

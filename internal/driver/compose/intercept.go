@@ -1,0 +1,319 @@
+package compose
+
+import (
+	"context"
+	_ "embed"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/egress"
+	"github.com/mbroadhead/holt/internal/pki"
+	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router/caddy"
+)
+
+// Intercept and capture. Both need the containers to trust a CA holt
+// controls, so either mounts one bundle over every container's trust store:
+// the public roots, the router's root for intercept, capture's own CA while
+// capture is on.
+const (
+	interceptSvc   = "holt-intercept"
+	captureSvc     = "holt-capture"
+	interceptImage = "caddy:2.8.4-alpine"
+	captureFile    = "FROM mitmproxy/mitmproxy:11.1.3\nRUN apt-get update -q && apt-get install -qy --no-install-recommends iptables\n"
+	bundleTarget   = "/etc/ssl/certs/ca-certificates.crt" // Debian, Ubuntu, Alpine
+	bundleAlias    = "/etc/ssl/cert.pem"                  // Alpine, macOS-style OpenSSL builds
+	// catchAll is where iptables sends every TCP port but DNS, HTTP and HTTPS.
+	catchAll = 9999
+)
+
+//go:embed capture.py
+var captureAddon string
+
+// caEnv point the common TLS stacks at the bundle, unless the service sets them.
+var caEnv = []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
+
+func trusted(nw *driver.Network) bool { return len(nw.Intercept) > 0 || nw.Capture != nil }
+
+func bundlePath(inst *registry.Instance) string {
+	return filepath.Join(registry.InstanceDir(inst.Name), "ca", "bundle.pem")
+}
+func interceptCerts(inst *registry.Instance) string {
+	return filepath.Join(registry.InstanceDir(inst.Name), "intercept", "certs")
+}
+
+// CaptureCADir holds capture's CA for inst; holt capture reset deletes it.
+func CaptureCADir(name string) string {
+	return filepath.Join(registry.InstanceDir(name), "capture", "ca")
+}
+
+// CaptureFlows is where capture saves the flows it saw, in mitmproxy's format.
+func CaptureFlows(name string) string {
+	return filepath.Join(registry.InstanceDir(name), "capture", "flows", "flows.mitm")
+}
+
+// captureNet is container i's ingress network under capture, and capture's
+// address on it: a /28 of a /22 picked from 10.128.0.0/9 by the project's
+// name, so render stays a function of the instance. Docker hands out the
+// lower half; capture takes .14, outside that range.
+// shortcut: two projects whose names hash to the same /22 cannot capture at
+// once (Docker refuses the overlap); probe docker's networks if that happens.
+func captureNet(project string, i int) (subnet, ipRange, ip string) {
+	h := fnv.New32a()
+	h.Write([]byte(project))
+	base := uint32(10)<<24 | 128<<16 + (h.Sum32()%8192)*1024 + uint32(i)*16
+	addr := func(n uint32) string {
+		b := make(net.IP, 4)
+		binary.BigEndian.PutUint32(b, n)
+		return b.String()
+	}
+	return addr(base) + "/28", addr(base) + "/29", addr(base + 14)
+}
+
+// applyTrust adds the CA bundle, the intercept front end and the capture
+// container to a policy's document.
+func applyTrust(doc map[string]any, inst *registry.Instance, nw *driver.Network, containers []string, links [][2]string,
+	labels map[string]string, networks, configs map[string]any) error {
+	if !trusted(nw) {
+		return nil
+	}
+	services := doc["services"].(map[string]any)
+	dir := registry.InstanceDir(inst.Name)
+	for _, c := range containers {
+		if nw.NoCABundle[c] {
+			continue
+		}
+		svc := services[c].(map[string]any)
+		for _, target := range []string{bundleTarget, bundleAlias} {
+			addVolume(svc, map[string]any{"type": "bind", "source": bundlePath(inst), "target": target, "read_only": true})
+		}
+		env := envOf(svc)
+		for _, k := range caEnv {
+			if _, ok := env[k]; !ok {
+				env[k] = bundleTarget
+			}
+		}
+	}
+
+	if len(nw.Intercept) > 0 {
+		var caddyfile strings.Builder
+		caddyfile.WriteString("{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\n")
+		site := func(addr, tls, to string) {
+			fmt.Fprintf(&caddyfile, "%s {\n%s\tlog {\n\t\toutput file /holt/intercept.log {\n\t\t\troll_disabled\n\t\t}\n\t\tformat json\n\t}\n\treverse_proxy %s\n}\n", addr, tls, to)
+		}
+		aliases := map[string][]string{} // network -> intercepted hosts the front end answers to there
+		for _, i := range nw.Intercept {
+			to := fmt.Sprintf("http://%s:%d", i.To, i.Port)
+			site("https://"+i.Host, fmt.Sprintf("\ttls /holt/certs/%s.crt /holt/certs/%s.key\n", i.Host, i.Host), to)
+			if i.HTTP {
+				site("http://"+i.Host, "", to)
+			}
+			if links == nil {
+				aliases["mesh"] = append(aliases["mesh"], i.Host)
+				continue
+			}
+			// Only where the target's callers are, so intercept never reaches past links.
+			for _, l := range links {
+				if l[0] == i.To || l[1] == i.To {
+					aliases[linkNet(l)] = append(aliases[linkNet(l)], i.Host)
+				}
+			}
+		}
+		networks[interceptSvc] = map[string]any{"internal": true} // so it is never on compose's default network
+		nets := map[string]any{interceptSvc: nil}
+		for n, hosts := range aliases {
+			slices.Sort(hosts)
+			nets[n] = map[string]any{"aliases": slices.Compact(hosts)}
+		}
+		configs[interceptSvc] = map[string]any{"content": caddyfile.String()}
+		services[interceptSvc] = map[string]any{
+			"image":    interceptImage,
+			"networks": nets,
+			"command":  []string{"caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"},
+			"configs":  []any{map[string]any{"source": interceptSvc, "target": "/etc/caddy/Caddyfile"}},
+			"volumes": []any{
+				map[string]any{"type": "bind", "source": interceptCerts(inst), "target": "/holt/certs", "read_only": true},
+				map[string]any{"type": "bind", "source": egress.Path(dir, interceptSvc), "target": "/holt/intercept.log"},
+			},
+			"restart": "unless-stopped",
+			"labels":  with(labels, "dev.holt.service", interceptSvc),
+		}
+	}
+
+	if nw.Capture != nil {
+		if len(containers) > 64 {
+			return fmt.Errorf("capture: %d containers; it addresses at most 64", len(containers))
+		}
+		type netConf struct {
+			Container string `json:"container"`
+			IP        string `json:"ip"`
+		}
+		conf := struct {
+			Instance string             `json:"instance"`
+			Forward  []string           `json:"forward"`
+			Nets     map[string]netConf `json:"nets"`
+		}{inst.Name, append([]string{}, nw.Capture.Forward...), map[string]netConf{}}
+		nets := map[string]any{}
+		for i, c := range containers {
+			subnet, ipRange, ip := captureNet(Project(inst), i)
+			networks["ingress-"+c] = map[string]any{"internal": true, "ipam": map[string]any{
+				"config": []any{map[string]any{"subnet": subnet, "ip_range": ipRange}},
+			}}
+			nets["ingress-"+c] = map[string]any{"ipv4_address": ip}
+			conf.Nets[subnet] = netConf{c, ip}
+			svc := services[c].(map[string]any)
+			svc["dns"] = []string{ip} // Docker's own DNS answers the instance's names first, then asks this
+			addDep(svc, captureSvc)
+		}
+		if len(nw.Capture.Forward) > 0 {
+			nets[outside] = nil
+		}
+		data, err := json.Marshal(conf)
+		if err != nil {
+			return err
+		}
+		configs[captureSvc+"-addon"] = map[string]any{"content": captureAddon}
+		configs[captureSvc+"-conf"] = map[string]any{"content": string(data)}
+		script := fmt.Sprintf("iptables -t nat -A PREROUTING -p tcp -m multiport ! --dports 53,80,443 -j REDIRECT --to-ports %d && "+
+			"exec mitmdump -q --set confdir=/holt/ca --set keep_host_header=true --set upstream_cert=false "+
+			"--set connection_strategy=lazy --set save_stream_file=/holt/flows/flows.mitm "+
+			"--mode reverse:http://capture.invalid@80 --mode reverse:https://capture.invalid@443 -s /holt/capture.py", catchAll)
+		services[captureSvc] = map[string]any{
+			"image":      "holt-capture:1",
+			"build":      map[string]any{"context": ".", "dockerfile_inline": captureFile},
+			"cap_add":    []string{"NET_ADMIN"}, // the redirect to the catch-all; only in this container
+			"entrypoint": []string{"sh", "-c", script},
+			"networks":   nets,
+			"configs": []any{
+				map[string]any{"source": captureSvc + "-addon", "target": "/holt/capture.py"},
+				map[string]any{"source": captureSvc + "-conf", "target": "/holt/capture.json"},
+			},
+			"volumes": []any{
+				map[string]any{"type": "bind", "source": egress.Path(dir, captureSvc), "target": "/holt/capture.log"},
+				map[string]any{"type": "bind", "source": CaptureCADir(inst.Name), "target": "/holt/ca"},
+				map[string]any{"type": "bind", "source": filepath.Dir(CaptureFlows(inst.Name)), "target": "/holt/flows"},
+			},
+			"restart": "unless-stopped",
+			"labels":  with(labels, "dev.holt.service", captureSvc),
+		}
+	}
+	return nil
+}
+
+// prepareTrust makes, on the host, the files applyTrust mounts: the bundle,
+// a leaf per intercepted host signed by the router's root, capture's CA.
+// Without capture the bundle is rebuilt without its CA, so containers stop
+// trusting it. It returns the services to restart, which loaded a
+// certificate or CA it has since replaced.
+func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Network) (restart []string, err error) {
+	if !trusted(nw) {
+		return nil, nil
+	}
+	roots, err := pki.SystemRoots(ctx, filepath.Join(registry.StateDir(), "ca"))
+	if err != nil {
+		return nil, err
+	}
+	parts := [][]byte{roots}
+	if len(nw.Intercept) > 0 {
+		crt := caddy.RootCert()
+		ca, key, err := pki.Load(crt, filepath.Join(filepath.Dir(crt), "root.key"))
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("intercept signs its certificates with the router's CA, which does not exist yet: run holt router up once")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("intercept: the router's CA: %w", err)
+		}
+		for _, i := range nw.Intercept {
+			made, err := pki.Leaf(ca, key, i.Host, interceptCerts(inst))
+			if err != nil {
+				return nil, fmt.Errorf("intercept %s: %w", i.Host, err)
+			}
+			if made && !slices.Contains(restart, interceptSvc) {
+				restart = append(restart, interceptSvc)
+			}
+		}
+		root, err := os.ReadFile(crt)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, root)
+	}
+	if nw.Capture != nil {
+		ca, made, err := pki.CaptureCA(CaptureCADir(inst.Name), inst.Name)
+		if err != nil {
+			return nil, fmt.Errorf("capture's CA: %w", err)
+		}
+		if made {
+			restart = append(restart, captureSvc)
+		}
+		parts = append(parts, ca)
+		if err := os.MkdirAll(filepath.Dir(CaptureFlows(inst.Name)), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	return restart, pki.WriteBundle(bundlePath(inst), parts...)
+}
+
+// envOf is svc's environment as a map it holds, whichever form it came in.
+func envOf(svc map[string]any) map[string]any {
+	env := map[string]any{}
+	switch old := svc["environment"].(type) {
+	case map[string]any:
+		env = old
+	case map[string]string:
+		for k, v := range old {
+			env[k] = v
+		}
+	case []any:
+		for _, kv := range old {
+			if s, ok := kv.(string); ok {
+				k, v, _ := strings.Cut(s, "=")
+				env[k] = v
+			}
+		}
+	}
+	svc["environment"] = env
+	return env
+}
+
+func addVolume(svc map[string]any, v map[string]any) {
+	var vols []any
+	switch old := svc["volumes"].(type) {
+	case []any:
+		vols = old
+	case []string:
+		for _, s := range old {
+			vols = append(vols, s)
+		}
+	}
+	svc["volumes"] = append(vols, v)
+}
+
+// addDep makes svc start after name.
+func addDep(svc map[string]any, name string) {
+	deps := map[string]any{}
+	switch old := svc["depends_on"].(type) {
+	case map[string]any:
+		deps = old
+	case map[string]map[string]string:
+		for k, v := range old {
+			deps[k] = v
+		}
+	case []any:
+		for _, d := range old {
+			if s, ok := d.(string); ok {
+				deps[s] = map[string]any{"condition": "service_started"}
+			}
+		}
+	}
+	deps[name] = map[string]any{"condition": "service_started"}
+	svc["depends_on"] = deps
+}

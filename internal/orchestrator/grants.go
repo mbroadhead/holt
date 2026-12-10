@@ -44,6 +44,11 @@ func Grants(plan Plan) []string {
 		for _, l := range nw.Links {
 			g = append(g, "link "+l[0]+" "+l[1])
 		}
+		if nw.Capture != nil {
+			for _, d := range nw.Capture.Forward {
+				g = append(g, "capture forward "+d) // logged, then sent to the real host
+			}
+		}
 		for provider, r := range nw.Relays {
 			for _, c := range r.Consumers {
 				g = append(g, "relay "+c+" "+provider) // a container reaches a host process

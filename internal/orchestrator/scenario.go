@@ -310,6 +310,15 @@ func (p *Plan) scopedNetwork() (*driver.Network, map[string]string, error) {
 	for _, s := range p.Services {
 		set(s.Name, s.Name, false)
 	}
+	containers := map[string]bool{}
+	for _, cs := range ctrs {
+		for _, c := range cs {
+			containers[c] = true
+		}
+	}
+	for _, s := range p.Services {
+		containers[s.Name] = true
+	}
 	for _, w := range p.Wires {
 		var to []string
 		switch {
@@ -330,6 +339,9 @@ func (p *Plan) scopedNetwork() (*driver.Network, map[string]string, error) {
 				link(c, t)
 			}
 		}
+	}
+	if err := networkExtras(ws.Network, nw, func(n string) bool { return containers[n] }, policy); err != nil {
+		return nil, nil, err
 	}
 	return nw, policy, nil
 }
