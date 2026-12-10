@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -36,6 +37,12 @@ type Workspace struct {
 	ComposeFiles []string `yaml:"compose_files"`
 	File         string   `yaml:"-"`
 
+	// Set for a file from a remote source: the source, its fetched commit,
+	// and what holt approve must see again when a pull changes it.
+	Source *config.Source `yaml:"-"`
+	Commit string         `yaml:"-"`
+	Trust  []string       `yaml:"-"`
+
 	// Set for a scenario file.
 	Scoped bool   `yaml:"-"` // compose services are named per component
 	Wires  []Wire `yaml:"-"`
@@ -55,10 +62,10 @@ type Member struct {
 	// one named after it (Repo, else the member's own name).
 	Component string `yaml:"component"`
 
-	Repo  string `yaml:"-"` // a scenario's repos.yml name
-	URL   string `yaml:"-"` // where repos.yml says it is cloned from
-	Ref   string `yaml:"-"` // a scenario's default binding to a git ref
-	Image string `yaml:"-"` // a scenario's default binding to an image
+	Repo  string `yaml:"repo"` // a repos.yml name, in place of path
+	URL   string `yaml:"-"`    // where repos.yml says it is cloned from
+	Ref   string `yaml:"-"`    // a scenario's default binding to a git ref
+	Image string `yaml:"-"`    // a scenario's default binding to an image
 }
 
 // Implicit is the name of the component a repo without components: is.
@@ -90,9 +97,10 @@ type Step struct {
 // Dir is the workspaces folder of holt's config dir.
 func Dir() string { return filepath.Join(config.Dir(), "workspaces") }
 
-// Files is every workspace file: Dir's, then those of config.yml's
-// workspace_dirs in order (a team repo's, say). A name already found wins,
-// so a file in Dir overrides a shared one of the same name.
+// Files is every workspace file: Dir's, then those of config.yml's local
+// workspace_dirs and scenarios in order (a team repo's, say), then the
+// remote ones'. A name already found wins, so a file in Dir overrides a
+// shared one of the same name, and a local one a remote one.
 func Files() ([]string, error) {
 	c, err := config.Load()
 	if err != nil {
@@ -100,8 +108,13 @@ func Files() ([]string, error) {
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, dir := range slices.Concat([]string{Dir()}, c.WorkspaceDirs, c.Scenarios) {
-		files, err := filepath.Glob(filepath.Join(expand(dir, config.Dir()), "*.yml"))
+	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources()) {
+		if src.Remote() {
+			if _, _, err := src.Fetched(); err != nil {
+				return nil, err
+			}
+		}
+		files, err := filepath.Glob(filepath.Join(expand(src.Dir(), ""), "*.yml"))
 		if err != nil {
 			return nil, err
 		}
@@ -141,9 +154,75 @@ func Load(file string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ws *Workspace
 	if isScenario(data) {
-		return loadScenario(file, data)
+		ws, err = loadScenario(file, data)
+	} else {
+		ws, err = loadWorkspace(file, data)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if src := remoteOf(file); src != nil {
+		if ws.Commit, _, err = src.Fetched(); err != nil {
+			return nil, err
+		}
+		ws.Source = src
+		if ws.Trust, err = trust(ws); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return ws, nil
+}
+
+// remoteOf is the remote source a file or folder is in, nil for a local one.
+func remoteOf(path string) *config.Source {
+	c, err := config.Load()
+	if err != nil {
+		return nil
+	}
+	path = expand(path, "")
+	for _, s := range c.Sources() {
+		if dir := expand(s.Dir(), ""); s.Remote() && (path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))) {
+			return &s
+		}
+	}
+	return nil
+}
+
+// relative reports whether p is neither absolute nor ~/....
+func relative(p string) bool {
+	return !filepath.IsAbs(p) && p != "~" && !strings.HasPrefix(p, "~/")
+}
+
+// trust is what a remote workspace runs on this machine beyond its grants:
+// each bootstrap command, and each compose file's folder (its Dockerfiles
+// and build contexts beside it) by git tree. Pulling a change to any of them
+// asks holt approve again; a pull that changes none asks nothing.
+func trust(ws *Workspace) ([]string, error) {
+	var t []string
+	for _, s := range ws.Bootstrap {
+		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run))
+	}
+	root := expand(ws.Source.Dir(), "")
+	for _, f := range ws.ComposeFiles {
+		rel, err := filepath.Rel(root, filepath.Dir(f))
+		if err != nil || strings.HasPrefix(rel, "..") {
+			t = append(t, "compose "+f) // outside the source: a path on this machine
+			continue
+		}
+		folder := strings.TrimPrefix(filepath.ToSlash(rel), ".")
+		out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD:"+folder).Output()
+		if err != nil {
+			return nil, fmt.Errorf("compose_files %s: %w", f, err)
+		}
+		name, _ := filepath.Rel(root, f)
+		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", filepath.ToSlash(name), strings.TrimSpace(string(out))))
+	}
+	return t, nil
+}
+
+func loadWorkspace(file string, data []byte) (*Workspace, error) {
 	var ws Workspace
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -167,6 +246,7 @@ func (ws *Workspace) check() error {
 	if len(ws.Members) == 0 {
 		return errors.New("no members")
 	}
+	var repos map[string]Repo // read once, if a member names one
 	for name, m := range ws.Members {
 		if !nameRE.MatchString(name) || strings.HasPrefix(name, "gw-") || strings.HasPrefix(name, "proxy-") || strings.HasPrefix(name, "holt-") {
 			return fmt.Errorf("member %q: use lowercase letters, digits and dashes, not starting gw-, proxy- or holt-", name)
@@ -174,8 +254,26 @@ func (ws *Workspace) check() error {
 		if _, clash := ws.Services[name]; clash {
 			return fmt.Errorf("%q is both a member and a service", name)
 		}
-		if m.Path == "" {
-			return fmt.Errorf("member %s: path is required", name)
+		switch {
+		case ws.Scoped: // a scenario's components got their paths from repos.yml
+		case m.Repo != "" && m.Path != "":
+			return fmt.Errorf("member %s: path and repo say the same thing; keep one", name)
+		case m.Repo != "":
+			if repos == nil {
+				var err error
+				if repos, err = Repos(filepath.Dir(ws.File)); err != nil {
+					return err
+				}
+			}
+			r, ok := repos[m.Repo]
+			if !ok {
+				return fmt.Errorf("member %s: no repo %q in %s", name, m.Repo, filepath.Join(filepath.Dir(ws.File), "repos.yml"))
+			}
+			m.Path, m.URL = r.Path, r.URL
+		case m.Path == "":
+			return fmt.Errorf("member %s: path or repo is required", name)
+		case relative(m.Path) && remoteOf(ws.File) != nil:
+			return fmt.Errorf("member %s: path %q would be inside holt's clone of the source; use repo: with a repos.yml entry, ~/... or an absolute path", name, m.Path)
 		}
 		m.Path = expand(m.Path, filepath.Dir(ws.File))
 		ws.Members[name] = m
@@ -334,7 +432,11 @@ func Check() ([]Finding, error) {
 		for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
 			m := ws.Members[name]
 			if id, err := gitwt.Identify(m.Path); err != nil || id.Root != m.Path {
-				out = append(out, Finding{f, fmt.Sprintf("member %s: %s is no git checkout", name, m.Path)})
+				p := fmt.Sprintf("member %s: %s is no git checkout", name, m.Path)
+				if _, err := os.Stat(m.Path); m.URL != "" && errors.Is(err, fs.ErrNotExist) {
+					p += fmt.Sprintf("; clone it: git clone %s %s", m.URL, m.Path) // never silently
+				}
+				out = append(out, Finding{f, p})
 				continue
 			}
 			envs := []map[string]string{m.Env}

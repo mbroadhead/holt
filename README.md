@@ -251,6 +251,29 @@ checkout, missing compose build folders and templates naming missing members.
 workspace_dirs: [~/src/team-config/holt]
 ```
 
+Or name the team repo by its git URL, and holt keeps its own clone under
+its state dir, using your git credentials:
+
+```yaml
+workspace_dirs:
+  - git: git@github.com:example/holt-workspaces.git
+    ref: main            # branch, tag or commit; default the remote's HEAD
+repos:                   # this machine's checkouts of repos.yml entries
+  web: { path: ~/work/web }
+```
+
+`holt ws pull` fetches it; `holt up` never reaches the network and reads the
+last fetch, and a source never fetched is an error naming that command.
+`holt ws ls` and `holt ws check` show each source's ref, commit and fetch
+time. The clone is read-only: a pull refuses local edits in it, and a local
+file of the same name wins over a remote one. Members of a remote file name
+a `repos.yml` entry with `repo: web` (or an absolute or `~` path); a relative
+path would land in holt's clone and is refused. `holt ws check` gives the
+clone command for a member whose checkout is missing. Each bootstrap command
+and each compose file's folder, by git tree, is a grant: a pull that changes
+one asks `holt approve` again, and the prompt gives the `git diff` since the
+commit a person last approved. A pull that changes neither asks nothing.
+
 A workspace file can bring the compose files itself, so a member's repo
 holds no infrastructure: `compose_files:` are relative to the workspace file,
 and holt sets `HOLT_CHECKOUT_<MEMBER>` (the name in upper case, `-` as `_`)

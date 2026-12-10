@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/secrets"
 )
@@ -103,9 +104,20 @@ func Repos(dir string) (map[string]Repo, error) {
 	if err := dec.Decode(&repos); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	remote := remoteOf(dir) != nil
 	for name, r := range repos {
+		if p := cfg.RepoPath(name); p != "" {
+			r.Path = p // this machine's own checkout, from config.yml's repos:
+		}
 		if r.Path == "" {
 			r.Path = filepath.Join("~", "src", name)
+		}
+		if remote && relative(r.Path) {
+			return nil, fmt.Errorf("%s: repo %s: path %q would be inside holt's clone of the source; use ~/... or an absolute path, or set repos.%s.path in config.yml", file, name, r.Path, name)
 		}
 		r.Path = expand(r.Path, dir)
 		repos[name] = r

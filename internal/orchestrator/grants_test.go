@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 func TestWideningNeedsAPerson(t *testing.T) {
@@ -108,5 +111,32 @@ func TestSnapshotVolumesNeedAPerson(t *testing.T) {
 	if err := approve(plan, true); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "snapshot volume db_data") ||
 		strings.Contains(err.Error(), "uploads") {
 		t.Fatalf("re-added volume: %v", err)
+	}
+}
+
+// A remote workspace's commands are grants, and the prompt names the source
+// commits since a person last approved, not since the last silent record.
+func TestRemoteSourceApproval(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	src := &config.Source{Git: "git@example.com:acme/holt.git"}
+	plan := func(commit string, trust ...string) Plan {
+		return Plan{Group: "shop", Workspace: &workspace.Workspace{Source: src, Commit: commit, Trust: trust}}
+	}
+	var asked []string
+	Confirm = func(p string) bool { asked = append(asked, p); return true }
+	defer func() { Confirm = nil }()
+	if err := approve(plan("aaaa", "bootstrap seed runs make seed"), false); err != nil || len(asked) != 1 {
+		t.Fatalf("first use: %v %q", err, asked)
+	}
+	if err := approve(plan("bbbb", "bootstrap seed runs make seed"), false); err != nil || len(asked) != 1 {
+		t.Fatalf("a pull that changes nothing granted asked: %v %q", err, asked)
+	}
+	if err := approve(plan("cccc", "bootstrap seed runs make seed --all"), false); err != nil || len(asked) != 2 ||
+		!strings.Contains(asked[1], "make seed --all") || !strings.Contains(asked[1], "diff aaaa cccc") {
+		t.Fatalf("changed command: %v %q", err, asked)
+	}
+	Confirm = nil
+	if err := approve(plan("dddd", "bootstrap seed runs rm -rf ~"), false); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("no person: %v", err)
 	}
 }

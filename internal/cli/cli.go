@@ -737,6 +737,9 @@ func Root() *cobra.Command {
 		Short: "Every workspace, its members, and its instances with their URLs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := printSources(); err != nil {
+				return err
+			}
 			all, err := workspace.All()
 			if err != nil {
 				return err
@@ -796,6 +799,9 @@ func Root() *cobra.Command {
 		Short: "Check every workspace file: it loads, members are checkouts, templates name real members",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := printSources(); err != nil {
+				return err
+			}
 			files, err := workspace.Files()
 			if err != nil {
 				return err
@@ -811,6 +817,42 @@ func Root() *cobra.Command {
 				return fmt.Errorf("%d problem(s) in %d workspace file(s)", len(found), len(files))
 			}
 			fmt.Printf("%d workspace file(s) ok\n", len(files))
+			return nil
+		},
+	})
+	ws.AddCommand(&cobra.Command{
+		Use:   "pull [git-url]",
+		Short: "Fetch remote workspace sources (config.yml's workspace_dirs and scenarios with git:); holt up never does",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			n := 0
+			for _, s := range cfg.Sources() {
+				if !s.Remote() || len(args) == 1 && args[0] != s.Git && args[0] != s.String() {
+					continue
+				}
+				n++
+				from, to, err := s.Pull()
+				switch {
+				case err != nil:
+					return err
+				case from == to:
+					fmt.Printf("%s: up to date at %.12s\n", s, to)
+				case from == "":
+					fmt.Printf("%s: fetched %.12s\n", s, to)
+				default:
+					fmt.Printf("%s: %.12s -> %.12s\n", s, from, to)
+				}
+			}
+			if n == 0 && len(args) == 1 {
+				return fmt.Errorf("no remote source %s in %s", args[0], filepath.Join(config.Dir(), "config.yml"))
+			}
+			if n == 0 {
+				fmt.Println("no remote sources: add { git: <url> } to workspace_dirs or scenarios in config.yml")
+			}
 			return nil
 		},
 	})
@@ -1026,4 +1068,35 @@ func confirm(q string) bool {
 	fmt.Fprintf(os.Stderr, "%s [y/N] ", q)
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y")
+}
+
+// printSources lists config.yml's remote workspace sources: URL, ref, the
+// commit holt reads and when it was fetched.
+func printSources() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	n := 0
+	for _, s := range cfg.Sources() {
+		if !s.Remote() {
+			continue
+		}
+		n++
+		ref := s.Ref
+		if ref == "" {
+			ref = "(remote HEAD)"
+		}
+		if commit, at, err := s.Fetched(); err != nil {
+			fmt.Fprintf(tw, "source\t%s\t%s\tnever fetched: holt ws pull\n", s.Git, ref)
+		} else {
+			fmt.Fprintf(tw, "source\t%s\t%s\t%.12s\tfetched %s\n", s.Git, ref, commit, at.Local().Format("2006-01-02 15:04"))
+		}
+	}
+	tw.Flush()
+	if n > 0 {
+		fmt.Println()
+	}
+	return nil
 }
