@@ -21,11 +21,16 @@ import (
 
 type Config struct {
 	// More folders of workspace files, such as a team repo's; ~ and paths
-	// relative to the config dir work.
-	WorkspaceDirs []string `yaml:"workspace_dirs"`
+	// relative to the config dir work, and { git: <url>, ref: <ref> } is a
+	// repo holt ws pull fetches.
+	WorkspaceDirs []Source `yaml:"workspace_dirs"`
 	// Scenarios are folders of scenario files with their repos.yml, such as
 	// a team repo's; read as workspace_dirs are.
-	Scenarios []string `yaml:"scenarios"`
+	Scenarios []Source `yaml:"scenarios"`
+	// Repos overrides where a repos.yml entry is checked out on this machine.
+	Repos map[string]struct {
+		Path string `yaml:"path"`
+	} `yaml:"repos"`
 	// Worktrees is where holt wt new checks a branch out: a path relative to
 	// the main checkout, ~/..., or absolute; {main} is the project's name,
 	// {branch} the branch's slug, {host}, {owner} and {repo} come from the
@@ -69,6 +74,32 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("%s: %w", file, err)
 	}
 	return c, nil
+}
+
+// Sources is every workspace_dirs and scenarios entry, local ones first, so
+// a local file wins over a remote one of the same name.
+func (c Config) Sources() []Source {
+	var local, remote []Source
+	for _, s := range append(append([]Source{}, c.WorkspaceDirs...), c.Scenarios...) {
+		if s.Remote() {
+			remote = append(remote, s)
+		} else {
+			local = append(local, s)
+		}
+	}
+	return append(local, remote...)
+}
+
+// RepoPath is where this machine checks out a repos.yml entry, when
+// config.yml's repos: says; "" otherwise.
+func (c Config) RepoPath(name string) string {
+	if p := home(c.Repos[name].Path); p != "" {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(Dir(), p) // as workspace_dirs resolves
+		}
+		return p
+	}
+	return ""
 }
 
 // WorktreePath is the worktrees template filled in for a main checkout, its

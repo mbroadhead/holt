@@ -251,6 +251,31 @@ checkout, missing compose build folders and templates naming missing members.
 workspace_dirs: [~/src/team-config/holt]
 ```
 
+Or name the team repo by its git URL, and holt keeps its own clone under
+its state dir, using your git credentials:
+
+```yaml
+workspace_dirs:
+  - git: git@github.com:example/holt-workspaces.git
+    ref: main            # branch, tag or commit; default the remote's HEAD
+repos:                   # this machine's checkouts of repos.yml entries
+  web: { path: ~/work/web }
+```
+
+`holt ws pull` fetches it; `holt up` never reaches the network and reads the
+last fetch. A source never fetched is skipped with a warning naming that
+command, so repos of no workspace still come up.
+`holt ws ls` and `holt ws check` show each source's ref, commit and fetch
+time. The clone is read-only: a pull and `holt up` refuse local edits in it,
+and a local file of the same name wins over a remote one. One URL at two refs
+gets a clone each. Members of a remote file name
+a `repos.yml` entry with `repo: web` (or an absolute or `~` path); a relative
+path would land in holt's clone and is refused. `holt ws check` gives the
+clone command for a member whose checkout is missing. Each bootstrap command
+and each compose file's folder, by git tree, is a grant: a pull that changes
+one asks `holt approve` again, and the prompt gives the `git diff` since the
+commit a person last approved. A pull that changes neither asks nothing.
+
 A workspace file can bring the compose files itself, so a member's repo
 holds no infrastructure: `compose_files:` are relative to the workspace file,
 and holt sets `HOLT_CHECKOUT_<MEMBER>` (the name in upper case, `-` as `_`)
@@ -546,6 +571,62 @@ Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
 (rolls over past 10 MB): time, instance, secret, source, how it was served,
 what asked (`exec <cmd>`, `run <process>`, a hook or step) and the pid; never
 the value. `holt secret log [-n N] [--json]` shows the latest.
+
+Two more sources: `command:<shell>` takes a command's output, such as a vendor
+CLI's "print the key", and `looks_like: '^test_'` on any secret refuses a
+value that does not match.
+
+### Integrations
+
+A team describes the outside services its apps call, one file each in
+`integrations/` beside the workspace files of any source, or in
+`~/.config/holt/integrations/`. A file holds environments and where a
+developer's own credential may be; never a value.
+
+```yaml
+# integrations/billing.yml
+name: billing
+envs:
+  mock:
+    intercept: { api.billing.example: billing-mock:8080 }
+  sandbox:
+    url: https://api.sandbox.billing.example   # set as BILLING_URL
+    egress: [api.sandbox.billing.example]
+    credentials:
+      BILLING_API_KEY:
+        looks_like: '^test_'
+        find:                                  # tried in order
+          - 1password: { tag: "holt:billing-sandbox" }
+          - gcp: { label: "holt-service=billing-sandbox" }
+          - keychain: { service: billing-sandbox }
+          - command: billing-cli config get test_key
+        mint: bin/billing-sandbox-key          # else a value per instance; revoke: optional
+  production:
+    class: production                          # never used by a local instance
+```
+
+`holt integrations discover [integration...]` runs only those lookups, tried
+in order until one gives a value that matches `looks_like`, and reports where
+each credential is, never the value. `command` lookups run only once you say
+yes (or pass `--commands`): a team repo's file would otherwise run its shell
+here. Confirming writes references to `~/.config/holt/bindings.yml`, on this
+machine alone; `holt integrations ls` shows what is bound. A workspace or
+scenario picks an environment per integration:
+
+```yaml
+uses:
+  billing: sandbox     # mock: the network follows
+```
+
+holt then sets `BILLING_URL` on every member, adds each credential as a
+secret from your binding (or minted; the workspace's own `secrets:` entry
+wins), puts the environment's `egress` hosts in each member's allow list
+under a network policy, or its `intercept` in the network for a mock. A
+credential nobody bound refuses `holt up` with the command to run, and a new
+binding is a new secret source, so `holt approve` asks. `holt capture report`
+names the integration each host belongs to, and which hosts none has. Discovery finds only what a convention makes findable: agree a tag or
+label such as `holt:<service>-<env>`. Credentials reach `exec`, `run` and
+hooks; container members do not get secrets yet.
 
 ## Tests
 

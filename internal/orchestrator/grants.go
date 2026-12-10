@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // Confirm asks a person to approve; nil, or false, refuses. The CLI sets it
@@ -67,6 +69,9 @@ func Grants(plan Plan) []string {
 			g = append(g, "secret "+name+" from "+v.From)
 		}
 	}
+	if plan.Workspace != nil {
+		g = append(g, plan.Workspace.Trust...) // a remote source's commands and compose folders
+	}
 	slices.Sort(g)
 	return g
 }
@@ -74,6 +79,7 @@ func Grants(plan Plan) []string {
 type approval struct {
 	Grants   []string  `json:"grants"`
 	Approved time.Time `json:"approved"`
+	Commit   string    `json:"commit,omitempty"` // a remote workspace source's, when approved
 }
 
 func approvalPath(group string) string {
@@ -92,12 +98,12 @@ func readApproval(group string) (*approval, error) {
 	return &a, json.Unmarshal(data, &a)
 }
 
-func writeApproval(group string, grants []string) error {
+func writeApproval(group string, grants []string, commit string) error {
 	path := approvalPath(group)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, _ := json.MarshalIndent(approval{Grants: grants, Approved: time.Now()}, "", "  ")
+	data, _ := json.MarshalIndent(approval{Grants: grants, Approved: time.Now(), Commit: commit}, "", "  ")
 	// A temp file of its own: parallel ups approving the same group must not
 	// rename each other's file away.
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
@@ -178,22 +184,35 @@ var ErrNotApproved = errors.New("not approved")
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
 // With snapshot it also needs the plan's snapshot grants.
 func approve(plan Plan, snapshot bool) error {
+	if ws := plan.Workspace; ws != nil && len(ws.Unbound) > 0 {
+		return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(ws.Unbound, ", "), config.BindingsPath())
+	}
 	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {
 		return err
 	}
+	var commit, moved string
+	if ws := plan.Workspace; ws != nil && ws.Source != nil {
+		commit = ws.Commit
+		if a != nil && a.Commit != "" && a.Commit != commit {
+			moved = fmt.Sprintf("\n%s moved since the last approval: git -C %s diff %.12s %.12s", ws.Source, ws.Source.Dir(), a.Commit, commit)
+		}
+	}
 	if len(pend) == 0 {
-		if a == nil || !slices.Equal(a.Grants, record) {
-			return writeApproval(plan.Group, record)
+		if a != nil && a.Commit != "" {
+			commit = a.Commit // the diff a person sees runs from what a person last approved
+		}
+		if a == nil || !slices.Equal(a.Grants, record) || a.Commit != commit {
+			return writeApproval(plan.Group, record, commit)
 		}
 		return nil
 	}
-	prompt := fmt.Sprintf("%s now grants:\n  %s\nApprove?", plan.Group, strings.Join(pend, "\n  "))
+	prompt := fmt.Sprintf("%s now grants:\n  %s%s\nApprove?", plan.Group, strings.Join(pend, "\n  "), moved)
 	if Confirm == nil || !Confirm(prompt) {
 		return fmt.Errorf("%w: %s now grants %s; a person must run holt approve in a terminal in this checkout",
 			ErrNotApproved, plan.Group, strings.Join(pend, ", "))
 	}
-	return writeApproval(plan.Group, record)
+	return writeApproval(plan.Group, record, commit)
 }
 
 // Approve is holt approve: it asks for whatever is pending in the checkout at

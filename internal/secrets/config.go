@@ -40,10 +40,28 @@ type Value struct {
 	// revoke runs on holt destroy with the value in the secret's env var.
 	Mint   string `yaml:"mint"`
 	Revoke string `yaml:"revoke"`
+	// LooksLike is a regexp every value must match, such as ^test_ for a
+	// sandbox key: a live key in its place is refused.
+	LooksLike string `yaml:"looks_like"`
+}
+
+// Check refuses a value that does not match looks_like.
+func (v Value) Check(val []byte) error {
+	if v.LooksLike == "" {
+		return nil
+	}
+	re, err := regexp.Compile(v.LooksLike)
+	if err != nil {
+		return fmt.Errorf("looks_like: %w", err)
+	}
+	if !re.Match(val) {
+		return fmt.Errorf("the value does not look like %s; refused", v.LooksLike)
+	}
+	return nil
 }
 
 // Builtin backend types; one of these names needs no backends entry.
-var builtin = map[string]bool{"age": true, "gcp": true, "1password": true, "keychain": true, "file": true}
+var builtin = map[string]bool{"age": true, "gcp": true, "1password": true, "keychain": true, "file": true, "command": true}
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 var envRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -122,6 +140,9 @@ func (c Config) Check() error {
 	for name, v := range c.Values {
 		if !envRE.MatchString(name) {
 			return fmt.Errorf("secret %q: the name is an env var name", name)
+		}
+		if _, err := regexp.Compile(v.LooksLike); err != nil {
+			return fmt.Errorf("secret %s: looks_like: %w", name, err)
 		}
 		if v.Value != "" {
 			continue
