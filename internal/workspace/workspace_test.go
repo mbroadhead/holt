@@ -58,3 +58,31 @@ members:
 		t.Fatalf("override: %+v %v", all, err)
 	}
 }
+
+func TestComposeFilesAndMemberWebPort(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, filepath.Join(dir, "web"))
+	os.MkdirAll(filepath.Join(dir, "env"), 0o755)
+	os.WriteFile(filepath.Join(dir, "env", "compose.yml"), []byte("services: {}\n"), 0o644)
+	load := func(body string) (*Workspace, error) {
+		file := filepath.Join(dir, "shop.yml")
+		os.WriteFile(file, []byte("name: shop\n"+body), 0o644)
+		return Load(file)
+	}
+
+	ws, err := load("members:\n  web: { path: web, web_port: app }\ncompose_files: [env/compose.yml]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.ComposeFiles[0] != filepath.Join(dir, "env", "compose.yml") || ws.Members["web"].WebPort != "app" {
+		t.Fatalf("%+v", ws)
+	}
+	for body, want := range map[string]string{
+		"members:\n  web: { path: web }\ncompose_files: [env/missing.yml]\n":               "compose_files",
+		"members:\n  web: { path: web, web_port: app, compose: { build: ., port: 80 } }\n": "drop one",
+	} {
+		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+}

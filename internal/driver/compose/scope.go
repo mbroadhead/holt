@@ -19,10 +19,10 @@ func componentNet(component string) string { return "c-" + component }
 
 // loadComponents loads each component's compose files and merges them into
 // one doc, every service, volume and network renamed for its component.
-func loadComponents(ctx context.Context, project string, comps []driver.Component) (map[string]any, error) {
+func loadComponents(ctx context.Context, project string, comps []driver.Component, env map[string]string) (map[string]any, error) {
 	merged := map[string]any{"services": map[string]any{}, "volumes": map[string]any{}, "networks": map[string]any{}}
 	for _, c := range comps {
-		doc, err := load(ctx, project, c.Files, c.Profiles)
+		doc, err := load(ctx, project, c.Files, c.Profiles, env)
 		if err != nil {
 			return nil, fmt.Errorf("component %s: %w", c.Name, err)
 		}

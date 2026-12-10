@@ -215,6 +215,59 @@ func TestWorkspaceFileErrors(t *testing.T) {
 	}
 }
 
+// A workspace file brings the compose files, so the member's repo has none:
+// they read the member's checkout from HOLT_CHECKOUT_<MEMBER>, which follows
+// the instance's binding, and the member's web_port is set in the workspace.
+func TestWorkspaceComposeFiles(t *testing.T) {
+	web, api := shop(t)
+	wsDir := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces")
+	envDir := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "shop-env")
+	os.MkdirAll(envDir, 0o755)
+	compose := filepath.Join(envDir, "compose.yml")
+	writeCompose := func(mount string) {
+		os.WriteFile(compose, []byte("services:\n  app:\n    image: nginx\n    volumes: [\""+mount+":/app\"]\n"), 0o644)
+	}
+	writeCompose("${HOLT_CHECKOUT_WEB}")
+	os.WriteFile(filepath.Join(wsDir, "shop.yml"), []byte(fmt.Sprintf(`name: shop
+members:
+  web: { path: %s, web_port: app }
+  api: { path: %s, compose: { build: docker, port: 80 } }
+compose_files: [../shop-env/compose.yml]
+`, web, api)), 0o644)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"app": {80}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	inst, _, err := o.Up(ctx, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := func(p string) string { r, _ := filepath.EvalSymlinks(p); return r } // the temp dir is under a symlink on macOS
+	if len(f.files) != 1 || len(f.files[0]) != 1 || f.files[0][0] != real(compose) {
+		t.Fatalf("file sets %v", f.files)
+	}
+	if f.env["HOLT_CHECKOUT_WEB"] != web || f.env["HOLT_CHECKOUT_API"] != api || real(f.env["HOLT_WORKSPACE_DIR"]) != real(wsDir) {
+		t.Fatalf("env %v", f.env)
+	}
+	if inst.Ports["web"] == 0 || inst.Ports["web"] != inst.Ports["app"] {
+		t.Fatalf("web does not go to app: %v", inst.Ports)
+	}
+
+	// A worktree's instance reads the worktree's checkout.
+	wt := web + "-feat"
+	git(t, web, "worktree", "add", "-q", "-b", "feat", wt)
+	if _, _, err := o.Up(ctx, wt); err != nil {
+		t.Fatal(err)
+	}
+	if f.env["HOLT_CHECKOUT_WEB"] != wt {
+		t.Fatalf("worktree env %v", f.env)
+	}
+
+	writeCompose("${HOLT_CHECKOUT_NOPE}")
+	if _, _, err := o.Up(ctx, web); err == nil || !strings.Contains(err.Error(), "HOLT_CHECKOUT_NOPE") {
+		t.Fatalf("unknown member: %v", err)
+	}
+}
+
 // A member that runs its own compose stack: web_port routes its host name and
 // PORT to that compose port, as it does for a single checkout.
 func TestWorkspaceMemberWebPort(t *testing.T) {

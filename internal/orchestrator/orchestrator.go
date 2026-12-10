@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -57,11 +58,13 @@ type Plan struct {
 	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
 	Group   string         // the workspace, else the project: names the personal secret store
 
-	ComposeFiles    []string // absolute; every member's in a workspace
-	ComposeProfiles []string // profiles of those files to turn on; every member's
-	WebPort         string   // a compose port key that serves the checkout's web
-	Imported        []string // the services those files define
-	Volumes         []string // the named volumes those files define, external ones left out
+	ComposeFiles    []string          // absolute; every member's in a workspace, and the workspace file's
+	ComposeSets     [][]string        // ComposeFiles by source: each member's, then the workspace's, each loaded on its own
+	ComposeEnv      map[string]string // what compose files interpolate: HOLT_CHECKOUT_<MEMBER>, HOLT_WORKSPACE_DIR
+	ComposeProfiles []string          // profiles of those files to turn on; every member's
+	WebPort         string            // a compose port key that serves the checkout's web
+	Imported        []string          // the services those files define
+	Volumes         []string          // the named volumes those files define, external ones left out
 
 	Shared map[string]bool // services on a server the workspace or project shares
 	Native map[string]bool // services the native driver runs as host processes
@@ -177,6 +180,9 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
 		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native,
 		Env: m.Env}
+	if len(m.ComposeFiles) > 0 {
+		plan.ComposeSets = [][]string{m.ComposeFiles}
+	}
 	if err := plan.Secrets.Check(); err != nil {
 		return Plan{}, err
 	}
@@ -217,7 +223,8 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
 	plan.MemberHooks, plan.MemberLinks = map[string]map[string][]string{}, map[string][]string{}
 	plan.MemberWeb = map[string]string{}
-	plan.ComposeFiles, plan.ComposeProfiles = nil, nil
+	plan.ComposeFiles, plan.ComposeSets, plan.ComposeProfiles = nil, nil, nil
+	plan.ComposeEnv = map[string]string{}
 	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
 	plan.Processes = map[string]map[string]catalog.Process{}
 	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
@@ -281,12 +288,15 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 			plan.MemberCompose[name] = ComposeSet{Files: mm.ComposeFiles, Profiles: mm.ComposeProfiles, SecretsEnv: mm.SecretsEnv}
 		} else {
 			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
+			if len(mm.ComposeFiles) > 0 {
+				plan.ComposeSets = append(plan.ComposeSets, mm.ComposeFiles)
+			}
 			plan.ComposeProfiles = append(plan.ComposeProfiles, mm.ComposeProfiles...)
-			if mm.WebPort != "" {
+			if web := or(mem.WebPort, mm.WebPort); web != "" {
 				if len(mp.Processes) > 0 {
-					return Plan{}, fmt.Errorf("member %s: web_port %s: the processes would get that port as PORT too; drop web_port or the processes", name, mm.WebPort)
+					return Plan{}, fmt.Errorf("member %s: web_port %s: the processes would get that port as PORT too; drop web_port or the processes", name, web)
 				}
-				plan.MemberWeb[name] = mm.WebPort
+				plan.MemberWeb[name] = web
 			}
 		}
 		rec := registry.Member{Checkout: checkout, Pinned: pinned, Env: mem.Env, Preset: or(mp.Name, "none"), ManifestEnv: mm.Env,
@@ -296,6 +306,14 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 		}
 		plan.Members[name] = rec
 		plan.Hosts[name] = ws.Host(name, variant)
+		plan.ComposeEnv[CheckoutVar(name)] = checkout
+	}
+	if len(ws.ComposeFiles) > 0 {
+		plan.ComposeFiles = append(plan.ComposeFiles, ws.ComposeFiles...)
+		plan.ComposeSets = append(plan.ComposeSets, ws.ComposeFiles)
+	}
+	if ws.File != "" {
+		plan.ComposeEnv["HOLT_WORKSPACE_DIR"] = filepath.Dir(ws.File)
 	}
 	for name, opts := range ws.Services {
 		if _, ok := want[name]; !ok || opts.Version != "" {
@@ -449,11 +467,40 @@ func or(s, fallback string) string {
 	return s
 }
 
+// CheckoutVar is the variable compose files read a member's checkout from:
+// HOLT_CHECKOUT_ and the member's name, upper case, dashes as underscores.
+func CheckoutVar(member string) string {
+	return "HOLT_CHECKOUT_" + strings.ToUpper(strings.ReplaceAll(member, "-", "_"))
+}
+
+var checkoutRef = regexp.MustCompile(`\$\{?(HOLT_CHECKOUT_[A-Za-z0-9_]+)`)
+
+// checkCheckoutRefs refuses a compose file that reads a member's checkout
+// holt does not set: docker compose would put an empty string there, and a
+// bind mount of "" or a build of the wrong folder fails far from its cause.
+func (p *Plan) checkCheckoutRefs() error {
+	for _, f := range p.ComposeFiles {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("compose_files: %w", err)
+		}
+		for _, m := range checkoutRef.FindAllSubmatch(data, -1) {
+			if v := string(m[1]); p.ComposeEnv[v] == "" {
+				return fmt.Errorf("compose_files %s reads %s, which names no member of this workspace", f, v)
+			}
+		}
+	}
+	return nil
+}
+
 // importCompose names the services of the plan's compose files, which must
 // not clash with a catalog service or a member.
 func (p *Plan) importCompose(ws *workspace.Workspace) error {
 	if len(p.ComposeFiles) == 0 {
 		return nil
+	}
+	if err := p.checkCheckoutRefs(); err != nil {
+		return err
 	}
 	names, err := manifest.ComposeServices(p.ComposeFiles)
 	if err != nil {
@@ -626,7 +673,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if !ok {
 			return nil, nil, fmt.Errorf("the %s driver cannot run compose_files", o.Driver.Name())
 		}
-		if published, err = imp.Published(ctx, plan.ComposeFiles, plan.ComposeProfiles); err != nil {
+		if published, err = imp.Published(ctx, plan.ComposeSets, plan.ComposeProfiles, plan.ComposeEnv); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -867,7 +914,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	}
 	comps := plan.components(&inst)
 	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 || len(comps) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeFiles, Profiles: plan.ComposeProfiles, Components: comps}); err != nil {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeSets, Profiles: plan.ComposeProfiles, Env: plan.ComposeEnv, Components: comps}); err != nil {
 			return nil, nil, err
 		}
 	}

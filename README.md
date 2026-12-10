@@ -251,6 +251,38 @@ checkout, missing compose build folders and templates naming missing members.
 workspace_dirs: [~/src/team-config/holt]
 ```
 
+A workspace file can bring the compose files itself, so a member's repo
+holds no infrastructure: `compose_files:` are relative to the workspace file,
+and holt sets `HOLT_CHECKOUT_<MEMBER>` (the name in upper case, `-` as `_`)
+to the checkout each member runs from in that instance, a worktree's for a
+worktree's instance, and `HOLT_WORKSPACE_DIR` to the workspace file's folder.
+`web_port:` on a member points its route and `PORT` at a compose port, as in
+its `holt.yml`, and wins over it.
+
+```yaml
+# ~/src/team-config/holt/shop.yml
+name: shop
+members:
+  web: { path: ~/src/shop, web_port: app }
+compose_files: [shop/compose.yml]
+```
+
+```yaml
+# ~/src/team-config/holt/shop/compose.yml
+services:
+  app:
+    build:
+      context: ${HOLT_CHECKOUT_WEB}
+      dockerfile: ${HOLT_WORKSPACE_DIR}/shop/Dockerfile
+    ports: ["80:80"]
+    volumes: ["${HOLT_CHECKOUT_WEB}:/app", "./app.ini:/etc/app.ini:ro"]
+```
+
+Each member's `compose_files` and the workspace's are loaded on their own, so
+relative paths resolve from each set's own first file; a service belongs to one
+set. A compose file that reads `HOLT_CHECKOUT_` of no member is refused.
+Scenario files keep compose files in their components' `holt.yml`.
+
 ### Network policy
 
 A `network:` section turns on policy for the workspace's containers. Each

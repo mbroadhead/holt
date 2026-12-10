@@ -31,7 +31,10 @@ type Workspace struct {
 	Bootstrap []Step                          `yaml:"bootstrap"`
 	Network   *Network                        `yaml:"network"`
 	Secrets   secrets.Config                  `yaml:"secrets"`
-	File      string                          `yaml:"-"`
+	// ComposeFiles run beside the members' own, so a repo needs no
+	// infrastructure files; relative to the workspace file, absolute once loaded.
+	ComposeFiles []string `yaml:"compose_files"`
+	File         string   `yaml:"-"`
 
 	// Set for a scenario file.
 	Scoped bool   `yaml:"-"` // compose services are named per component
@@ -45,6 +48,9 @@ type Member struct {
 	Path    string            `yaml:"path"` // its main checkout
 	Env     map[string]string `yaml:"env"`  // templated: .Services, .Members
 	Compose *App              `yaml:"compose"`
+	// WebPort is a compose port key that serves the member's web, as
+	// web_port in its holt.yml does; this one wins.
+	WebPort string `yaml:"web_port"`
 	// The component of the repo it runs; empty: the repo's only one, or the
 	// one named after it (Repo, else the member's own name).
 	Component string `yaml:"component"`
@@ -176,6 +182,16 @@ func (ws *Workspace) check() error {
 		if m.Compose != nil && m.Compose.Port == 0 {
 			return fmt.Errorf("member %s: compose.port is required", name)
 		}
+		if m.Compose != nil && m.WebPort != "" {
+			return fmt.Errorf("member %s: web_port routes to a compose_files port, and compose runs the member itself; drop one", name)
+		}
+	}
+	for i, f := range ws.ComposeFiles {
+		f = expand(f, filepath.Dir(ws.File))
+		if _, err := os.Stat(f); err != nil {
+			return fmt.Errorf("compose_files: %w", err)
+		}
+		ws.ComposeFiles[i] = f
 	}
 	for name := range ws.Services {
 		if _, err := catalog.Get(name); err != nil {

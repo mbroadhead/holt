@@ -25,8 +25,13 @@ type Spec struct {
 	Apps     []App
 	Network  *Network // nil: no policy
 	Restore  *Restore // a new instance's data, from a snapshot
-	Files    []string // compose files whose services run beside Services
-	Profiles []string // compose profiles of Files to turn on
+	// Files are sets of compose files whose services run beside Services.
+	// Each set is loaded on its own, so its relative paths resolve from its
+	// own first file, as docker compose resolves them; one member's files
+	// form a set, the workspace file's another.
+	Files    [][]string
+	Profiles []string          // compose profiles of Files to turn on
+	Env      map[string]string // variables Files and Components interpolate, such as HOLT_CHECKOUT_<MEMBER>
 	// A scenario's components, each with its own compose files, whose
 	// services and volumes are named <component>--<name>.
 	Components []Component
@@ -45,10 +50,10 @@ type Component struct {
 // Importer runs services from compose files a repo already has. A driver
 // that cannot leaves it out.
 type Importer interface {
-	// Published is, per service of files, the container ports it publishes.
-	// Each gets an allocated loopback port: key the service for the first,
-	// service-<port> for the rest.
-	Published(ctx context.Context, files, profiles []string) (map[string][]int, error)
+	// Published is, per service of the file sets, the container ports it
+	// publishes. Each gets an allocated loopback port: key the service for
+	// the first, service-<port> for the rest. env is what the files interpolate.
+	Published(ctx context.Context, sets [][]string, profiles []string, env map[string]string) (map[string][]int, error)
 }
 
 // PortKey is the port key of a compose file service's i-th published port.

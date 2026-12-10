@@ -166,11 +166,11 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	var err error
 	switch {
 	case len(spec.Components) > 0:
-		if imported, err = loadComponents(ctx, Project(inst), spec.Components); err != nil {
+		if imported, err = loadComponents(ctx, Project(inst), spec.Components, spec.Env); err != nil {
 			return err
 		}
 	case len(spec.Files) > 0:
-		if imported, err = load(ctx, Project(inst), spec.Files, spec.Profiles); err != nil {
+		if imported, err = loadSets(ctx, Project(inst), spec.Files, spec.Profiles, spec.Env); err != nil {
 			return err
 		}
 	}

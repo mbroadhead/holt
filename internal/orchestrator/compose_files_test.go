@@ -21,7 +21,7 @@ func TestComposeFilesGetPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(d.files, []string{filepath.Join(main, "docker", "compose.yml")}) {
+	if len(d.files) != 1 || !slices.Equal(d.files[0], []string{filepath.Join(main, "docker", "compose.yml")}) {
 		t.Fatalf("files %v", d.files)
 	}
 	p1, p2 := inst.Ports["cache"], inst.Ports["cache-9000"]
