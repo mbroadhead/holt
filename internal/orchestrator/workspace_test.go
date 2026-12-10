@@ -215,6 +215,40 @@ func TestWorkspaceFileErrors(t *testing.T) {
 	}
 }
 
+// A member that runs its own compose stack: web_port routes its host name and
+// PORT to that compose port, as it does for a single checkout.
+func TestWorkspaceMemberWebPort(t *testing.T) {
+	web, _ := shop(t)
+	os.WriteFile(filepath.Join(web, "compose.yml"), []byte("services:\n  app: { image: nginx }\n"), 0o644)
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte("compose_files: [compose.yml]\nweb_port: app\n"), 0o644)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"app": {80}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	inst, _, err := o.Up(ctx, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Ports["web"] == 0 || inst.Ports["web"] != inst.Ports["app"] {
+		t.Fatalf("member web does not go to app: %v", inst.Ports)
+	}
+	if env := envMap(t, web); env["PORT"] != fmt.Sprint(inst.Ports["app"]) {
+		t.Fatalf("PORT %s, app %d", env["PORT"], inst.Ports["app"])
+	}
+	again, _, err := o.Up(ctx, web)
+	if err != nil || again.Ports["web"] != inst.Ports["web"] {
+		t.Fatalf("port moved on a second up: %v %v", again.Ports, err)
+	}
+
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte("compose_files: [compose.yml]\nweb_port: nope\n"), 0o644)
+	if _, _, err := o.Up(ctx, web); err == nil || !strings.Contains(err.Error(), "member web: web_port nope") {
+		t.Fatalf("unknown web_port: %v", err)
+	}
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte("compose_files: [compose.yml]\nweb_port: app\nprocesses:\n  web: { cmd: x }\n"), 0o644)
+	if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), "PORT") {
+		t.Fatalf("web_port with processes: %v", err)
+	}
+}
+
 func TestWorkspaceNetworkPolicy(t *testing.T) {
 	web, _ := shop(t)
 	file := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "shop.yml")
