@@ -185,8 +185,13 @@ func Root() *cobra.Command {
 				}
 				sort.Strings(names)
 				fmt.Println("\nNETWORK POLICY")
+				counts := egressCounts(inst)
 				for _, n := range names {
-					fmt.Printf("  %-12s %s\n", n, inst.Policy[n])
+					line := fmt.Sprintf("  %-12s %s", n, inst.Policy[n])
+					if c, ok := counts[n]; ok {
+						line += fmt.Sprintf("  (%d allowed, %d refused since up)", c[0], c[1])
+					}
+					fmt.Println(line)
 				}
 			}
 			return nil
@@ -693,6 +698,7 @@ func Root() *cobra.Command {
 	root.AddCommand(machineCmds(o)...)
 	root.AddCommand(snapshotCmd(o))
 	root.AddCommand(secretCmd())
+	root.AddCommand(egressCmd())
 	root.AddCommand(&cobra.Command{
 		Use:   "approve",
 		Short: "Approve what this checkout's config newly grants: container egress, links, secrets",

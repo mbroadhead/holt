@@ -271,7 +271,9 @@ network:
 
 - `deny`: no route out. `open`: full egress. `allow`: an HTTPS proxy
   (`HTTP(S)_PROXY` set) that lets CONNECT through to port 443 on the listed
-  domains only.
+  domains only. Each proxy logs every request, allowed, refused or failed:
+  `holt egress log [-n N] [--json] [--container C] [--refused] [--all]`
+  shows them, and `holt status` counts them per container since the last `up`.
 - `links` pairs containers that may talk; the rest cannot resolve each other.
   A link is two-way.
 - Host members cannot be enforced: `allow` gives them a proxy and

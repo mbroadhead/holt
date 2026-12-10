@@ -368,7 +368,7 @@ bootstrap:                     <span class="c"># after services are up, before a
   links:                             <span class="c"># omit: every container reaches every other</span>
     - api -> postgres</code></pre>
   <ul>
-    <li><code>deny</code>: no route out. <code>open</code>: full egress. <code>allow</code>: an HTTPS proxy that lets CONNECT through to port 443 on the listed domains only.</li>
+    <li><code>deny</code>: no route out. <code>open</code>: full egress. <code>allow</code>: an HTTPS proxy that lets CONNECT through to port 443 on the listed domains only. Each proxy logs every request, allowed, refused or failed: <code>holt egress log</code> shows them, and <code>holt status</code> counts them per container since the last <code>up</code>.</li>
     <li><code>links</code> pairs containers that may talk; the rest cannot resolve each other. A link is two-way.</li>
     <li>Host members cannot be enforced: <code>allow</code> gives them a proxy a program may ignore. <code>holt status</code> marks each rule enforced or advisory.</li>
     <li>Under policy, containers cannot reach host members.</li>

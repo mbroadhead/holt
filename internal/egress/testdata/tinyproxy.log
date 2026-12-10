@@ -1,0 +1,19 @@
+NOTICE    Dec 10 18:29:53.305 [1]: Initializing tinyproxy ...
+INFO      Dec 10 18:29:53.306 [1]: Starting main loop. Accepting connections.
+CONNECT   Dec 10 18:29:57.443 [1]: Connect (file descriptor 5): 172.17.0.1
+CONNECT   Dec 10 18:29:57.443 [1]: Request (file descriptor 5): CONNECT example.com:443 HTTP/1.1
+INFO      Dec 10 18:29:57.444 [1]: No upstream proxy for example.com
+INFO      Dec 10 18:29:57.444 [1]: opensock: opening connection to example.com:443
+CONNECT   Dec 10 18:30:02.955 [1]: Request (file descriptor 7): CONNECT telemetry.invalid.test:443 HTTP/1.1
+NOTICE    Dec 10 18:30:02.956 [1]: Proxying refused on filtered domain "telemetry.invalid.test"
+CONNECT   Dec 10 18:30:02.611 [1]: Established connection to host "example.com" using file descriptor 6.
+INFO      Dec 10 18:30:02.900 [1]: Closed connection between local client (fd:5) and remote client (fd:6)
+CONNECT   Dec 10 18:30:03.000 [1]: Request (file descriptor 5): GET http://example.com/x HTTP/1.1
+CONNECT   Dec 10 18:30:05.077 [1]: Established connection to host "example.com" using file descriptor 6.
+CONNECT   Dec 10 18:30:05.244 [1]: Request (file descriptor 5): GET http://nope.test/y HTTP/1.1
+NOTICE    Dec 10 18:30:05.244 [1]: Proxying refused on filtered domain "nope.test"
+CONNECT   Dec 10 18:30:34.937 [1]: Request (file descriptor 5): CONNECT example.com:8443 HTTP/1.1
+INFO      Dec 10 18:30:34.939 [1]: Refused CONNECT method on port 8443
+CONNECT   Dec 10 18:30:34.982 [1]: Request (file descriptor 5): CONNECT nx.invalid:443 HTTP/1.1
+ERROR     Dec 10 18:30:35.081 [1]: opensock: Could not retrieve address info for nx.invalid:443: Name does not resolve
+CONNECT   Dec 10 18:31:00.000 [1]: Request (file descriptor 5): GET http://slow.example:8080/ HTTP/1.1

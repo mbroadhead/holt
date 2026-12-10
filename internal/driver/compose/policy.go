@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/egress"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -31,6 +32,7 @@ const (
 	proxyPort         = 8888
 	gatewayDockerfile = "FROM alpine:3.20\nRUN apk add --no-cache socat\n"
 	proxyDockerfile   = "FROM alpine:3.20\nRUN apk add --no-cache tinyproxy\n"
+	proxyLog          = "/var/log/holt/proxy.log"
 )
 
 // gate is one port a gateway publishes: host on 127.0.0.1 to target in the container.
@@ -127,7 +129,7 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 			}
 			maps.Copy(env, proxyEnv(fmt.Sprintf("http://proxy-%s:%d", c, proxyPort), containers))
 			svc["environment"] = env
-			services["proxy-"+c] = proxy(c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)
+			services["proxy-"+c] = proxy(inst, c, e.Allow, []string{outside, "egress-" + c}, nil, labels, configs)
 		}
 		sort.Strings(nets)
 		nets = dedupe(nets)
@@ -211,7 +213,7 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 	for _, m := range hosts {
 		if e := nw.Egress[m]; e.Mode == "allow" {
 			published := []string{fmt.Sprintf("127.0.0.1:%d:%d", inst.Ports[driver.ProxyKey(m)], proxyPort)}
-			services["proxy-"+m] = proxy(m, e.Allow, []string{outside}, published, labels, configs)
+			services["proxy-"+m] = proxy(inst, m, e.Allow, []string{outside}, published, labels, configs)
 		}
 	}
 	doc["networks"] = networks
@@ -220,12 +222,13 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 	}
 }
 
-// proxy is a tinyproxy that only opens connections to allow.
-func proxy(owner string, allow, nets, published []string, labels map[string]string, configs map[string]any) map[string]any {
+// proxy is a tinyproxy that only opens connections to allow, and logs each
+// request to the file egress.Prepare made for owner.
+func proxy(inst *registry.Instance, owner string, allow, nets, published []string, labels map[string]string, configs map[string]any) map[string]any {
 	conf, filter := "proxy-"+owner+"-conf", "proxy-"+owner+"-filter"
 	configs[conf] = map[string]any{"content": fmt.Sprintf(
-		"User nobody\nGroup nobody\nPort %d\nListen 0.0.0.0\nTimeout 600\nLogLevel Info\n"+
-			"FilterType ere\nFilterDefaultDeny Yes\nFilter \"/etc/tinyproxy/filter\"\nConnectPort 443\n", proxyPort)}
+		"User nobody\nGroup nobody\nPort %d\nListen 0.0.0.0\nTimeout 600\nLogLevel Info\nLogFile \"%s\"\n"+
+			"FilterType ere\nFilterDefaultDeny Yes\nFilter \"/etc/tinyproxy/filter\"\nConnectPort 443\n", proxyPort, proxyLog)}
 	configs[filter] = map[string]any{"content": Filter(allow)}
 	svc := map[string]any{
 		"image":    "holt-proxy:1",
@@ -236,7 +239,8 @@ func proxy(owner string, allow, nets, published []string, labels map[string]stri
 			map[string]any{"source": conf, "target": "/etc/tinyproxy/tinyproxy.conf"},
 			map[string]any{"source": filter, "target": "/etc/tinyproxy/filter"},
 		},
-		"labels": with(labels, "dev.holt.service", "proxy-"+owner),
+		"volumes": []any{map[string]any{"type": "bind", "source": egress.Path(registry.InstanceDir(inst.Name), owner), "target": proxyLog}},
+		"labels":  with(labels, "dev.holt.service", "proxy-"+owner),
 	}
 	if published != nil {
 		svc["ports"] = published

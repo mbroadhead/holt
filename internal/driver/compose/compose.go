@@ -20,6 +20,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/egress"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -183,6 +184,17 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	}
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {
 		return err
+	}
+	if nw := spec.Network; nw != nil {
+		var owners []string
+		for c, e := range nw.Egress {
+			if e.Mode == "allow" {
+				owners = append(owners, c)
+			}
+		}
+		if err := egress.Prepare(registry.InstanceDir(inst.Name), owners); err != nil {
+			return err
+		}
 	}
 	if spec.Restore != nil {
 		if err := restore(ctx, inst, spec.Restore); err != nil {

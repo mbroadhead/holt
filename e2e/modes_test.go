@@ -265,3 +265,57 @@ func readLine(t *testing.T, port int) string {
 	t.Fatalf("127.0.0.1:%d: %v", port, last)
 	return ""
 }
+
+// An allow-list proxy logs each request, and holt egress log reads it back:
+// refused for a host off the list, allowed or failed (offline) for one on it.
+func TestEgressLogRecordsProxyDecisions(t *testing.T) {
+	r := newHolt(t)
+	app := repo(t, map[string]string{
+		"holt.yml": "project: e2eegressapp\npreset: none\ncompose_files: [compose.yml]\n",
+		"compose.yml": `services:
+  box:
+    image: alpine
+    init: true
+    command: ["sleep", "infinity"]
+`,
+	})
+	ws := filepath.Join(r.config, "workspaces")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := "name: e2eegress\nmembers:\n  app:\n    path: " + app + "\nnetwork:\n  egress:\n    box: { allow: [example.com] }\n"
+	if err := os.WriteFile(filepath.Join(ws, "e2eegress.yml"), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	approved := filepath.Join(r.state, "approved")
+	if err := os.MkdirAll(approved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(approved, "e2eegress.json"), []byte(`{"grants": ["link * *", "egress box allow example.com"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.must(app, "up")
+	for _, u := range []string{"http://nope.test/", "http://example.com/"} {
+		exec.Command("docker", "exec", "holt-e2eegress-box-1", "wget", "-q", "-T", "10", "-O", "/dev/null", u).Run() // the log, not the fetch, is under test
+	}
+	decided := map[string]string{}
+	for range 20 { // tinyproxy writes the outcome after the request returns
+		decided = map[string]string{}
+		for _, line := range strings.Split(strings.TrimSpace(r.must(app, "egress", "log", "--json")), "\n") {
+			var rec struct{ Container, Host, Decision string }
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Container == "box" {
+				decided[rec.Host] = rec.Decision
+			}
+		}
+		if decided["nope.test"] != "" && decided["example.com"] != "pending" && decided["example.com"] != "" {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if decided["nope.test"] != "refused" || (decided["example.com"] != "allowed" && decided["example.com"] != "failed") {
+		t.Fatalf("decisions %v", decided)
+	}
+	if out := r.must(app, "status"); !strings.Contains(out, "refused since up") {
+		t.Fatalf("status has no egress counts:\n%s", out)
+	}
+}

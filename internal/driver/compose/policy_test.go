@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/egress"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -43,6 +44,7 @@ func TestPolicyLayout(t *testing.T) {
 			Networks    []string          `yaml:"networks"`
 			Environment map[string]string `yaml:"environment"`
 			Command     []string          `yaml:"command"`
+			Volumes     []any             `yaml:"volumes"`
 		} `yaml:"services"`
 		Networks map[string]struct {
 			Internal bool `yaml:"internal"`
@@ -88,6 +90,18 @@ func TestPolicyLayout(t *testing.T) {
 	}
 	if got := doc.Configs["proxy-api-filter"].Content; got != "^example\\.com$\n" {
 		t.Errorf("api filter %q", got)
+	}
+	for _, o := range []string{"api", "web"} {
+		v := svc["proxy-"+o].Volumes
+		if len(v) != 1 {
+			t.Errorf("proxy-%s volumes %v", o, v)
+			continue
+		}
+		m, _ := v[0].(map[string]any)
+		if m["source"] != egress.Path(registry.InstanceDir("shop"), o) || m["target"] != proxyLog ||
+			!strings.Contains(doc.Configs["proxy-"+o+"-conf"].Content, `LogFile "`+proxyLog+`"`) {
+			t.Errorf("proxy-%s log: %+v", o, v)
+		}
 	}
 	if got := doc.Configs["proxy-web-filter"].Content; got != "^(.+\\.)?rubygems\\.org$\n" {
 		t.Errorf("web filter %q", got)
