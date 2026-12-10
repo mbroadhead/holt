@@ -149,7 +149,7 @@ func (keychain) Get(ctx context.Context, ref string) ([]byte, Version, error) {
 func (keychain) Latest(context.Context, string) (Version, error) { return Version{}, ErrNoVersion }
 
 // command runs a shell command, such as a vendor CLI's "print the key", and
-// takes its output. Bound from a service registry's find, approved like any source.
+// takes its output. Bound from an integration's find, approved like any source.
 type command struct{}
 
 func (command) Get(ctx context.Context, ref string) ([]byte, Version, error) {

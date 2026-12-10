@@ -355,7 +355,7 @@ bootstrap:                     <span class="c"># after services are up, before a
     run: ./bin/load-fixtures
     once: true                 <span class="c"># or done_when: &lt;shell test&gt;</span></code></pre>
   <p>Templates see <code>.Services.&lt;name&gt;</code> and <code>.Members.&lt;name&gt;</code>, each with <code>.Port</code>, <code>.URL</code>, <code>.Host</code> and <code>.Internal</code> (the address from inside a container). Other members run from a worktree on the same branch when one exists, else from their main checkout. <code>holt env|exec|run --member api</code> acts on another member; <code>holt ws ls</code> lists workspaces, instances and URLs.</p>
-  <p>Workspace files can come from a team repo by URL: <code>workspace_dirs: [ { git: git@github.com:acme/holt-workspaces.git, ref: main } ]</code> in <code>config.yml</code>. <code>holt ws pull</code> fetches it into holt's state dir with your git credentials; <code>holt up</code> never reaches the network. A local file of the same name wins. Members there name a <code>repos.yml</code> entry (<code>repo: web</code>) or an absolute or <code>~</code> path, and <code>repos: { web: { path: ~/work/web } }</code> in <code>config.yml</code> moves a checkout on your machine. Each bootstrap command and compose file folder is a grant, so a pull that changes one asks <code>holt approve</code> again, with the <code>git diff</code> since the last approval.</p>
+  <p>Workspace files can come from a team repo by URL: <code>workspace_dirs: [ { git: git@github.com:acme/holt-workspaces.git, ref: main } ]</code> in <code>config.yml</code>. <code>holt ws pull</code> fetches it into holt's state dir with your git credentials; <code>holt up</code> never reaches the network, skips a source never fetched, and refuses edits in the clone. A local file of the same name wins. Members there name a <code>repos.yml</code> entry (<code>repo: web</code>) or an absolute or <code>~</code> path, and <code>repos: { web: { path: ~/work/web } }</code> in <code>config.yml</code> moves a checkout on your machine. Each bootstrap command and compose file folder is a grant, so a pull that changes one asks <code>holt approve</code> again, with the <code>git diff</code> since the last approval.</p>
 </section>
 
 <section id="policy">
@@ -437,8 +437,8 @@ holt secret set SMTP_PASSWORD --to team   <span class="c"># hidden prompt, or st
 holt secret import API_TOKEN --from gcp:dev-api-token --to team
 holt secret rekey team                    <span class="c"># after recipients change</span>
 holt secret log                           <span class="c"># who read what, when; never values</span></code></pre>
-  <h3>Service registry</h3>
-<pre><code><span class="c"># services/billing.yml, beside a source's workspace files</span>
+  <h3>Integrations</h3>
+<pre><code><span class="c"># integrations/billing.yml, beside a source's workspace files or in ~/.config/holt/integrations</span>
 name: billing
 envs:
   mock:    { intercept: { api.billing.example: billing-mock:8080 } }
@@ -453,7 +453,7 @@ envs:
 
 <span class="c"># a workspace or scenario</span>
 uses: { billing: sandbox }</code></pre>
-  <p><code>holt services discover</code> runs only the registry's lookups (<code>1password</code> tag, <code>gcp</code> label, <code>keychain</code>, <code>command</code>) and reports where each credential is, never its value; confirming writes references to <code>~/.config/holt/bindings.yml</code>. <code>uses:</code> sets the url, adds each credential as a secret from your binding (or <code>mint</code>), and puts the environment's egress hosts in members' allow lists or its intercept in the network. An unbound credential refuses <code>holt up</code>. <code>holt capture report</code> names the service each host belongs to.</p>
+  <p><code>holt integrations discover</code> runs only the integration files' lookups (<code>1password</code> tag, <code>gcp</code> label, <code>keychain</code>, and <code>command</code> once you allow it) and reports where each credential is, never its value; confirming writes references to <code>~/.config/holt/bindings.yml</code>. <code>uses:</code> sets the url, adds each credential as a secret from your binding (or <code>mint</code>), and puts the environment's egress hosts in members' allow lists or its intercept in the network. An unbound credential refuses <code>holt up</code>. <code>holt capture report</code> names the integration each host belongs to.</p>
 </section>
 
 <section id="approval">
@@ -508,7 +508,7 @@ gc:
     <tr><td><code>holt.yml</code>, <code>holt.local.yml</code></td><td>The repo's config, and your local override.</td></tr>
     <tr><td><code>.holt/env</code></td><td>The checkout's env, written by <code>holt up</code>.</td></tr>
     <tr><td><code>~/.local/state/holt</code></td><td>State: registry, instances, router data, approvals, audit log, these docs. <code>$HOLT_STATE_DIR</code>, else <code>$XDG_STATE_HOME/holt</code>.</td></tr>
-    <tr><td><code>~/.config/holt</code></td><td>Config: <code>config.yml</code>, <code>workspaces/</code>, <code>services/</code>, <code>presets/</code>, <code>age.txt</code>. <code>$HOLT_CONFIG_DIR</code>, else <code>$XDG_CONFIG_HOME/holt</code>.</td></tr>
+    <tr><td><code>~/.config/holt</code></td><td>Config: <code>config.yml</code>, <code>workspaces/</code>, <code>services/</code>, <code>presets/</code>, <code>integrations/</code>, <code>bindings.yml</code>, <code>age.txt</code>. <code>$HOLT_CONFIG_DIR</code>, else <code>$XDG_CONFIG_HOME/holt</code>.</td></tr>
     <tr><td><code>$HOLT_AGE_KEY</code></td><td>Your age key, ahead of <code>~/.config/holt/age.txt</code>, mise's key and <code>~/.ssh/id_ed25519</code>.</td></tr>
   </table>
 </section>

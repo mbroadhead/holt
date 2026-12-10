@@ -25,7 +25,7 @@ envs:
     class: production
 `
 
-// uses: wires a registry environment in: url, credentials from a binding
+// uses: wires an integration environment in: url, credentials from a binding
 // (or minted, or refused while unbound), egress into allow lists, and a mock
 // through intercept.
 func TestUses(t *testing.T) {
@@ -33,9 +33,9 @@ func TestUses(t *testing.T) {
 	t.Setenv("HOLT_CONFIG_DIR", cfg)
 	team, _ := filepath.EvalSymlinks(t.TempDir())
 	gitInit(t, filepath.Join(team, "web"))
-	os.MkdirAll(filepath.Join(team, "services"), 0o755)
-	os.WriteFile(filepath.Join(team, "services", "billing.yml"), []byte(billing), 0o644)
-	os.WriteFile(filepath.Join(team, "services", "tax.yml"), []byte("name: tax\nenvs:\n  sandbox:\n    credentials:\n      TAX_TOKEN: { mint: make-token, revoke: drop-token }\n"), 0o644)
+	os.MkdirAll(filepath.Join(team, "integrations"), 0o755)
+	os.WriteFile(filepath.Join(team, "integrations", "billing.yml"), []byte(billing), 0o644)
+	os.WriteFile(filepath.Join(team, "integrations", "tax.yml"), []byte("name: tax\nenvs:\n  sandbox:\n    credentials:\n      TAX_TOKEN: { mint: make-token, revoke: drop-token }\n"), 0o644)
 	os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("workspace_dirs: ["+team+"]\n"), 0o644)
 	load := func(body string) (*Workspace, error) {
 		f := filepath.Join(team, "shop.yml")
@@ -80,14 +80,14 @@ func TestUses(t *testing.T) {
 	for body, want := range map[string]string{
 		"uses: { billing: production }\n": "production",
 		"uses: { billing: staging }\n":    `no env "staging"`,
-		"uses: { nope: sandbox }\n":       `no service "nope"`,
+		"uses: { nope: sandbox }\n":       `no integration "nope"`,
 	} {
 		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
 
-	reg, err := Services()
+	reg, err := Integrations()
 	if err != nil || len(reg) != 2 {
 		t.Fatal(reg, err)
 	}
@@ -97,8 +97,8 @@ func TestUses(t *testing.T) {
 	if Match(reg, "telemetry.example") != nil {
 		t.Fatal("matched an unknown host")
 	}
-	os.WriteFile(filepath.Join(team, "services", "bad.yml"), []byte("name: bad\nenvs:\n  x:\n    credentials:\n      K: { find: [ { command: a, keychain: { service: b } } ] }\n"), 0o644)
-	if _, err := Services(); err == nil || !strings.Contains(err.Error(), "name one of") {
+	os.WriteFile(filepath.Join(team, "integrations", "bad.yml"), []byte("name: bad\nenvs:\n  x:\n    credentials:\n      K: { find: [ { command: a, keychain: { service: b } } ] }\n"), 0o644)
+	if _, err := Integrations(); err == nil || !strings.Contains(err.Error(), "name one of") {
 		t.Fatalf("two lookups in one: %v", err)
 	}
 }

@@ -185,7 +185,7 @@ var ErrNotApproved = errors.New("not approved")
 // With snapshot it also needs the plan's snapshot grants.
 func approve(plan Plan, snapshot bool) error {
 	if ws := plan.Workspace; ws != nil && len(ws.Unbound) > 0 {
-		return fmt.Errorf("%w: %s; run holt services discover, or bind it in %s", workspace.ErrUnbound, strings.Join(ws.Unbound, ", "), config.BindingsPath())
+		return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(ws.Unbound, ", "), config.BindingsPath())
 	}
 	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {

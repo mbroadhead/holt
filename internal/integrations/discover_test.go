@@ -1,4 +1,4 @@
-package services
+package integrations
 
 import (
 	"context"
@@ -34,12 +34,12 @@ esac
 		}{t}
 		return l
 	}
-	reg := map[string]*workspace.Service{
-		"billing": {Name: "billing", Envs: map[string]workspace.ServiceEnv{
+	reg := map[string]*workspace.Integration{
+		"billing": {Name: "billing", Envs: map[string]workspace.IntegrationEnv{
 			"sandbox":    {Credentials: map[string]workspace.Credential{"BILLING_API_KEY": cred("^test_", tag("holt:nope"), tag("holt:billing-sandbox"))}},
 			"production": {Class: "production", Credentials: map[string]workspace.Credential{"LIVE": cred("", workspace.Lookup{Command: "echo live"})}},
 		}},
-		"ship": {Name: "ship", Envs: map[string]workspace.ServiceEnv{
+		"ship": {Name: "ship", Envs: map[string]workspace.IntegrationEnv{
 			"sandbox": {Credentials: map[string]workspace.Credential{
 				"SHIP_KEY":  cred("^test_", workspace.Lookup{Command: "printf sk_%s_1 live"}),
 				"SHIP_USER": cred("", workspace.Lookup{Command: "true"}),
@@ -98,7 +98,7 @@ esac
 		Label   string `yaml:"label"`
 		Project string `yaml:"project"`
 	}{"team=billing", "billing-dev"}
-	reg := map[string]*workspace.Service{"ship": {Name: "ship", Envs: map[string]workspace.ServiceEnv{"sandbox": {Credentials: map[string]workspace.Credential{
+	reg := map[string]*workspace.Integration{"ship": {Name: "ship", Envs: map[string]workspace.IntegrationEnv{"sandbox": {Credentials: map[string]workspace.Credential{
 		"KEY": {LooksLike: "^test_", Find: []workspace.Lookup{{Command: "printf live_1"}, {Command: "printf test_2"}}},
 		"GCP": {LooksLike: "^test_", Find: []workspace.Lookup{gcp}},
 	}}}}}

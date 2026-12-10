@@ -709,7 +709,7 @@ func Root() *cobra.Command {
 	root.AddCommand(secretCmd())
 	root.AddCommand(egressCmd())
 	root.AddCommand(captureCmd())
-	root.AddCommand(servicesCmd())
+	root.AddCommand(integrationsCmd())
 	root.AddCommand(&cobra.Command{
 		Use:   "approve",
 		Short: "Approve what this checkout's config newly grants: container egress, links, secrets",

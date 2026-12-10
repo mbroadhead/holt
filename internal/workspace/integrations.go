@@ -19,19 +19,20 @@ import (
 	"github.com/mbroadhead/holt/internal/secrets"
 )
 
-// Service is one entry of the service registry, services/<name>.yml beside
-// a source's workspace files: the environments an app may use of it, with no
-// values. Each developer's own credentials are found by holt services
-// discover and kept in their bindings.yml.
-type Service struct {
-	Name string                `yaml:"name"`
-	Envs map[string]ServiceEnv `yaml:"envs"`
-	File string                `yaml:"-"`
+// Integration is an outside service an app calls, such as a payments API:
+// integrations/<name>.yml beside a source's workspace files, or in the config
+// dir. It lists the environments an app may use, with no values. Each
+// developer's own credentials are found by holt integrations discover and
+// kept in their bindings.yml.
+type Integration struct {
+	Name string                    `yaml:"name"`
+	Envs map[string]IntegrationEnv `yaml:"envs"`
+	File string                    `yaml:"-"`
 }
 
-// ServiceEnv is one environment of a service: a mock answered by intercept,
+// IntegrationEnv is one environment of an integration: a mock answered by intercept,
 // or a real host reached by egress with a credential.
-type ServiceEnv struct {
+type IntegrationEnv struct {
 	Class       string                `yaml:"class"` // production: never used by a local instance
 	URL         string                `yaml:"url"`   // set as <SERVICE>_URL
 	Egress      []string              `yaml:"egress"`
@@ -42,13 +43,13 @@ type ServiceEnv struct {
 // Credential is how a developer's own value for one env var is found, or made.
 type Credential struct {
 	LooksLike string   `yaml:"looks_like"` // a regexp; a value that does not match is refused
-	Find      []Lookup `yaml:"find"`       // tried in order by holt services discover
+	Find      []Lookup `yaml:"find"`       // tried in order by holt integrations discover
 	Mint      string   `yaml:"mint"`       // or a value of each instance's own
 	Revoke    string   `yaml:"revoke"`
 }
 
 // Lookup is one place a credential may already be. Only these run: holt
-// never searches beyond what the registry names.
+// never searches beyond what an integration file names.
 type Lookup struct {
 	OnePassword *struct {
 		Tag string `yaml:"tag"`
@@ -74,27 +75,27 @@ func (l Lookup) kinds() int {
 	return n
 }
 
-// ServicesDirs are the folders the registry is read from, in Files' order.
-func ServicesDirs() ([]string, error) {
+// IntegrationsDirs are the folders integrations are read from, in Files' order.
+func IntegrationsDirs() ([]string, error) {
 	c, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
-	dirs := []string{filepath.Join(Dir(), "services")}
+	dirs := []string{filepath.Join(config.Dir(), "integrations")}
 	for _, s := range c.Sources() {
-		dirs = append(dirs, filepath.Join(expand(s.Dir(), ""), "services"))
+		dirs = append(dirs, filepath.Join(expand(s.Dir(), ""), "integrations"))
 	}
 	return dirs, nil
 }
 
-// Services reads the registry, by name; a name already found wins, as with
-// workspace files.
-func Services() (map[string]*Service, error) {
-	dirs, err := ServicesDirs()
+// Integrations reads every integration, by name; a name already found wins,
+// as with workspace files.
+func Integrations() (map[string]*Integration, error) {
+	dirs, err := IntegrationsDirs()
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]*Service{}
+	out := map[string]*Integration{}
 	for _, dir := range dirs {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.yml"))
 		sort.Strings(files)
@@ -102,7 +103,7 @@ func Services() (map[string]*Service, error) {
 			if _, seen := out[strings.TrimSuffix(filepath.Base(f), ".yml")]; seen {
 				continue
 			}
-			s, err := loadService(f)
+			s, err := loadIntegration(f)
 			if err != nil {
 				return nil, err
 			}
@@ -112,12 +113,12 @@ func Services() (map[string]*Service, error) {
 	return out, nil
 }
 
-func loadService(file string) (*Service, error) {
+func loadIntegration(file string) (*Integration, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
-	var s Service
+	var s Integration
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&s); err != nil {
@@ -161,12 +162,12 @@ func loadService(file string) (*Service, error) {
 
 var envVarRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// URLVar is the env var a service environment's url is set in.
-func URLVar(service string) string {
-	return strings.ToUpper(strings.ReplaceAll(service, "-", "_")) + "_URL"
+// URLVar is the env var an integration environment's url is set in.
+func URLVar(integration string) string {
+	return strings.ToUpper(strings.ReplaceAll(integration, "-", "_")) + "_URL"
 }
 
-// applyUses wires each service environment uses: names into the workspace:
+// applyUses wires each integration environment uses: names into the workspace:
 // its url into every member's env, its credentials into secrets (this
 // developer's binding, else a minted value), and its egress hosts into each
 // member's allow list, or its intercept into the network.
@@ -174,7 +175,7 @@ func (ws *Workspace) applyUses() error {
 	if len(ws.Uses) == 0 {
 		return nil
 	}
-	reg, err := Services()
+	reg, err := Integrations()
 	if err != nil {
 		return err
 	}
@@ -186,7 +187,7 @@ func (ws *Workspace) applyUses() error {
 		ename := ws.Uses[sname]
 		s, ok := reg[sname]
 		if !ok {
-			return fmt.Errorf("uses %s: no service %q in the registry (services/<name>.yml beside the workspace files)", sname, sname)
+			return fmt.Errorf("uses %s: no integration %q (integrations/<name>.yml beside the workspace files)", sname, sname)
 		}
 		e, ok := s.Envs[ename]
 		if !ok {
@@ -271,10 +272,10 @@ func withDefault(env map[string]string, k, v string) map[string]string {
 // ErrUnbound is a credential uses: needs that this developer has not bound.
 var ErrUnbound = errors.New("no binding")
 
-// Match is the registry service a host belongs to, by an environment's url,
+// Match is the integration a host belongs to, by an environment's url,
 // egress or intercept host ("*.example.com" also matches subdomains); nil
 // for none.
-func Match(reg map[string]*Service, host string) *Service {
+func Match(reg map[string]*Integration, host string) *Integration {
 	for _, name := range slices.Sorted(maps.Keys(reg)) {
 		for _, e := range reg[name].Envs {
 			hosts := slices.Collect(maps.Keys(e.Intercept))

@@ -12,8 +12,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Bindings is where this developer's own credential for each service
-// environment lives: service -> environment -> env var -> a secret's from:,
+// Bindings is where this developer's own credential for each integration
+// environment lives: integration -> environment -> env var -> a secret's from:,
 // such as 1password:op://Dev/abc/credential. References only, never values;
 // kept on this machine, never in a repo.
 type Bindings map[string]map[string]map[string]string
@@ -62,5 +62,5 @@ func (b Bindings) Save() error {
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(BindingsPath(), append([]byte("# Written by holt services discover: where your own credentials are. No values.\n"), data...), 0o600)
+	return os.WriteFile(BindingsPath(), append([]byte("# Written by holt integrations discover: where your own credentials are. No values.\n"), data...), 0o600)
 }

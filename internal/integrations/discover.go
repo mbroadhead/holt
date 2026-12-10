@@ -1,7 +1,7 @@
-// Package services finds each developer's own credentials for the service
-// registry's environments. It runs only the lookups a registry entry names,
+// Package integrations finds each developer's own credentials for the
+// environments of integrations. It runs only the lookups an integration names,
 // and reports where a value is, never the value.
-package services
+package integrations
 
 import (
 	"bytes"
@@ -21,13 +21,13 @@ import (
 
 // Result is what discovery learned of one credential.
 type Result struct {
-	Service, Env, Var string
-	Bound             string // its binding before this run, if any
-	From              string // a source found now; "" for none
-	Where             string // where, in words: no value
-	Refused           string // why a value found was refused
-	Mint              bool   // none found, but the registry mints one
-	Skipped           bool   // a command lookup was not run
+	Integration, Env, Var string
+	Bound                 string // its binding before this run, if any
+	From                  string // a source found now; "" for none
+	Where                 string // where, in words: no value
+	Refused               string // why a value found was refused
+	Mint                  bool   // none found, but the integration mints one
+	Skipped               bool   // a command lookup was not run
 }
 
 // check reads a value found and says why it is refused, "" for none.
@@ -46,9 +46,9 @@ func check(ctx context.Context, from, looksLike string) string {
 	return ""
 }
 
-// Commands is every command lookup of the named services (all when none):
-// shell a registry, perhaps a remote team repo's, would run here.
-func Commands(reg map[string]*workspace.Service, names []string) []string {
+// Commands is every command lookup of the named integrations (all when none):
+// shell an integration file, perhaps a remote team repo's, would run here.
+func Commands(reg map[string]*workspace.Integration, names []string) []string {
 	if len(names) == 0 {
 		names = slices.Sorted(maps.Keys(reg))
 	}
@@ -73,10 +73,10 @@ func Commands(reg map[string]*workspace.Service, names []string) []string {
 // Bindable reports whether the result is a new binding to offer.
 func (r Result) Bindable() bool { return r.From != "" && r.Refused == "" && r.From != r.Bound }
 
-// Discover runs the lookups of every credential of the named services (all
+// Discover runs the lookups of every credential of the named integrations (all
 // when none), in order, skipping production environments.
 // Command lookups run only with commands set, which a person allows.
-func Discover(ctx context.Context, reg map[string]*workspace.Service, names []string, b config.Bindings, commands bool) ([]Result, error) {
+func Discover(ctx context.Context, reg map[string]*workspace.Integration, names []string, b config.Bindings, commands bool) ([]Result, error) {
 	if len(names) == 0 {
 		names = slices.Sorted(maps.Keys(reg))
 	}
@@ -84,7 +84,7 @@ func Discover(ctx context.Context, reg map[string]*workspace.Service, names []st
 	for _, sname := range names {
 		s, ok := reg[sname]
 		if !ok {
-			return nil, fmt.Errorf("no service %q in the registry", sname)
+			return nil, fmt.Errorf("no integration %q", sname)
 		}
 		for _, ename := range slices.Sorted(maps.Keys(s.Envs)) {
 			e := s.Envs[ename]
@@ -93,10 +93,10 @@ func Discover(ctx context.Context, reg map[string]*workspace.Service, names []st
 			}
 			for _, cname := range slices.Sorted(maps.Keys(e.Credentials)) {
 				c := e.Credentials[cname]
-				r := Result{Service: sname, Env: ename, Var: cname, Bound: b.Get(sname, ename, cname)}
+				r := Result{Integration: sname, Env: ename, Var: cname, Bound: b.Get(sname, ename, cname)}
 				for _, l := range c.Find {
 					if l.Command != "" && !commands {
-						r.Skipped = true // a shell command from the registry: a person allows it first
+						r.Skipped = true // a shell command from an integration file: a person allows it first
 						continue
 					}
 					from, where, err := find(ctx, l)

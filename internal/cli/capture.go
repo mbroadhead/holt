@@ -57,7 +57,7 @@ func captureCmd() *cobra.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
-			return printRegistryMatches(hosts)
+			return printIntegrationMatches(hosts)
 		},
 	}
 	report.Flags().BoolVar(&asJSON, "json", false, "print JSON")

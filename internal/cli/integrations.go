@@ -12,24 +12,24 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/egress"
-	"github.com/mbroadhead/holt/internal/services"
+	"github.com/mbroadhead/holt/internal/integrations"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
 
-func servicesCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "services", Short: "The service registry: environments of the services apps use, and your credentials for them"}
+func integrationsCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "integrations", Short: "Outside services apps call: their environments, and your credentials for them"}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "ls",
-		Short: "Every registry service, its environments, and which of your credentials are bound",
+		Short: "Every integration, its environments, and which of your credentials are bound",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			reg, err := workspace.Services()
+			reg, err := workspace.Integrations()
 			if err != nil {
 				return err
 			}
 			if len(reg) == 0 {
-				dirs, _ := workspace.ServicesDirs()
-				fmt.Printf("no services in %s\n", strings.Join(dirs, ", "))
+				dirs, _ := workspace.IntegrationsDirs()
+				fmt.Printf("no integrations in %s\n", strings.Join(dirs, ", "))
 				return nil
 			}
 			b, err := config.LoadBindings()
@@ -66,14 +66,14 @@ func servicesCmd() *cobra.Command {
 	})
 	var yes, commands bool
 	discover := &cobra.Command{
-		Use:   "discover [service...]",
-		Short: "Run the registry's lookups for your own credentials, report where they are (never values), and bind them",
-		Long: "Runs only the find entries the registry names, in order, for each credential of each non-production\n" +
+		Use:   "discover [integration...]",
+		Short: "Run the integrations' lookups for your own credentials, report where they are (never values), and bind them",
+		Long: "Runs only the find entries the integration files name, in order, for each credential of each non-production\n" +
 			"environment. A value found is read to check looks_like, then dropped; output shows where it is.\n" +
 			"Confirming writes the references to " + config.BindingsPath() + ", never to a repo; each new\n" +
 			"binding is a secret source, so the next holt up asks holt approve.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reg, err := workspace.Services()
+			reg, err := workspace.Integrations()
 			if err != nil {
 				return err
 			}
@@ -82,16 +82,16 @@ func servicesCmd() *cobra.Command {
 				return err
 			}
 			run := commands
-			if cmds := services.Commands(reg, args); len(cmds) > 0 && !run {
-				// The registry may be a remote team repo's: its shell runs only once a person says so.
-				run = interactive() && confirm(fmt.Sprintf("The registry's lookups run these commands here:\n  %s\nRun them?", strings.Join(cmds, "\n  ")))
+			if cmds := integrations.Commands(reg, args); len(cmds) > 0 && !run {
+				// Integration files may be a remote team repo's: their shell runs only once a person says so.
+				run = interactive() && confirm(fmt.Sprintf("The integrations' lookups run these commands here:\n  %s\nRun them?", strings.Join(cmds, "\n  ")))
 			}
-			rs, err := services.Discover(cmd.Context(), reg, args, b, run)
+			rs, err := integrations.Discover(cmd.Context(), reg, args, b, run)
 			if err != nil {
 				return err
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			var bind []services.Result
+			var bind []integrations.Result
 			for _, r := range rs {
 				var state string
 				switch {
@@ -115,7 +115,7 @@ func servicesCmd() *cobra.Command {
 					}
 					state += "; get one and bind it in " + config.BindingsPath()
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Service, r.Env, r.Var, state)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Integration, r.Env, r.Var, state)
 			}
 			tw.Flush()
 			if len(bind) == 0 {
@@ -126,7 +126,7 @@ func servicesCmd() *cobra.Command {
 				return nil
 			}
 			for _, r := range bind {
-				b.Set(r.Service, r.Env, r.Var, r.From)
+				b.Set(r.Integration, r.Env, r.Var, r.From)
 			}
 			if err := b.Save(); err != nil {
 				return err
@@ -136,16 +136,16 @@ func servicesCmd() *cobra.Command {
 		},
 	}
 	discover.Flags().BoolVar(&yes, "yes", false, "bind what was found without asking")
-	discover.Flags().BoolVar(&commands, "commands", false, "run the registry's command lookups without asking")
+	discover.Flags().BoolVar(&commands, "commands", false, "run the integrations' command lookups without asking")
 	cmd.AddCommand(discover)
 	return cmd
 }
 
-// printRegistryMatches says, for each host capture saw, which registry
-// service it belongs to, its environments, and whether your credentials are
-// bound; or that no entry has it. Nothing when the registry is empty.
-func printRegistryMatches(hosts []egress.Host) error {
-	reg, err := workspace.Services()
+// printIntegrationMatches says, for each host capture saw, which
+// integration it belongs to, its environments, and whether your credentials are
+// bound; or that none has it. Nothing when there are no integrations.
+func printIntegrationMatches(hosts []egress.Host) error {
+	reg, err := workspace.Integrations()
 	if err != nil || len(reg) == 0 {
 		return err
 	}
@@ -161,7 +161,7 @@ func printRegistryMatches(hosts []egress.Host) error {
 		}
 		s := workspace.Match(reg, h.Host)
 		if s == nil {
-			fmt.Fprintf(tw, "%s\t-> not in the registry: add an entry, or allow or refuse it\n", h.Host)
+			fmt.Fprintf(tw, "%s\t-> no integration: add one, or allow or refuse it\n", h.Host)
 			continue
 		}
 		var envs, keys []string
@@ -179,7 +179,7 @@ func printRegistryMatches(hosts []egress.Host) error {
 				keys = append(keys, fmt.Sprintf("your %s %s: %s", ename, c, state))
 			}
 		}
-		fmt.Fprintf(tw, "%s\t-> %s (registry): %s\t%s\n", h.Host, s.Name, strings.Join(envs, ", "), strings.Join(keys, "; "))
+		fmt.Fprintf(tw, "%s\t-> integration %s: %s\t%s\n", h.Host, s.Name, strings.Join(envs, ", "), strings.Join(keys, "; "))
 	}
 	return tw.Flush()
 }

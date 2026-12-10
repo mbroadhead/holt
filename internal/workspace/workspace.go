@@ -35,11 +35,11 @@ type Workspace struct {
 	// ComposeFiles run beside the members' own, so a repo needs no
 	// infrastructure files; relative to the workspace file, absolute once loaded.
 	ComposeFiles []string `yaml:"compose_files"`
-	// Uses picks an environment of each registry service: { billing: sandbox }.
+	// Uses picks an environment of each integration: { billing: sandbox }.
 	Uses map[string]string `yaml:"uses"`
 	File string            `yaml:"-"`
 	// Unbound lists the credentials uses: needs that this developer has no
-	// binding for, as "<service> <env> <VAR>": holt up refuses until discovered.
+	// binding for, as "<service> <env> <VAR>": holt up refuses until they are.
 	Unbound []string `yaml:"-"`
 
 	// Set for a file from a remote source: the source, its fetched commit,
