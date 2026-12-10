@@ -22,8 +22,9 @@ type fakeDriver struct {
 	clones    []string // from>to
 	apps      []driver.App
 	network   *driver.Network
-	published map[string][]int // what Published reports
-	files     []string         // the last Up's compose files
+	published map[string][]int  // what Published reports
+	files     [][]string        // the last Up's compose file sets
+	env       map[string]string // and what they interpolate
 	comps     []driver.Component
 }
 
@@ -34,7 +35,7 @@ func (*fakeDriver) ExecCommand(inst *registry.Instance, service string, cmd []st
 	return append([]string{"exec", inst.Name, service, fmt.Sprint(tty)}, cmd...), nil
 }
 
-func (f *fakeDriver) Published(context.Context, []string, []string) (map[string][]int, error) {
+func (f *fakeDriver) Published(context.Context, [][]string, []string, map[string]string) (map[string][]int, error) {
 	return f.published, nil
 }
 
@@ -49,7 +50,7 @@ func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instan
 func (*fakeDriver) Name() string { return "fake" }
 func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, spec driver.Spec) error {
 	svcs, apps := spec.Services, spec.Apps
-	f.network, f.files, f.comps = spec.Network, spec.Files, spec.Components
+	f.network, f.files, f.env, f.comps = spec.Network, spec.Files, spec.Env, spec.Components
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {

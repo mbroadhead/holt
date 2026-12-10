@@ -351,7 +351,7 @@ func (p *Plan) scopedPublished(ctx context.Context, imp driver.Importer) (map[st
 		if len(cs.Files) == 0 {
 			continue
 		}
-		pub, err := imp.Published(ctx, cs.Files, cs.Profiles)
+		pub, err := imp.Published(ctx, [][]string{cs.Files}, cs.Profiles, p.ComposeEnv)
 		if err != nil {
 			return nil, fmt.Errorf("component %s: %w", name, err)
 		}
