@@ -92,6 +92,29 @@ type Network struct {
 	// A scenario's: relays to host processes, by provider, for the
 	// containers that consume them.
 	Relays map[string]Relay
+	// Intercept answers these hosts from a TLS front end that forwards to
+	// a container; sorted by host.
+	Intercept []Intercept
+	// NoCABundle is the containers that keep their own trust store.
+	NoCABundle map[string]bool
+	// Capture, when set, answers every name nothing in the instance claims
+	// with a capture container, which logs what connects; every container's
+	// egress is then deny.
+	Capture *Capture
+}
+
+// Intercept is one host a container answers for.
+type Intercept struct {
+	Host string
+	To   string // container
+	Port int
+	HTTP bool // also plain http on port 80
+}
+
+// Capture is what capture forwards to the real host: nothing, "*" for all,
+// or the listed domains (*.example.com also matches example.com).
+type Capture struct {
+	Forward []string
 }
 
 // Relay carries containers of a sealed scenario to a host process's port.

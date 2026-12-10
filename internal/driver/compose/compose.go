@@ -20,6 +20,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/egress"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -156,13 +157,16 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 		for _, a := range apps {
 			ports[a.Name] = []gate{{host: inst.Ports[a.Name], target: a.Port}}
 		}
-		applyPolicy(doc, inst, spec.Network, ports, labels)
+		if err := applyPolicy(doc, inst, spec.Network, ports, labels); err != nil {
+			return nil, err
+		}
 	}
 	return yaml.Marshal(doc)
 }
 
 func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) error {
 	var imported map[string]any
+	var restart []string
 	var err error
 	switch {
 	case len(spec.Components) > 0:
@@ -184,12 +188,46 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {
 		return err
 	}
+	if nw := spec.Network; nw != nil {
+		var owners []string
+		for c, e := range nw.Egress {
+			if e.Mode == "allow" {
+				owners = append(owners, c)
+			}
+		}
+		if len(nw.Intercept) > 0 {
+			owners = append(owners, interceptSvc)
+		}
+		if nw.Capture != nil {
+			owners = append(owners, captureSvc)
+		}
+		if restart, err = prepareTrust(ctx, inst, nw); err != nil {
+			return err
+		}
+		if err := egress.Prepare(registry.InstanceDir(inst.Name), owners); err != nil {
+			return err
+		}
+	}
 	if spec.Restore != nil {
 		if err := restore(ctx, inst, spec.Restore); err != nil {
 			return err
 		}
 	}
-	return run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans")
+	if spec.Network == nil || spec.Network.Capture == nil {
+		// Capture sits on every ingress network, whose subnets change without it;
+		// compose would remove it as an orphan only after failing to recreate them.
+		if err := removeService(ctx, inst, captureSvc); err != nil {
+			return err
+		}
+	}
+	if err := run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans"); err != nil {
+		return err
+	}
+	if len(restart) > 0 {
+		// Unchanged config leaves them running with the CA or certificate they loaded.
+		return run(ctx, inst, append([]string{"restart"}, restart...)...)
+	}
+	return nil
 }
 
 // Down stops and removes containers; named volumes, and so data, stay.
@@ -263,6 +301,21 @@ func (Driver) Status(ctx context.Context, inst *registry.Instance) ([]driver.Ser
 		list = append(list, driver.ServiceStatus{Service: c.Service, State: c.State, Health: c.Health})
 	}
 	return list, sc.Err()
+}
+
+// removeService removes svc's containers, which the compose file may no longer name.
+func removeService(ctx context.Context, inst *registry.Instance, svc string) error {
+	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+Project(inst),
+		"--filter", "label=com.docker.compose.service="+svc).Output()
+	if err != nil {
+		return fmt.Errorf("docker ps: %w", err)
+	}
+	if ids := strings.Fields(string(out)); len(ids) > 0 {
+		if out, err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).CombinedOutput(); err != nil {
+			return fmt.Errorf("removing %s: %w: %s", svc, err, out)
+		}
+	}
+	return nil
 }
 
 // HasFile: holt has rendered a compose file for inst, so it may hold containers.

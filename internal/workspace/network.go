@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -17,6 +18,70 @@ type Network struct {
 	} `yaml:"default"`
 	Egress map[string]Egress `yaml:"egress"` // by member or service
 	Links  []string          `yaml:"links"`  // "a -> b" or "a -> [b, c]"; omitted: every container reaches every other
+	// Intercept answers a real hostname from a container: by host.
+	Intercept map[string]Intercept `yaml:"intercept"`
+	// CABundle false keeps a container's own trust store when intercept or
+	// capture would mount holt's bundle over it.
+	CABundle map[string]bool `yaml:"ca_bundle"`
+	Capture  *Capture        `yaml:"capture"`
+}
+
+// Intercept is "container:port", or { to: container:port, http: true }.
+type Intercept struct {
+	To   string // container
+	Port int
+	HTTP bool // also plain http on port 80
+}
+
+func (i *Intercept) UnmarshalYAML(n *yaml.Node) error {
+	to := n.Value
+	if n.Kind != yaml.ScalarNode {
+		var v struct {
+			To   string `yaml:"to"`
+			HTTP bool   `yaml:"http"`
+		}
+		if err := n.Decode(&v); err != nil {
+			return err
+		}
+		to, i.HTTP = v.To, v.HTTP
+	}
+	name, port, ok := strings.Cut(to, ":")
+	p, err := strconv.Atoi(port)
+	if !ok || name == "" || err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("line %d: intercept to %q: write it as container:port", n.Line, to)
+	}
+	i.To, i.Port = name, p
+	return nil
+}
+
+// Capture is refuse, forward, or { forward: [domains] }: what capture
+// does with a connection once it has logged it.
+type Capture struct {
+	Forward []string // nil: refuse all; "*": forward all
+}
+
+func (c *Capture) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		switch n.Value {
+		case "refuse":
+		case "forward":
+			c.Forward = []string{"*"}
+		default:
+			return fmt.Errorf("line %d: capture %q: use refuse, forward or { forward: [domains] }", n.Line, n.Value)
+		}
+		return nil
+	}
+	var v struct {
+		Forward []string `yaml:"forward"`
+	}
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	if len(v.Forward) == 0 {
+		return fmt.Errorf("line %d: capture forward needs at least one domain; refuse forwards none", n.Line)
+	}
+	c.Forward = v.Forward
+	return nil
 }
 
 // Egress is deny, open, or { allow: [domains] }.
@@ -89,6 +154,21 @@ func (ws *Workspace) checkNetwork() error {
 		for _, d := range e.Allow {
 			if !domainRE.MatchString(d) {
 				return fmt.Errorf("network egress %s: %q is not a domain (example.com or *.example.com)", name, d)
+			}
+		}
+	}
+	for host := range nw.Intercept {
+		if strings.HasPrefix(host, "*.") || !domainRE.MatchString(host) {
+			return fmt.Errorf("network intercept: %q is not a hostname (api.example.com)", host)
+		}
+	}
+	if nw.Capture != nil {
+		if len(nw.Capture.Forward) > 0 && ws.Data.Class == "production" {
+			return errors.New("network capture forward: data class production: a forwarded request carries that data to the real host; use capture: refuse")
+		}
+		for _, d := range nw.Capture.Forward {
+			if d != "*" && !domainRE.MatchString(d) {
+				return fmt.Errorf("network capture forward: %q is not a domain (example.com or *.example.com)", d)
 			}
 		}
 	}

@@ -522,8 +522,8 @@ func (p *Plan) importCompose(ws *workspace.Workspace) error {
 		if _, ok := p.Members[n]; ok {
 			return fmt.Errorf("compose_files service %q has the name of a member; rename one", n)
 		}
-		if strings.HasPrefix(n, "gw-") || strings.HasPrefix(n, "proxy-") {
-			return fmt.Errorf("compose_files service %q: holt uses the gw- and proxy- prefixes", n)
+		if strings.HasPrefix(n, "gw-") || strings.HasPrefix(n, "proxy-") || strings.HasPrefix(n, "holt-") {
+			return fmt.Errorf("compose_files service %q: holt uses the gw-, proxy- and holt- prefixes", n)
 		}
 	}
 	p.Imported = names
@@ -598,6 +598,9 @@ func networkOf(ws *workspace.Workspace, svcs []catalog.Resolved, imported []stri
 	for _, n := range imported {
 		describe(n, false)
 	}
+	if err := networkExtras(ws.Network, nw, func(n string) bool { return known[n] }, policy); err != nil {
+		return nil, nil, err
+	}
 	return nw, policy, nil
 }
 
@@ -619,6 +622,7 @@ type UpOptions struct {
 	Label    string // a workspace instance of this label instead of the branch's
 	Instance string // this recorded instance, from its own checkout and label
 	Scenario string // this scenario's instance, whatever repo dir is in
+	Capture  bool   // capture this run (refuse), whatever the config says
 }
 
 // UpWith is Up with options.
@@ -644,6 +648,12 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	}
 	if err := approve(plan, false); err != nil {
 		return nil, nil, err
+	}
+	if opts.Capture {
+		// After approve: capture only narrows, and the config's grants stay recorded as they are.
+		if err := plan.captureRun(); err != nil {
+			return nil, nil, err
+		}
 	}
 	// Ports of services already running are ours; only stopped ones are probed.
 	running := map[string]bool{}

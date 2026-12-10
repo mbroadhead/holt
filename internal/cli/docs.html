@@ -368,11 +368,20 @@ bootstrap:                     <span class="c"># after services are up, before a
   links:                             <span class="c"># omit: every container reaches every other</span>
     - api -> postgres</code></pre>
   <ul>
-    <li><code>deny</code>: no route out. <code>open</code>: full egress. <code>allow</code>: an HTTPS proxy that lets CONNECT through to port 443 on the listed domains only.</li>
+    <li><code>deny</code>: no route out. <code>open</code>: full egress. <code>allow</code>: an HTTPS proxy that lets CONNECT through to port 443 on the listed domains only. Each proxy logs every request, allowed, refused or failed: <code>holt egress log</code> shows them, and <code>holt status</code> counts them per container since the last <code>up</code>.</li>
     <li><code>links</code> pairs containers that may talk; the rest cannot resolve each other. A link is two-way.</li>
     <li>Host members cannot be enforced: <code>allow</code> gives them a proxy a program may ignore. <code>holt status</code> marks each rule enforced or advisory.</li>
     <li>Under policy, containers cannot reach host members.</li>
   </ul>
+  <h3>Intercept</h3>
+<pre><code>network:
+  intercept:
+    api.payments.example: payments-mock:8080             <span class="c"># https, by a TLS front end</span>
+    api.tax.example: { to: tax-mock:8080, http: true }   <span class="c"># plain http on port 80 too</span>
+  ca_bundle: { legacy-java: false }                     <span class="c"># keep its own trust store</span></code></pre>
+  <p>Each host resolves, on its target's networks only, to a Caddy front end with a certificate for that name signed on the host by the router's CA (run <code>holt router up</code> once first); its key never enters a container. Every container gets the public roots plus holt's CA mounted over its trust store, with <code>SSL_CERT_FILE</code>, <code>CURL_CA_BUNDLE</code>, <code>REQUESTS_CA_BUNDLE</code> and <code>NODE_EXTRA_CA_CERTS</code> unless set. Java keystores and pinned certificates need their own setup. Requests show in <code>holt egress log</code> as <code>intercepted</code>.</p>
+  <h3>Capture</h3>
+  <p><code>holt up --capture</code> for one run, <code>network: { capture: refuse | forward | { forward: [domains] } }</code> in a workspace, or <code>network: capture</code> in a scenario. Egress becomes deny everywhere; names the instance answers itself still resolve as before, and every other name resolves to a capture container that logs the lookup and the connection (HTTP and HTTPS through mitmproxy, other TCP ports through a catch-all), then refuses or forwards it. <code>holt capture report</code> lists the hosts, <code>holt capture suggest</code> drafts a network section, <code>holt capture reset</code> deletes capture's CA, log and flows. Capture's CA is self-signed per instance, valid 30 days, trusted by containers only while capture is on and never by the host. Forwarding needs <code>holt approve</code> and is refused under <code>data: { class: production }</code>.</p>
 </section>
 
 <section id="snapshots">

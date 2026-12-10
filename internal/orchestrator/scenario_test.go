@@ -173,3 +173,37 @@ network: sealed
 	}
 	_ = registry.Wire{}
 }
+
+func TestCaptureScenario(t *testing.T) {
+	_, shopDir := market(t, "")
+	file := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "market.yml")
+	scenario := `scenario: market
+components:
+  api: { from: platform/api }
+  files: { from: platform/files }
+  web: { from: shop, compose: { build: ., port: 3000 } }
+wire:
+  web.API_URL: api.http
+  web.FILES: files.sftp
+`
+	os.WriteFile(file, []byte(scenario+"network: capture\n"), 0o644)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f, Router: newOrch().Router}
+	inst, _, err := o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nw := f.network; nw == nil || nw.Capture == nil || len(nw.Capture.Forward) != 0 || !inst.Sealed || !strings.HasPrefix(inst.Policy["capture"], "refuse") {
+		t.Fatalf("network %+v, policy %v", f.network, inst.Policy)
+	}
+	// Intercept targets a scenario's containers by their scoped names.
+	os.WriteFile(file, []byte(scenario+"network:\n  default: { egress: deny }\n  intercept:\n    sftp.example: files--sftp:22\n"), 0o644)
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil || len(f.network.Intercept) != 1 {
+		t.Fatalf("intercept %v %+v", err, f.network)
+	}
+	// Forwarding would carry production data to the real host.
+	os.WriteFile(file, []byte(scenario+"data: { class: production }\nnetwork:\n  default: { egress: deny }\n  capture: forward\n"), 0o644)
+	if _, err := Resolve(shopDir); err == nil || !strings.Contains(err.Error(), "production") {
+		t.Fatalf("capture forward with production data: %v", err)
+	}
+}
