@@ -70,6 +70,7 @@ type Plan struct {
 	Label       string                         // a workspace instance's name after "<workspace>-"
 	MemberHooks map[string]map[string][]string // each workspace member's hooks
 	MemberLinks map[string][]string            // each workspace member's link_files
+	MemberWeb   map[string]string              // each workspace member's web_port, where it sets one
 	Conflict    string                         // why holt up cannot bind the member it runs in
 
 	// Set for a scenario.
@@ -215,6 +216,7 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 	plan.Secrets = ws.Secrets
 	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
 	plan.MemberHooks, plan.MemberLinks = map[string]map[string][]string{}, map[string][]string{}
+	plan.MemberWeb = map[string]string{}
 	plan.ComposeFiles, plan.ComposeProfiles = nil, nil
 	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
 	plan.Processes = map[string]map[string]catalog.Process{}
@@ -273,10 +275,19 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 		layers = append(layers, mm.Services)
 		plan.Secrets = plan.Secrets.Merge(mm.Secrets)
 		if ws.Scoped {
+			if mm.WebPort != "" {
+				return Plan{}, fmt.Errorf("member %s: web_port %s does not route a scenario component; use provides: { http: { service: ..., port: ... } }", name, mm.WebPort)
+			}
 			plan.MemberCompose[name] = ComposeSet{Files: mm.ComposeFiles, Profiles: mm.ComposeProfiles, SecretsEnv: mm.SecretsEnv}
 		} else {
 			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
 			plan.ComposeProfiles = append(plan.ComposeProfiles, mm.ComposeProfiles...)
+			if mm.WebPort != "" {
+				if len(mp.Processes) > 0 {
+					return Plan{}, fmt.Errorf("member %s: web_port %s: the processes would get that port as PORT too; drop web_port or the processes", name, mm.WebPort)
+				}
+				plan.MemberWeb[name] = mm.WebPort
+			}
 		}
 		rec := registry.Member{Checkout: checkout, Pinned: pinned, Env: mem.Env, Preset: or(mp.Name, "none"), ManifestEnv: mm.Env,
 			Component: component, Owned: b.Owned, Image: b.Image, Ref: b.Ref}
@@ -667,6 +678,9 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if plan.Workspace != nil {
 			keys = nil
 			for name, m := range plan.Members {
+				if plan.MemberWeb[name] != "" {
+					continue // its port is that compose port, below
+				}
 				keys = append(keys, name)
 				probe[name] = m.AppPort != 0
 			}
@@ -753,6 +767,13 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			if svc := plan.httpService(name); svc != "" {
 				cur.Ports[name] = cur.Ports[svc] // its host name routes to the service
 			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(plan.MemberWeb)) {
+			key := plan.MemberWeb[name]
+			if owner[key] == "" || !slices.Contains(keys, key) {
+				return fmt.Errorf("member %s: web_port %s is no port the compose files publish", name, key)
+			}
+			cur.Ports[name] = cur.Ports[key] // its host name and PORT go to the compose port
 		}
 		if plan.WebPort != "" && plan.Workspace == nil {
 			if owner[plan.WebPort] == "" || !slices.Contains(keys, plan.WebPort) {
