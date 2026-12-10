@@ -102,6 +102,68 @@ func TestSealedPolicyAliasesAndRelays(t *testing.T) {
 	}
 }
 
+// Aliases a compose file declares, such as a mock answering as a real host,
+// survive a policy on every network that stays inside the instance.
+func TestPolicyKeepsDeclaredAliases(t *testing.T) {
+	aliasesOn := func(doc map[string]any, svc, net string) []string {
+		nets, ok := doc["services"].(map[string]any)[svc].(map[string]any)["networks"].(map[string]any)
+		if !ok {
+			return nil
+		}
+		opts, _ := nets[net].(map[string]any)
+		as, _ := opts["aliases"].([]string)
+		return as
+	}
+	has := func(as []string, a string) bool { return strings.Contains(","+strings.Join(as, ",")+",", ","+a+",") }
+	run := func(nw *driver.Network) (map[string]any, string) {
+		doc := map[string]any{"services": map[string]any{
+			"mock": map[string]any{"image": "caddy", "networks": map[string]any{
+				"default": map[string]any{"aliases": []any{"api.payments.example", "m"}},
+				"back":    nil,
+			}},
+			"app": map[string]any{"image": "app"},
+		}}
+		applyPolicy(doc, &registry.Instance{Name: "i", Project: "i", Ports: map[string]int{}}, nw,
+			map[string][]gate{"mock": nil, "app": nil}, map[string]string{})
+		out, _ := yaml.Marshal(doc)
+		return doc, string(out)
+	}
+
+	// Mesh: everyone reaches the mock by its declared name.
+	doc, out := run(&driver.Network{Egress: map[string]driver.Egress{"mock": {Mode: "deny"}, "app": {Mode: "deny"}}})
+	for _, n := range []string{"mesh", "ingress-mock"} {
+		if !has(aliasesOn(doc, "mock", n), "api.payments.example") {
+			t.Fatalf("no declared alias on %s:\n%s", n, out)
+		}
+	}
+
+	// Links: only the linked peer; holt's own bare name (m) keeps to its own rules.
+	doc, out = run(&driver.Network{
+		Egress: map[string]driver.Egress{"mock": {Mode: "deny"}, "app": {Mode: "deny"}},
+		Links:  [][2]string{{"app", "mock"}},
+		Alias:  map[string]string{"mock": "m"},
+	})
+	link := aliasesOn(doc, "mock", linkNet([2]string{"app", "mock"}))
+	if !has(link, "api.payments.example") || has(link, "m") {
+		t.Fatalf("link aliases %v:\n%s", link, out)
+	}
+
+	// Never on the way out: not on its proxy's network, nor on outside.
+	doc, out = run(&driver.Network{Egress: map[string]driver.Egress{
+		"mock": {Mode: "allow", Allow: []string{"api.payments.example"}}, "app": {Mode: "open"},
+	}})
+	if as := aliasesOn(doc, "mock", "egress-mock"); len(as) != 0 {
+		t.Fatalf("alias on the egress network %v:\n%s", as, out)
+	}
+	if !has(aliasesOn(doc, "mock", "mesh"), "api.payments.example") {
+		t.Fatalf("no alias on mesh with allow egress:\n%s", out)
+	}
+	doc, out = run(&driver.Network{Egress: map[string]driver.Egress{"mock": {Mode: "open"}, "app": {Mode: "deny"}}})
+	if as := aliasesOn(doc, "mock", outside); len(as) != 0 {
+		t.Fatalf("alias on outside %v:\n%s", as, out)
+	}
+}
+
 func TestNamedSetupProjectsNeverCollide(t *testing.T) {
 	inst := &registry.Instance{Name: "ci-myapp"}
 	if got := Project(inst); got != "holt-ci-myapp" {
