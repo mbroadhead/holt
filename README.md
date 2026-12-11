@@ -61,7 +61,7 @@ holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-fea
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
                      # (a workspace instance other members' worktrees still use stays up)
-holt prune           # dry run: instances whose checkout is gone, orphaned containers and state
+holt prune           # dry run: instances whose checkout is gone, orphaned containers and state, unused dataset downloads
 holt prune --yes     # remove them, with their data
 holt top             # memory and CPU per workspace, instance and service, largest first
 holt du [--all]      # disk: volumes, containers, built images; --all adds Docker's non-holt usage
@@ -563,7 +563,7 @@ control it prompts once per holt command. Container members do not get secrets y
 A workspace's `datasets:` are files a new instance starts from, such as a
 client's database dump. `holt up` fetches each one (`gs://` with your gcloud
 login, `http(s)://`, or a path relative to the workspace file), checks its
-`sha256`, and pipes it into `run` before bootstrap: in a member's checkout, or
+`sha256`, and pipes it into `run` before bootstrap, datasets in name order: in a member's checkout, or
 with `service:` inside that service's container. An encrypted one is decrypted on
 the way, with the age key in the secret `key` names; the plaintext is never
 written to disk by holt.
@@ -595,11 +595,13 @@ holt dataset encrypt dump.sql.gz --key DATA_KEY  # writes dump.sql.gz.age, print
 ```
 
 A download is kept in holt's state dir under its sha256, so each file is
-fetched once per machine. A dataset loads once per instance and file: a new
+fetched once per machine; `holt prune` removes those no workspace file names.
+A load that fails is not recorded, so the next `holt up` runs it again: make
+`run` start clean, such as dropping the database first. A dataset loads once per instance and file: a new
 `sha256` loads again, and a snapshot taken after the load carries it, so
 instances made from the snapshot skip it. `run` gets the instance's env, not
-its secrets. In a remote workspace file, a dataset's `url` and `run` are
-grants, as a bootstrap command is.
+its secrets. In a remote workspace file, a dataset's `url`, `run`, `service` and
+`done_when` are grants, as a bootstrap step's `run` and `done_when` are.
 
 A snapshot holds volumes only, so a dataset written into a checkout, such as
 code unpacked into a folder git ignores, is recorded as loaded in a worktree

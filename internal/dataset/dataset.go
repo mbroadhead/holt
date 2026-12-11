@@ -62,7 +62,6 @@ func Remote(url string) bool {
 // Fetch is a local path holding url, checked against sum: a local file in
 // place, else a download kept in cache under its sum, so a new file is a new
 // download and the same one is fetched once per machine.
-// shortcut: cache entries are never pruned; rm the folder, until holt prune does.
 func Fetch(ctx context.Context, url, sum, cache string) (string, error) {
 	if !Remote(url) {
 		return url, verify(url, sum)
@@ -187,6 +186,9 @@ func Encrypt(src, dst string, key []byte) (string, error) {
 	}
 	if id == nil {
 		return "", errors.Join(errors.New("the key is not one age X25519 secret key"), err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return "", fmt.Errorf("%s exists; remove it or name another with -o", dst)
 	}
 	in, err := os.Open(src)
 	if err != nil {

@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/router"
@@ -35,6 +38,7 @@ func TestDatasetLoadsOncePerFile(t *testing.T) {
 	write := func(body string) {
 		plain := filepath.Join(base, "dump.sql")
 		os.WriteFile(plain, []byte(body), 0o600)
+		os.Remove(filepath.Join(wsDir, "dump.sql.age")) // encrypt never overwrites
 		sum, err := dataset.Encrypt(plain, filepath.Join(wsDir, "dump.sql.age"), []byte(key))
 		if err != nil {
 			t.Fatal(err)
@@ -80,5 +84,45 @@ bootstrap:
 	up()
 	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\nsanitized\ntwo\nsanitized\n" {
 		t.Fatalf("after a new file: %q", got)
+	}
+}
+
+// Prune lists downloads no workspace file names, and parts of downloads that
+// stopped over an hour ago, and keeps the rest.
+func TestPruneDownloads(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	named, unnamed := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	os.MkdirAll(filepath.Join(cfg, "workspaces"), 0o755)
+	os.WriteFile(filepath.Join(cfg, "workspaces", "shop.yml"), []byte(fmt.Sprintf(
+		"name: shop\nmembers:\n  web: { path: /tmp }\ndatasets:\n  db: { url: gs://b/x, sha256: %s, run: cat }\n", named)), 0o644)
+	dir := downloads()
+	os.MkdirAll(dir, 0o700)
+	for _, f := range []string{named, unnamed, named + ".1.part", named + ".2.part"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(filepath.Join(dir, named+".1.part"), old, old)
+
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	items, err := o.Prune(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.Kind+":"+it.Name)
+	}
+	if want := []string{"dataset:" + named + ".1.part", "dataset:" + unnamed}; !slices.Equal(got, want) {
+		t.Fatalf("prune found %v, want %v", got, want)
+	}
+	left, _ := os.ReadDir(dir)
+	var names []string
+	for _, f := range left {
+		names = append(names, f.Name())
+	}
+	if want := []string{named, named + ".2.part"}; !slices.Equal(names, want) {
+		t.Fatalf("left %v, want %v", names, want)
 	}
 }

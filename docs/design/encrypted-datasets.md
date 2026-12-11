@@ -93,7 +93,10 @@ keeps working offline.
   passphrase, and most developers' keys have one.
 - `datasets:` in a single repo's `holt.yml`. For now it is in workspace files
   only, like `bootstrap:`.
-- Pruning the download cache (`<state>/datasets/<sha256>`).
+- Rotating a dataset key. `holt dataset keygen` refuses to replace one, since
+  files are encrypted to it; a new key takes a new secret name, used by the
+  next dump's `key:`.
+- Download progress over HTTP (gcloud shows its own for `gs://`).
 
 Once the dump is restored, `holt snapshot` (after approving
 `snapshot volume`) keeps other worktrees from decrypting and importing it

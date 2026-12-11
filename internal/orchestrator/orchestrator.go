@@ -2009,7 +2009,7 @@ func loadDataset(ctx context.Context, o Orchestrator, plan Plan, inst *registry.
 			return err
 		}
 	}
-	path, err := dataset.Fetch(ctx, d.URL, d.SHA256, filepath.Join(registry.StateDir(), "datasets"))
+	path, err := dataset.Fetch(ctx, d.URL, d.SHA256, downloads())
 	if err != nil {
 		return err
 	}

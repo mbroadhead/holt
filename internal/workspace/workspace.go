@@ -217,11 +217,11 @@ func relative(p string) bool {
 func trust(ws *Workspace) ([]string, error) {
 	var t []string
 	for _, s := range ws.Bootstrap {
-		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run))
+		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run)+doneWhen(s.DoneWhen))
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
 		d := ws.Datasets[name]
-		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q, done when %q", name, d.URL, d.Run, d.Service, d.DoneWhen))
+		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service)+doneWhen(d.DoneWhen))
 	}
 	root := expand(ws.Source.Dir(), "")
 	for _, f := range ws.ComposeFiles {
@@ -242,6 +242,15 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", filepath.ToSlash(name), strings.TrimSpace(string(out))))
 	}
 	return t, nil
+}
+
+// doneWhen is a step's done_when as part of its grant; empty without one, so
+// a grant approved before holt read done_when stays approved.
+func doneWhen(test string) string {
+	if test == "" {
+		return ""
+	}
+	return ", done when " + test
 }
 
 func loadWorkspace(file string, data []byte) (*Workspace, error) {

@@ -26,6 +26,9 @@ func TestEncryptFetchOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := Encrypt(plain, encrypted, []byte(key)); err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Errorf("encrypt over an existing file: %v", err)
+	}
 	if err := (Dataset{URL: encrypted, SHA256: sum, Run: "cat"}).Check("db"); err != nil {
 		t.Fatal(err)
 	}
