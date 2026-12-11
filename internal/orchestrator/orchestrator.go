@@ -237,8 +237,11 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 		}
 		if cur != nil {
 			var conflict bool
+			def := b.Checkout
 			b.Checkout, b.Pinned, conflict = boundCheckout(cur, name, mem.Path, b.Checkout, entry[name])
-			if rec := cur.Members[name]; rec.Checkout == b.Checkout {
+			// A recorded binding elsewhere keeps what it was; the default one
+			// takes the scenario's ref or image as it is now.
+			if rec := cur.Members[name]; rec.Checkout == b.Checkout && b.Checkout != def {
 				b.Owned, b.Image, b.Ref = rec.Owned, rec.Image, rec.Ref
 			}
 			if conflict {
@@ -915,6 +918,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	}
 	if err := o.ensureServers(ctx, &inst); err != nil {
 		return nil, nil, err
+	}
+	if inst.State == "adopted" {
+		if err := o.checkPrefixFree(ctx, &inst); err != nil {
+			return nil, nil, err
+		}
 	}
 	if plan.Network != nil {
 		for _, w := range inst.Wires {
@@ -1615,7 +1623,7 @@ func WorktreeFind(dir, name string) (gitwt.Worktree, error) {
 		abs = p
 	}
 	for _, wt := range list {
-		if wt.Branch == name || wt.Path == abs {
+		if wt.Branch != "" && wt.Branch == name || wt.Path == abs {
 			if wt.Main {
 				return wt, errors.New("that is the main checkout; holt wt rm removes linked worktrees only")
 			}
@@ -1631,6 +1639,9 @@ func WorktreeFind(dir, name string) (gitwt.Worktree, error) {
 // up again once the worktree is gone. Local changes stop it before
 // anything is deleted, unless force. It returns the instances it kept.
 func (o Orchestrator) WorktreeRm(ctx context.Context, dir string, wt gitwt.Worktree, force bool) ([]string, error) {
+	if why := gitwt.Unremovable(wt); why != "" {
+		return nil, fmt.Errorf("%s cannot be removed, so nothing was: %s", wt.Path, why)
+	}
 	if !force {
 		dirty, err := gitwt.Dirty(wt.Path)
 		if err != nil {
@@ -1651,7 +1662,10 @@ func (o Orchestrator) WorktreeRm(ctx context.Context, dir string, wt gitwt.Workt
 		if !ok {
 			continue
 		}
-		if inst.Workspace != "" && othersOnWorktrees(inst, member) {
+		// A workspace instance is the worktree's own only when it is its
+		// branch's; the main or a labeled one was merely bound there.
+		own := inst.Workspace == "" || !inst.Main && wt.Branch != "" && inst.Label == gitwt.Slug(wt.Branch)
+		if inst.Workspace != "" && (!own || othersOnWorktrees(inst, member)) {
 			if err := detach(inst, member); err != nil {
 				return kept, err
 			}
@@ -1757,7 +1771,8 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 			return fmt.Errorf("no instance %q", inst.Name)
 		}
 		m := cur.Members[member]
-		m.Checkout, m.Pinned = id.Root, true
+		// The user's checkout: no longer holt's worktree at a ref, nor an image.
+		m.Checkout, m.Pinned, m.Owned, m.Ref, m.Image = id.Root, true, false, "", ""
 		cur.Members[member] = m
 		if cur.Root == old.Checkout {
 			cur.Root = id.Root
@@ -1770,6 +1785,7 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 		if err := envgen.Unwrite(old.Checkout, inst.Name); err != nil {
 			warn("%s: %v", old.Checkout, err)
 		}
+		dropOwned(&registry.Instance{Name: inst.Name, Members: map[string]registry.Member{member: old}})
 	}
 	up, _, err := o.UpWith(ctx, "", UpOptions{Instance: inst.Name})
 	return up, err

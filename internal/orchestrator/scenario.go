@@ -65,29 +65,43 @@ func present(name string, mem workspace.Member) error {
 // under its state dir, made from the member's repo on first use.
 func RefCheckout(instance, member, repo, ref string) (string, error) {
 	path := filepath.Join(registry.StateDir(), "worktrees", instance, member)
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
-	}
 	if strings.HasPrefix(ref, "-") { // git would read it as an option
 		return "", fmt.Errorf("member %s: ref %q must not start with -", member, ref)
 	}
 	if _, err := os.Stat(repo); err != nil {
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	if err := gitIn(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+	commit, err := gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
 		// Not here yet: a tag or branch only the remote has.
 		if err := gitIn(repo, "fetch", "--quiet", "origin", ref); err != nil {
 			return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
 		}
-		ref = "FETCH_HEAD"
+		if commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}"); err != nil {
+			return "", err
+		}
 	}
-	if err := gitIn(repo, "worktree", "add", "--quiet", "--detach", path, ref); err != nil {
+	if _, err := os.Stat(path); err == nil {
+		// Made before: move it to the ref as it is now, which may have changed.
+		if head, _ := gitOut(path, "rev-parse", "HEAD"); head != commit {
+			if err := gitIn(path, "checkout", "--quiet", "--detach", commit); err != nil {
+				return "", fmt.Errorf("member %s: moving to %s: %w", member, ref, err)
+			}
+		}
+		return path, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if err := gitIn(repo, "worktree", "add", "--quiet", "--detach", path, commit); err != nil {
 		return "", fmt.Errorf("member %s: checking out %s: %w", member, ref, err)
 	}
 	return path, nil
+}
+
+func gitOut(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 func gitIn(dir string, args ...string) error {
@@ -104,6 +118,11 @@ func dropOwned(inst *registry.Instance) {
 	for _, name := range slices.Sorted(maps.Keys(inst.Members)) {
 		m := inst.Members[name]
 		if !m.Owned {
+			continue
+		}
+		// Only ever a worktree holt made under its state dir, never the user's.
+		if own := filepath.Join(registry.StateDir(), "worktrees", inst.Name) + string(filepath.Separator); !strings.HasPrefix(m.Checkout, own) {
+			warn("member %s of %s runs from %s, which holt did not make; leaving it", name, inst.Name, m.Checkout)
 			continue
 		}
 		if id, err := gitwt.Identify(m.Checkout); err == nil {

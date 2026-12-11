@@ -144,6 +144,30 @@ func (o Orchestrator) owned(ctx context.Context, srv *registry.Server, inst *reg
 	return out, nil
 }
 
+// checkPrefixFree refuses a new instance whose database prefix already
+// names databases on its shared servers: they are another instance's, such
+// as main's myapp_development for a branch named development, and the new
+// instance would take them over, and drop them on destroy.
+func (o Orchestrator) checkPrefixFree(ctx context.Context, inst *registry.Instance) error {
+	if len(inst.Shared) == 0 {
+		return nil
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+		dbs, err := o.owned(ctx, reg.Servers[name], inst)
+		if err != nil {
+			return err
+		}
+		if len(dbs) > 0 {
+			return fmt.Errorf("%s's databases on %s would include %s, which it did not make: another instance's, whose names start like this one's; run it under another name (holt up --label <name>), or drop them if a failed first up left them", inst.Name, name, strings.Join(dbs, ", "))
+		}
+	}
+	return nil
+}
+
 // copyDB makes dst a copy of src. Postgres refuses while anything is
 // connected to src, so connections are ended first, and the copy retried
 // in case an app reconnects in between.
@@ -282,7 +306,9 @@ func (o Orchestrator) dropTemplates(ctx context.Context, srv *registry.Server, n
 
 // dropShared drops inst's databases on every shared server it uses.
 func (o Orchestrator) dropShared(ctx context.Context, inst *registry.Instance) error {
-	if len(inst.Shared) == 0 {
+	// Never up: what matches its prefix may be another's (checkPrefixFree).
+	// shortcut: a first up that failed while restoring leaves its copies; drop them by hand.
+	if len(inst.Shared) == 0 || inst.State == "adopted" {
 		return nil
 	}
 	if err := o.ensureServers(ctx, inst); err != nil {
