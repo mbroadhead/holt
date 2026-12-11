@@ -36,12 +36,15 @@ func TestDatasetLoadsIntoAServiceOnce(t *testing.T) {
 	}
 	plain := filepath.Join(r.config, "dump.txt")
 	os.WriteFile(plain, []byte("loaded from a dataset\n"), 0o600)
-	head := "name: e2eds\nmembers:\n  app: { path: " + app + " }\nnetwork:\n  egress: {}\nsecrets:\n  backends:\n    team: { type: age, file: team.age }\n  recipients: [" + recipient(t, r) + "]\n  values:\n    DATA_KEY: { from: team }\n"
+	me := recipient(t, r)
+	head := "name: e2eds\nmembers:\n  app: { path: " + app + " }\nnetwork:\n  egress: {}\nsecrets:\n  backends:\n    team: { type: age, file: team.age }\n  recipients: [" + me + "]\n  values:\n    DATA_KEY: { from: team }\n"
 	write(head)
 	// Approve the secret's source, as a person would in a terminal.
 	approved := filepath.Join(r.state, "approved")
 	os.MkdirAll(approved, 0o755)
-	if err := os.WriteFile(filepath.Join(approved, "e2eds.json"), []byte(`{"grants": ["link * *", "secret DATA_KEY from team"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+	real, _ := filepath.EvalSymlinks(ws)
+	grant := "secret DATA_KEY from team (type age, file " + filepath.Join(real, "team.age") + ", to " + me + ")"
+	if err := os.WriteFile(filepath.Join(approved, "e2eds.json"), []byte(`{"grants": ["link * *", "`+grant+`"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.must(app, "dataset", "keygen", "DATA_KEY", "--to", "team")

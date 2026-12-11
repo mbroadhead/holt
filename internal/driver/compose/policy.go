@@ -18,9 +18,9 @@ import (
 // what cuts a container off from the internet, so:
 //
 //   - every container is only on internal networks;
-//   - gw-<c>, a container on <c>'s own ingress network and a pub-<c> network
-//     no other container is on, publishes each of <c>'s ports to 127.0.0.1,
-//     one socat each; a relay-<p> likewise has a pub-relay-<p> of its own;
+//   - gw-<c>, a container on <c>'s own ingress network and the pub network,
+//     which only gateways and relays join, publishes each of <c>'s ports to
+//     127.0.0.1, one socat each;
 //   - containers reach each other over one internal mesh, or, with links,
 //     over one internal network per linked pair;
 //   - open egress adds the outside network; an allow list adds an internal
@@ -30,6 +30,7 @@ import (
 //     127.0.0.1, which the member is told to use but is not made to.
 const (
 	outside           = "outside"
+	pub               = "pub" // gateways and relays only; not internal, so they can publish and reach the host
 	proxyPort         = 8888
 	gatewayDockerfile = "FROM alpine:3.20\nRUN apk add --no-cache socat\n"
 	proxyDockerfile   = "FROM alpine:3.20\nRUN apk add --no-cache tinyproxy\n"
@@ -184,9 +185,9 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		services["gw-"+c] = map[string]any{
 			"image": "holt-gateway:1",
 			"build": map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
-			// A network of its own to publish on: on outside, an open
-			// container could reach c through it, links or no links.
-			"networks": []string{own("pub-" + c), "ingress-" + c},
+			// Published from pub, which only gateways and relays join: on
+			// outside, an open container could reach c through it, links or no links.
+			"networks": []string{own(pub), "ingress-" + c},
 			"ports":    published,
 			"command":  command,
 			"restart":  "unless-stopped",
@@ -196,7 +197,7 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 
 	for _, p := range relays {
 		r := nw.Relays[p]
-		nets := []string{own("pub-relay-" + p)} // not outside: only its consumers reach it
+		nets := []string{own(pub)} // not outside: only its consumers reach it
 		if links == nil {
 			nets = append(nets, internal("mesh"))
 		}
