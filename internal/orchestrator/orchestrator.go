@@ -1303,9 +1303,10 @@ func Processes(inst *registry.Instance, member string) ([]string, error) {
 // stopped, so a failed resolve skips the hook.
 func runHook(inst *registry.Instance, name string) error {
 	plan, err := ResolveInstance(inst)
-	if err != nil || plan.Instance != inst.Name {
+	if err != nil {
 		return nil
 	}
+	plan.Instance = inst.Name // its own, even after its branch was renamed
 	vars, err := envOf(inst, "")
 	if err != nil {
 		return err
@@ -1314,7 +1315,13 @@ func runHook(inst *registry.Instance, name string) error {
 	if err != nil {
 		return err
 	}
-	return runEach(runs, name)
+	// A grant waiting for a person must not keep services from stopping.
+	if err := runEach(runs, name); errors.Is(err, ErrNotApproved) {
+		warn("%s of %s skipped: %v", name, inst.Name, err)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // lazyHook runs hook commands with vars plus the plan's secrets, resolving
@@ -1365,18 +1372,23 @@ func (p Plan) SecretVars(ctx context.Context, purpose string, vars []envgen.Var)
 	return out, nil
 }
 
-// SecretEnv resolves the secrets of the checkout at root, for a process holt
-// starts; purpose names it in the audit log.
-func SecretEnv(ctx context.Context, root, purpose string) ([]envgen.Var, error) {
-	plan, err := Resolve(root)
+// SecretEnv resolves the secrets of the targeted instance, for a process
+// holt starts in it; purpose names it in the audit log. The instance is the
+// one targeted, not the one the checkout's branch names: minted values and
+// the audit log are keyed on it.
+func SecretEnv(ctx context.Context, t Target, purpose string) ([]envgen.Var, error) {
+	inst, member, err := find(t)
 	if err != nil {
 		return nil, err
 	}
-	var vars []envgen.Var
-	if inst, member, err := find(Target{Dir: root}); err == nil {
-		if vars, err = envOf(inst, member); err != nil {
-			return nil, err
-		}
+	plan, err := ResolveInstance(inst)
+	if err != nil {
+		return nil, err
+	}
+	plan.Instance = inst.Name
+	vars, err := envOf(inst, member)
+	if err != nil {
+		return nil, err
 	}
 	return plan.SecretVars(ctx, purpose, vars)
 }
@@ -1401,9 +1413,10 @@ func revoke(ctx context.Context, inst *registry.Instance) error {
 	for _, v := range plan.Secrets.Values {
 		minted = minted || v.Mint != ""
 	}
-	if !minted || plan.Instance != inst.Name {
+	if !minted {
 		return nil
 	}
+	plan.Instance = inst.Name // minted under it, whatever the branch is called now
 	if err := approve(plan, false); err != nil {
 		return err
 	}

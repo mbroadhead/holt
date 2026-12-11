@@ -34,7 +34,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 	if _, _, err := o.Up(ctx, main); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "secret API_TOKEN from file:") {
 		t.Fatalf("up: %v", err)
 	}
-	if _, err := SecretEnv(ctx, main, "exec sh"); !errors.Is(err, ErrNotApproved) {
+	if _, err := SecretEnv(ctx, Target{Dir: main}, "exec sh"); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("exec: %v", err)
 	}
 
@@ -46,7 +46,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 		t.Fatalf("approve: %v %v %v", pending, asked, err)
 	}
 	Confirm = nil
-	if sv, err := SecretEnv(ctx, main, "exec sh"); err != nil || sv[0].Value != "tok" {
+	if sv, err := SecretEnv(ctx, Target{Dir: main}, "exec sh"); err != nil || sv[0].Value != "tok" {
 		t.Fatalf("after approval: %v %v", sv, err)
 	}
 
@@ -54,7 +54,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	os.WriteFile(other, []byte("x"), 0o600)
 	os.WriteFile(filepath.Join(main, "holt.yml"), []byte(strings.Replace(secret, src, other, 1)), 0o644)
-	if _, err := SecretEnv(ctx, main, "exec sh"); !errors.Is(err, ErrNotApproved) {
+	if _, err := SecretEnv(ctx, Target{Dir: main}, "exec sh"); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("new source: %v", err)
 	}
 
@@ -64,7 +64,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 		t.Fatalf("narrowing: %v", err)
 	}
 	os.WriteFile(filepath.Join(main, "holt.yml"), []byte(secret), 0o644)
-	if _, err := SecretEnv(ctx, main, "exec sh"); !errors.Is(err, ErrNotApproved) {
+	if _, err := SecretEnv(ctx, Target{Dir: main}, "exec sh"); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("re-added grant passed without a person: %v", err)
 	}
 	// A refused prompt refuses.

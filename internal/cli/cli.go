@@ -281,7 +281,7 @@ func Root() *cobra.Command {
 			if err := orchestrator.Attach(inst.Name, or(memberFlag, inst.Self()), os.Getpid(), strings.Join(args, " ")); err != nil {
 				return err
 			}
-			sv, err := orchestrator.SecretEnv(cmd.Context(), inst.Root, "exec "+args[0])
+			sv, err := orchestrator.SecretEnv(cmd.Context(), orchestrator.Target{Instance: inst.Name, Member: or(memberFlag, inst.Self())}, "exec "+args[0])
 			if err != nil {
 				return err
 			}
@@ -401,7 +401,7 @@ func Root() *cobra.Command {
 			if err := orchestrator.Attach(inst.Name, seen.Self(), os.Getpid(), p.Cmd); err != nil {
 				return err
 			}
-			sv, err := orchestrator.SecretEnv(cmd.Context(), dir, "run "+name)
+			sv, err := orchestrator.SecretEnv(cmd.Context(), orchestrator.Target{Instance: inst.Name, Member: member}, "run "+name)
 			if err != nil {
 				return err
 			}
