@@ -68,10 +68,13 @@ prerequisite in the README.
 
 ### Removing a developer
 
-`rekey` without them stops them reading the next dataset key, but they may
-already have the old one, and possibly a copy of the data. Make a new dataset
-key with the next dump. gpg has the same limit today. If someone leaves on
-bad terms, re-encrypt right away.
+Remove their key from `recipients`, then run `holt dataset rotate UAG_DATA_KEY`.
+It makes a new dataset key, encrypted to the remaining developers, and encrypts
+every file that used the old one again, without writing it in clear. Upload the
+new files, put their `url` and `sha256` in `datasets:` and commit with
+`uag.secrets.age`, together. Each instance re-imports the rotated dump once,
+since its sha256 is new. The removed developer may still hold a copy of the
+data they already loaded; gpg has the same limit today.
 
 ## Alternatives considered
 
@@ -93,9 +96,6 @@ keeps working offline.
   passphrase, and most developers' keys have one.
 - `datasets:` in a single repo's `holt.yml`. For now it is in workspace files
   only, like `bootstrap:`.
-- Rotating a dataset key. `holt dataset keygen` refuses to replace one, since
-  files are encrypted to it; a new key takes a new secret name, used by the
-  next dump's `key:`.
 - Download progress over HTTP (gcloud shows its own for `gs://`).
 
 Once the dump is restored, `holt snapshot` (after approving

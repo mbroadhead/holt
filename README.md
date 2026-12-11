@@ -587,12 +587,22 @@ datasets:
 The file is encrypted once, to the dataset key, so who can read it is who can
 read the secret: adding a reader is `holt secret rekey`, not a new upload.
 Removing one stops them reading the next key, not a key or file they already
-have; encrypt the next dump to a new key.
+have, so rotate it:
 
 ```sh
 holt dataset keygen DATA_KEY --to team        # a new dataset key, kept in the team file
 holt dataset encrypt dump.sql.gz --key DATA_KEY  # writes dump.sql.gz.age, prints its sha256
+holt dataset rotate DATA_KEY --dir out        # a new key; every dataset with key: DATA_KEY again
 ```
+
+`rotate` puts a new key in the secret's age store, encrypted to its current
+recipients, and writes each dataset that uses the key into `--dir`, decrypted
+and encrypted again without being written in clear, named with its new
+sha256. It prints each new `url` and `sha256`, and the `gcloud storage cp`
+for a `gs://` one. Upload the files, put those values in `datasets:` and
+commit them with the store together: until then a new instance cannot open
+the old files. Each instance loads a rotated file again, since its sha256 is
+new.
 
 A download is kept in holt's state dir under its sha256, so each file is
 fetched once per machine; `holt prune` removes those no workspace file names.

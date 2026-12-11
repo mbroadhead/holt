@@ -179,6 +179,27 @@ func Keygen() (key, recipient string, err error) {
 
 // Encrypt encrypts src into dst, to key's recipient, and returns dst's sha256.
 func Encrypt(src, dst string, key []byte) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	return encrypt(in, dst, key)
+}
+
+// Reencrypt writes the file at path, decrypted with oldKey, into dst
+// encrypted to newKey, and returns dst's sha256: a key rotation that never
+// writes the data in clear.
+func Reencrypt(path, dst string, oldKey, newKey []byte) (string, error) {
+	in, err := Open(path, oldKey)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	return encrypt(in, dst, newKey)
+}
+
+func encrypt(in io.Reader, dst string, key []byte) (string, error) {
 	ids, err := age.ParseIdentities(bytes.NewReader(key))
 	var id *age.X25519Identity
 	if err == nil && len(ids) == 1 {
@@ -190,11 +211,6 @@ func Encrypt(src, dst string, key []byte) (string, error) {
 	if _, err := os.Stat(dst); err == nil {
 		return "", fmt.Errorf("%s exists; remove it or name another with -o", dst)
 	}
-	in, err := os.Open(src)
-	if err != nil {
-		return "", err
-	}
-	defer in.Close()
 	out, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.part")
 	if err != nil {
 		return "", err

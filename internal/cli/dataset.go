@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -34,7 +35,7 @@ func datasetCmd() *cobra.Command {
 			if has, err := r.Has(args[0], to); err != nil {
 				return err
 			} else if has {
-				return fmt.Errorf("%s already holds %s; files are encrypted to it, so it is kept", to, args[0])
+				return fmt.Errorf("%s already holds %s; files are encrypted to it, so it is kept: holt dataset rotate replaces it", to, args[0])
 			}
 			key, recipient, err := dataset.Keygen()
 			if err != nil {
@@ -84,5 +85,36 @@ func datasetCmd() *cobra.Command {
 	encrypt.Flags().StringVarP(&out, "output", "o", "", "where to write it (default FILE.age)")
 	encrypt.MarkFlagRequired("key")
 	cmd.AddCommand(encrypt)
+
+	var dir string
+	rotate := &cobra.Command{
+		Use:   "rotate NAME [--dir DIR]",
+		Short: "Replace the dataset key in secret NAME, and encrypt every dataset that uses it to the new one",
+		Long: "After removing a recipient: a new key, encrypted to the store's current recipients, and each\n" +
+			"dataset with key: NAME encrypted again into DIR without writing it in clear. Upload the files,\n" +
+			"put their url and sha256 in datasets:, and commit that with the store, together. Each instance\n" +
+			"loads a rotated file again, since its sha256 is new.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			plan, err := orchestrator.Resolve(cwd())
+			if err != nil {
+				return err
+			}
+			done, err := plan.RotateKey(cmd.Context(), args[0], dir)
+			if err != nil {
+				return err
+			}
+			for _, d := range done {
+				fmt.Printf("%s:\n  url: %s\n  sha256: %s\n", d.Dataset, d.URL, d.SHA256)
+				if strings.HasPrefix(d.URL, "gs://") {
+					fmt.Fprintf(os.Stderr, "holt: upload: gcloud storage cp -n %s %s\n", d.File, d.URL)
+				}
+			}
+			fmt.Fprintf(os.Stderr, "holt: %s replaced; commit it with these url and sha256 in datasets:, together\n", args[0])
+			return nil
+		},
+	}
+	rotate.Flags().StringVar(&dir, "dir", ".", "where to write the files")
+	cmd.AddCommand(rotate)
 	return cmd
 }
