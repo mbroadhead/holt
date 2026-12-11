@@ -120,14 +120,8 @@ func Files() ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources()) {
-		if src.Remote() {
-			if _, _, err := src.Fetched(); errors.Is(err, config.ErrNotFetched) {
-				// A repo of no workspace must not fail for a source it never uses.
-				fmt.Fprintf(os.Stderr, "holt: skipping workspace source %s: never fetched; run holt ws pull\n", src)
-				continue
-			} else if err != nil {
-				return nil, err
-			}
+		if !usable(src) {
+			continue
 		}
 		files, err := filepath.Glob(filepath.Join(expand(src.Dir(), ""), "*.yml"))
 		if err != nil {
@@ -142,6 +136,20 @@ func Files() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// usable reports whether a source's files may be read: a remote one only
+// when its clone holds the commit holt ws pull fetched, unedited. Any other
+// is skipped with a warning: a repo must not fail for a source it never uses.
+func usable(src config.Source) bool {
+	if !src.Remote() {
+		return true
+	}
+	if _, _, err := src.Fetched(); err != nil {
+		fmt.Fprintf(os.Stderr, "holt: skipping workspace source: %v\n", err)
+		return false
+	}
+	return true
 }
 
 // All reads every workspace file, by name.
@@ -229,22 +237,69 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, line+doneWhen(d.DoneWhen))
 	}
 	root := expand(ws.Source.Dir(), "")
+	// object is a path's git object at HEAD; "" for one outside the clone.
+	object := func(p string) (rel, obj string, err error) {
+		rel, err = filepath.Rel(root, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", "", nil
+		}
+		rel = filepath.ToSlash(rel)
+		spec := "HEAD:" + rel
+		if rel == "." {
+			spec = "HEAD:" // the root tree
+		}
+		out, err := exec.Command("git", "-C", root, "rev-parse", spec).Output()
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", rel, err)
+		}
+		return rel, strings.TrimSpace(string(out)), nil
+	}
 	for _, f := range ws.ComposeFiles {
-		rel, err := filepath.Rel(root, filepath.Dir(f))
-		if err != nil || strings.HasPrefix(rel, "..") {
-			t = append(t, "compose "+f) // outside the source: a path on this machine
-			continue
-		}
-		folder := filepath.ToSlash(rel)
-		if folder == "." {
-			folder = "" // HEAD: is the root tree
-		}
-		out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD:"+folder).Output()
+		fdir := expand(filepath.Dir(f), "")
+		_, obj, err := object(fdir)
 		if err != nil {
 			return nil, fmt.Errorf("compose_files %s: %w", f, err)
 		}
+		if obj == "" {
+			t = append(t, "compose "+f) // outside the source: a path on this machine
+			continue
+		}
 		name, _ := filepath.Rel(root, f)
-		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", filepath.ToSlash(name), strings.TrimSpace(string(out))))
+		name = filepath.ToSlash(name)
+		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", name, obj))
+		// Code it builds from outside that folder: a pull changing it asks again too.
+		paths, dynamic, err := buildPaths(f)
+		if err != nil {
+			return nil, err
+		}
+		if dynamic {
+			_, obj, err := object(root)
+			if err != nil {
+				return nil, err
+			}
+			t = append(t, fmt.Sprintf("compose %s builds from a path set at run time, so the whole source at tree %.12s", name, obj))
+		}
+		var extra []string
+		for _, p := range paths {
+			if remote(p) {
+				extra = append(extra, fmt.Sprintf("compose %s builds from %s", name, p))
+				continue
+			}
+			if p == fdir || strings.HasPrefix(p, fdir+string(filepath.Separator)) {
+				continue // in the folder's tree already
+			}
+			rel, obj, err := object(p)
+			if err != nil {
+				return nil, fmt.Errorf("compose_files %s builds from %w", f, err)
+			}
+			if obj == "" {
+				extra = append(extra, fmt.Sprintf("compose %s builds from %s", name, p))
+			} else {
+				extra = append(extra, fmt.Sprintf("compose %s builds from %s at %.12s", name, rel, obj))
+			}
+		}
+		slices.Sort(extra)
+		t = append(t, slices.Compact(extra)...)
 	}
 	return t, nil
 }

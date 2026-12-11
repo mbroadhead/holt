@@ -74,3 +74,38 @@ secrets:
 		}
 	}
 }
+
+// A minted value that fails looks_like is revoked and not kept, so the next
+// up mints again instead of failing on the same value forever.
+func TestMintRefusedIsRevokedNotKept(t *testing.T) {
+	main, _ := setup(t)
+	t.Setenv("HOME", t.TempDir())
+	if _, _, _, err := secrets.Keygen(config.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte(`services:
+  postgres: {}
+secrets:
+  values:
+    GH_TOKEN:
+      mint: "echo minted >> mint.log; echo rk_bad"
+      revoke: "echo $GH_TOKEN >> revoked.log"
+      looks_like: ^sk_
+`), 0o644)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	if _, _, err := o.Up(ctx, main); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := SecretEnv(ctx, main, "test"); err == nil || !strings.Contains(err.Error(), "does not look like") {
+			t.Fatalf("bad minted value accepted: %v", err)
+		}
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "mint.log")); strings.Count(string(log), "minted") != 2 {
+		t.Fatalf("minted %q times, want a fresh mint each try", log)
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "revoked.log")); string(log) != "rk_bad\nrk_bad\n" {
+		t.Fatalf("revoked %q", log)
+	}
+}
