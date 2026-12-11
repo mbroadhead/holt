@@ -601,8 +601,25 @@ instances made from the snapshot skip it. `run` gets the instance's env, not
 its secrets. In a remote workspace file, a dataset's `url` and `run` are
 grants, as a bootstrap command is.
 
+A snapshot holds volumes only, so a dataset written into a checkout, such as
+code unpacked into a folder git ignores, is recorded as loaded in a worktree
+made from the snapshot that does not have its files. `done_when: <shell test>`
+on the dataset, run in its member's checkout, loads it again when the test
+fails. It only adds loads: a dataset not yet loaded, or with a new `sha256`,
+loads whatever the test says.
+
+```yaml
+datasets:
+  code:
+    url: gs://dev-assets/shop/code.zip.age
+    sha256: 54a51b43a606cc88feb308280175b0c7d81e001c14d40de4d10031dec71c644f
+    key: DATA_KEY
+    run: mkdir -p app && bsdtar -xf - -C app
+    done_when: test -f app/composer.json
+```
+
 A bootstrap step with `after: <dataset>` runs once per file of that dataset,
-so a new dump is sanitized again:
+and again whenever that dataset loads, so a new or reloaded dump is sanitized again:
 
 ```yaml
 bootstrap:

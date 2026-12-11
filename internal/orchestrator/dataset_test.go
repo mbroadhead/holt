@@ -12,7 +12,8 @@ import (
 )
 
 // An encrypted dataset loads, decrypted, once per file: a second up skips it,
-// a new file (a new sha256) loads again, and so does a step after it.
+// a new file (a new sha256) loads again, and so does a step after it. A
+// failing done_when loads a recorded one again, and reruns its after step.
 func TestDatasetLoadsOncePerFile(t *testing.T) {
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	cfg := t.TempDir()
@@ -50,6 +51,7 @@ datasets:
     sha256: %s
     key: DATA_KEY
     run: cat >> loaded.log
+    done_when: test -s loaded.log
 bootstrap:
   - name: sanitize
     after: db
@@ -68,6 +70,11 @@ bootstrap:
 	up()
 	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\nsanitized\n" {
 		t.Fatalf("after two ups: %q", got)
+	}
+	os.Remove(filepath.Join(web, "loaded.log"))
+	up()
+	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\nsanitized\n" {
+		t.Fatalf("after its files went: %q", got)
 	}
 	write("two\n")
 	up()

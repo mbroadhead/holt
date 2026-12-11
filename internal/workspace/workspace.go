@@ -221,7 +221,7 @@ func trust(ws *Workspace) ([]string, error) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
 		d := ws.Datasets[name]
-		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service))
+		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q, done when %q", name, d.URL, d.Run, d.Service, d.DoneWhen))
 	}
 	root := expand(ws.Source.Dir(), "")
 	for _, f := range ws.ComposeFiles {

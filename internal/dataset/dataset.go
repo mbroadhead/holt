@@ -31,6 +31,9 @@ type Dataset struct {
 	In      string `yaml:"in"`      // member whose checkout run runs in; default the anchor
 	Service string `yaml:"service"` // run inside this service's container instead
 	Run     string `yaml:"run"`     // shell; reads the data, decrypted, on stdin
+	// DoneWhen is a shell test in the member's checkout: a dataset already
+	// loaded loads again when it fails, as when its files are gone.
+	DoneWhen string `yaml:"done_when"`
 }
 
 var sumRE = regexp.MustCompile(`^[0-9a-f]{64}$`)

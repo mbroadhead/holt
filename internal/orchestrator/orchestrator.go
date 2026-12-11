@@ -978,10 +978,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			return nil, nil, err
 		}
 	}
-	if err := o.loadDatasets(ctx, plan, &inst, runs); err != nil {
+	loaded, err := o.loadDatasets(ctx, plan, &inst, runs)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := bootstrap(plan, &inst, runs); err != nil {
+	if err := bootstrap(plan, &inst, runs, loaded); err != nil {
 		return nil, nil, err
 	}
 	if err := afterCreate(&inst, runs); err != nil {
@@ -1907,8 +1908,9 @@ func appsOf(plan Plan, inst *registry.Instance) ([]driver.App, error) {
 // member's env plus secrets; done_when checks get the env alone, so a
 // skipped step resolves none. A step marked once is recorded when it
 // succeeds; done_when exiting 0 skips a step. A step after a dataset is
-// recorded under that dataset's sha256, so it runs again for a new file.
-func bootstrap(plan Plan, inst *registry.Instance, runs []hookRun) error {
+// recorded under that dataset's sha256, so it runs again for a new file, and
+// whenever loaded says the dataset loaded on this up.
+func bootstrap(plan Plan, inst *registry.Instance, runs []hookRun, loaded map[string]bool) error {
 	if plan.Workspace == nil {
 		return nil
 	}
@@ -1917,7 +1919,7 @@ func bootstrap(plan Plan, inst *registry.Instance, runs []hookRun) error {
 		if step.After != "" {
 			done, once = step.Name+" after "+plan.Workspace.Datasets[step.After].SHA256, true
 		}
-		if once && inst.Done[done] {
+		if once && inst.Done[done] && !loaded[step.After] {
 			continue
 		}
 		member := or(step.In, inst.Member)
@@ -1958,33 +1960,38 @@ func markDone(inst *registry.Instance, step string) error {
 // loadDatasets pipes each dataset, fetched, checked and decrypted, into its
 // run, in its member's checkout or its service's container, the first time
 // the instance needs that file: recorded under the file's sha256, so a
-// snapshot carries it and a new file loads again. The run gets the
-// instance's env, not its secrets; the key is read for the decryption only.
-func (o Orchestrator) loadDatasets(ctx context.Context, plan Plan, inst *registry.Instance, runs []hookRun) error {
+// snapshot carries it and a new file loads again. done_when can only add
+// loads: a recorded dataset whose test fails loads again, as one written into
+// a checkout does in a worktree made from a snapshot, which holds volumes
+// only. The run gets the instance's env, not its secrets; the key is read for
+// the decryption only. It returns the datasets that loaded.
+func (o Orchestrator) loadDatasets(ctx context.Context, plan Plan, inst *registry.Instance, runs []hookRun) (map[string]bool, error) {
+	loaded := map[string]bool{}
 	if plan.Workspace == nil {
-		return nil
+		return loaded, nil
 	}
 	sets := plan.Workspace.Datasets
 	for _, name := range slices.Sorted(maps.Keys(sets)) {
 		d := sets[name]
-		done := "dataset " + name + " " + d.SHA256
-		if inst.Done[done] {
-			continue
-		}
 		member := or(d.In, inst.Member)
 		i := slices.IndexFunc(runs, func(r hookRun) bool { return r.member == member })
 		if i < 0 {
-			return fmt.Errorf("dataset %s: no member %q", name, member)
+			return nil, fmt.Errorf("dataset %s: no member %q", name, member)
 		}
 		r := runs[i]
+		done := "dataset " + name + " " + d.SHA256
+		if inst.Done[done] && (d.DoneWhen == "" || hooks.Check(r.dir, d.DoneWhen, r.vars)) {
+			continue
+		}
 		if err := loadDataset(ctx, o, plan, inst, name, d, r); err != nil {
-			return fmt.Errorf("dataset %s: %w; fix it and run holt up again", name, err)
+			return nil, fmt.Errorf("dataset %s: %w; fix it and run holt up again", name, err)
 		}
 		if err := markDone(inst, done); err != nil {
-			return err
+			return nil, err
 		}
+		loaded[name] = true
 	}
-	return nil
+	return loaded, nil
 }
 
 func loadDataset(ctx context.Context, o Orchestrator, plan Plan, inst *registry.Instance, name string, d dataset.Dataset, r hookRun) error {
