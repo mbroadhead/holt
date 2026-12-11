@@ -54,6 +54,12 @@ func TestCleanBare(t *testing.T) {
 	if p := main.DefaultProject(); p != "pbx" {
 		t.Fatal(p)
 	}
+	// A plain bare clone is named by its own folder, not the one around it.
+	run(dir, "clone", "-q", "--bare", src, filepath.Join(dir, "alpha.git"))
+	run(filepath.Join(dir, "alpha.git"), "worktree", "add", "-q", filepath.Join(dir, "alpha-main"), "main")
+	if a, err := Identify(filepath.Join(dir, "alpha-main")); err != nil || a.DefaultProject() != "alpha" {
+		t.Fatalf("bare alpha.git: %q %v", a.DefaultProject(), err)
+	}
 	list, err := Worktrees(repo)
 	if err != nil || len(list) != 2 || !list[0].Main || list[0].Branch != "main" || list[1].Main {
 		t.Fatalf("%+v %v", list, err)

@@ -57,6 +57,11 @@ var layoutDirs = map[string]bool{"main": true, "master": true, "checkouts": true
 // DefaultProject is the main checkout's directory name, the same from every
 // worktree, skipping up past layout folders such as checkouts/main.
 func (id Identity) DefaultProject() string {
+	// A bare repo (foo.git) or a submodule (.git/modules/foo) is named by
+	// its own folder; .git, or a hidden .bare, by the one around it.
+	if b := filepath.Base(id.CommonDir); !strings.HasPrefix(b, ".") {
+		return Slug(strings.TrimSuffix(b, ".git"))
+	}
 	return projectName(filepath.Dir(id.CommonDir))
 }
 
