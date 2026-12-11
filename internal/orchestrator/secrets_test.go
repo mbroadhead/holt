@@ -33,13 +33,13 @@ func TestSecretsReachHooksNeverEnvFile(t *testing.T) {
 	if env, _ := os.ReadFile(filepath.Join(main, ".holt", "env")); strings.Contains(string(env), "tok-123") || strings.Contains(string(env), "API_TOKEN") {
 		t.Fatal(".holt/env holds a secret")
 	}
-	if sv, err := SecretEnv(ctx, main, "test"); err != nil || len(sv) != 1 || sv[0].Value != "tok-123" {
+	if sv, err := SecretEnv(ctx, Target{Dir: main}, "test"); err != nil || len(sv) != 1 || sv[0].Value != "tok-123" {
 		t.Fatalf("%v %v", sv, err)
 	}
 
 	// holt.local.yml may override with a literal; holt.yml may not hold one.
 	os.WriteFile(filepath.Join(main, "holt.local.yml"), []byte("secrets:\n  values:\n    API_TOKEN: { value: local }\n"), 0o644)
-	if sv, err := SecretEnv(ctx, main, "test"); err != nil || sv[0].Value != "local" {
+	if sv, err := SecretEnv(ctx, Target{Dir: main}, "test"); err != nil || sv[0].Value != "local" {
 		t.Fatalf("%v %v", sv, err)
 	}
 	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("secrets:\n  values:\n    API_TOKEN: { value: oops }\n"), 0o644)

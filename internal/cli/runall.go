@@ -26,9 +26,9 @@ import (
 // its exit status is runAll's.
 func runAll(ctx context.Context, inst *registry.Instance, process string) error {
 	type proc struct {
-		name, process, dir, line string
-		perCheckout              bool
-		vars                     []envgen.Var
+		name, member, process, dir, line string
+		perCheckout                      bool
+		vars                             []envgen.Var
 	}
 	var procs []proc
 	members := []string{""}
@@ -74,7 +74,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			if process == "" {
 				label += "/" + pn
 			}
-			procs = append(procs, proc{label, pn, dir, p.Cmd, p.Scope == "checkout", vars})
+			procs = append(procs, proc{label, name, pn, dir, p.Cmd, p.Scope == "checkout", vars})
 		}
 	}
 	if len(procs) == 0 {
@@ -89,7 +89,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	var cmds []*exec.Cmd
 	var pipes sync.WaitGroup
 	for _, p := range procs {
-		sv, err := orchestrator.SecretEnv(ctx, p.dir, "run "+p.process)
+		sv, err := orchestrator.SecretEnv(ctx, orchestrator.Target{Instance: inst.Name, Member: p.member}, "run "+p.process)
 		if err != nil {
 			stopAll(cmds, syscall.SIGTERM)
 			return fmt.Errorf("%s: %w", p.name, err)
