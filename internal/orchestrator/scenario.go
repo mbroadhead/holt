@@ -68,6 +68,9 @@ func RefCheckout(instance, member, repo, ref string) (string, error) {
 	if _, err := os.Stat(path); err == nil {
 		return path, nil
 	}
+	if strings.HasPrefix(ref, "-") { // git would read it as an option
+		return "", fmt.Errorf("member %s: ref %q must not start with -", member, ref)
+	}
 	if _, err := os.Stat(repo); err != nil {
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
 	}

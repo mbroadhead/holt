@@ -228,6 +228,14 @@ func trust(ws *Workspace) ([]string, error) {
 	for _, s := range ws.Bootstrap {
 		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run)+inMember(s.In)+doneWhen(s.DoneWhen))
 	}
+	// Which code a component runs: another ref of its repo, or an image.
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		if m := ws.Members[name]; m.Ref != "" {
+			t = append(t, fmt.Sprintf("component %s runs %s at ref %s", name, m.Repo, m.Ref))
+		} else if m.Image != "" {
+			t = append(t, fmt.Sprintf("component %s runs image %s", name, m.Image))
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
 		d := ws.Datasets[name]
 		line := fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service) + inMember(d.In)

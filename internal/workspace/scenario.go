@@ -163,6 +163,9 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s: component %s: no repo %q in %s", file, name, repo, filepath.Join(filepath.Dir(file), "repos.yml"))
 		}
+		if strings.HasPrefix(c.Ref, "-") { // git would read it as an option
+			return nil, fmt.Errorf("%s: component %s: ref must not start with -", file, name)
+		}
 		if c.Ref != "" && c.Image != "" {
 			return nil, fmt.Errorf("%s: component %s: ref and image are two bindings; pick one", file, name)
 		}

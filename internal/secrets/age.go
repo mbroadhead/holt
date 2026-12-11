@@ -52,7 +52,8 @@ func LoadKeys(configDir string) (Keys, error) {
 			return nil
 		}
 		k.Identities = append(k.Identities, ids...)
-		if k.From == "" {
+		// A key with no public-key line must not hide a later one's.
+		if k.From == "" || len(k.Own) == 0 && len(own) > 0 {
 			k.From, k.Own = where, own
 		}
 		return nil
@@ -80,7 +81,7 @@ func LoadKeys(configDir string) (Keys, error) {
 	if pem, err := os.ReadFile(filepath.Join(home, ".ssh", "id_ed25519")); err == nil {
 		if id, err := agessh.ParseIdentity(pem); err == nil {
 			k.Identities = append(k.Identities, id)
-			if k.From == "" {
+			if len(k.Own) == 0 {
 				if pub, err := os.ReadFile(filepath.Join(home, ".ssh", "id_ed25519.pub")); err == nil {
 					k.From, k.Own = "~/.ssh/id_ed25519", []string{strings.TrimSpace(string(pub))}
 				}

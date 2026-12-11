@@ -75,7 +75,7 @@ func (r *Resolver) store(b BackendConfig) *AgeStore {
 		return k.Identities, err
 	}
 	recipients := func() ([]age.Recipient, error) {
-		list := r.Config.Recipients
+		list := r.Config.recipientsOf(b)
 		if !team {
 			k, err := r.Keys()
 			if err != nil {
@@ -350,7 +350,7 @@ func (r *Resolver) ageBackend(name, spec string) (*AgeStore, error) {
 	if b.Type != "age" {
 		return nil, fmt.Errorf("%s is a %s backend; only age backends hold values holt writes", spec, b.Type)
 	}
-	if b.File != "" && len(r.Config.Recipients) == 0 {
+	if b.File != "" && len(r.Config.recipientsOf(b)) == 0 {
 		return nil, fmt.Errorf("%s is a team file, but secrets.recipients is empty", spec)
 	}
 	return r.store(b), nil
