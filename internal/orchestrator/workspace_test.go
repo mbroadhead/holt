@@ -204,11 +204,13 @@ func TestWorkspaceFileErrors(t *testing.T) {
 	web, _ := shop(t)
 	cfg := os.Getenv("HOLT_CONFIG_DIR")
 	for body, want := range map[string]string{
-		"name: wrong\nmembers:\n  a: { path: /tmp }\n":                        "must be \"bad\"",
-		"name: bad\nmembers:\n  a: { path: /tmp }\nservices:\n  a: {}\n":      "both a member and a service",
-		"name: bad\nmembers:\n  a: { path: /tmp, compose: { build: . } }\n":   "compose.port is required",
-		"name: bad\nmembers:\n  a: { path: /tmp }\nbootstrap:\n  - name: x\n": "name and run are required",
-		"name: bad\nmembers:\n  a: { path: /tmp, colour: red }\n":             "colour",
+		"name: wrong\nmembers:\n  a: { path: /tmp }\n":                                     "must be \"bad\"",
+		"name: bad\nmembers:\n  a: { path: /tmp }\nservices:\n  a: {}\n":                   "both a member and a service",
+		"name: bad\nmembers:\n  a: { path: /tmp, compose: { build: . } }\n":                "compose.port is required",
+		"name: bad\nmembers:\n  a: { path: /tmp }\nbootstrap:\n  - name: x\n":              "name and run are required",
+		"name: bad\nmembers:\n  a: { path: /tmp, colour: red }\n":                          "colour",
+		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat }\n": "sha256 is required",
+		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat, sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, key: K }\n": "key K is not in secrets.values",
 	} {
 		os.WriteFile(filepath.Join(cfg, "workspaces", "bad.yml"), []byte(body), 0o644)
 		if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), want) {

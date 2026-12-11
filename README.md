@@ -68,6 +68,7 @@ holt du [--all]      # disk: volumes, containers, built images; --all adds Docke
 holt gc [--yes]      # stop instances idle longer than gc.idle (default 12h); data stays
 holt gc --destroy-after 14d --yes   # also destroy worktree instances down that long
 holt snapshot [ws]   # save the main instance's data; new instances start from it
+holt dataset seal <file> --key <secret>  # encrypt a dump once, to a key holt keeps; prints its sha256
 ```
 
 `top`, `du` and `gc` cover every instance on the machine; `--workspace <name>`
@@ -556,6 +557,49 @@ holt finds your age key as mise does: `$HOLT_AGE_KEY`, `~/.config/holt/age.txt`,
 `$MISE_AGE_KEY`, `~/.config/mise/age.txt`, then `~/.ssh/id_ed25519` (without
 a passphrase). A plugin key, such as `age-plugin-se`'s, works; with access
 control it prompts once per holt command. Container members do not get secrets yet.
+
+### Datasets
+
+A workspace's `datasets:` are files a new instance starts from, such as a
+client's database dump. `holt up` fetches each one (`gs://` with your gcloud
+login, `http(s)://`, or a path relative to the workspace file), checks its
+`sha256`, and pipes it into `run` before bootstrap: in a member's checkout, or
+with `service:` inside that service's container. A sealed one is decrypted on
+the way, with the age key in the secret `key` names; the plaintext is never
+written to disk by holt.
+
+```yaml
+secrets:
+  recipients: [age1...mitch, age1...dana]
+  backends:
+    team: { type: age, file: shop.secrets.age }
+  values:
+    DATA_KEY: { from: team }
+datasets:
+  db:
+    url: gs://dev-assets/shop/staging-2026-12.sql.gz.age
+    sha256: 61042a3f01b015c050e1969ce942c52e25d199b3b0cde82158b4ef38b7785b53
+    key: DATA_KEY                     # omit for a file that is not sealed
+    service: database                 # or in: <member>; default the anchor member
+    run: gunzip | mariadb -uroot -proot shop
+```
+
+The file is sealed once, to the dataset key, so who can read it is who can
+read the secret: adding a reader is `holt secret rekey`, not a new upload.
+Removing one stops them reading the next key, not a key or file they already
+have; seal the next dump to a new key.
+
+```sh
+holt dataset keygen DATA_KEY --to team        # a new dataset key, kept in the team file
+holt dataset seal dump.sql.gz --key DATA_KEY  # writes dump.sql.gz.age, prints its sha256
+```
+
+A download is kept in holt's state dir under its sha256, so each file is
+fetched once per machine. A dataset loads once per instance and file: a new
+`sha256` loads again, and a snapshot taken after the load carries it, so
+instances made from the snapshot skip it. `run` gets the instance's env, not
+its secrets. In a remote workspace file, a dataset's `url` and `run` are
+grants, as a bootstrap command is.
 
 ### Approval and the audit log
 

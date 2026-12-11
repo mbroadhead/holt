@@ -21,43 +21,40 @@ utahairguns_staging.sql.zip.age   --encrypted to-->  dataset key age1uag...   (b
 AGE-SECRET-KEY-1... (UAG_DATA_KEY) --encrypted to-->  [mitch, dhays, newdev]   (uag.secrets.age, in git)
 ```
 
-holt already does the second line: `secrets.recipients`, an `age` team
-backend, `holt secret rekey`, and `holt exec`, which hands the value to a
-command. No holt change is needed.
+holt keeps the key (`secrets:`, an age team file, `holt secret rekey`) and,
+through `datasets:`, fetches, checks, decrypts and loads the file. See the
+README's Datasets section.
 
 ### Setup, done once by a current reader
 
 ```sh
-age-keygen -o uag-data.key                     # prints the dataset recipient age1...
+holt dataset keygen UAG_DATA_KEY --to uag
 for f in code.zip dump.sql.zip cache.tar.gz; do
-  gpg -d "$f.gpg" | age -r age1<dataset> -o "$f.age"
+  gpg -d "$f.gpg" > "$f" && holt dataset seal "$f" --key UAG_DATA_KEY && rm -P "$f"
   gcloud storage cp -n "$f.age" gs://pbx-shared-assets/shopware/utah-airguns/store/
 done
-holt secret set UAG_DATA_KEY --to uag < uag-data.key && rm -P uag-data.key
 ```
 
 ```yaml
-# pmtbox-shopware-dev/holt.yml
+# the sw66-uag workspace file
 secrets:
-  recipients:          # developers' holt keys (holt secret keygen)
-    - age1...mitch
-    - age1...dhays
+  recipients: [age1...mitch, age1...dhays]
   backends:
     uag: { type: age, file: uag.secrets.age }
   values:
     UAG_DATA_KEY: { from: uag }
+datasets:
+  uag-db:
+    url: gs://pbx-shared-assets/shopware/utah-airguns/store/<dump>.sql.zip.age
+    sha256: <printed by seal>
+    key: UAG_DATA_KEY
+    service: database
+    run: funzip | mariadb -uroot -proot shopware
 ```
 
-`just sw66-uag-setup` keeps its `fetch` and its hash check. Only the decrypt
-step changes:
-
-```sh
-# was: gpg --quiet --decrypt "$sql" | funzip | sql
-age -d -i <(printf '%s\n' "$UAG_DATA_KEY") "$sql" | funzip | sql
-```
-
-It runs as `holt exec -- just sw66-uag-setup`, or bootstrap calls it the same
-way. Each decrypt is written to holt's audit log (`holt secret log`).
+This replaces the justfile's `fetch`, its hash check, the gpg decrypt and
+`_uag-key`. `sanitize.sql` and the store URL rewrite stay as a bootstrap step,
+and `holt snapshot` replaces the `sw66-uag-db:<key>` image cache.
 
 ### Adding a developer
 
@@ -88,16 +85,14 @@ The Secret Manager row needs no new holt code either. If onboarding should be
 a single Google group membership, use it with `keep: age`, so a developer
 keeps working offline.
 
-## Optional later work in holt (not needed for this)
+## Not built yet
 
-- `holt secret decrypt NAME < in > out`, using the age library holt already
-  vendors, so developers need no `age` CLI. Small, but the CLI is a
-  `brew install age` away.
 - Recipients from GitHub (`github:user`, read from `https://github.com/user.keys`).
   It is limited because holt reads `~/.ssh/id_ed25519` only when it has no
   passphrase, and most developers' keys have one.
-- A `datasets:` section (`url`, `sha256`, `key`, `restore`) that would replace
-  the justfile's `fetch` and hash helpers. Wait until a second repo needs it.
+- `datasets:` in a single repo's `holt.yml`. For now it is in workspace files
+  only, like `bootstrap:`.
+- Pruning the download cache (`<state>/datasets/<sha256>`).
 
 Once the dump is restored, `holt snapshot` (after approving
 `snapshot volume`) keeps other worktrees from decrypting and importing it

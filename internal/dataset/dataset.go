@@ -1,0 +1,213 @@
+// Package dataset fetches the data an instance starts from, such as a
+// client's database dump: downloaded once, checked against its sha256 and,
+// when it is sealed, decrypted with an age key that holt keeps as a secret.
+// The large file is encrypted once, to that key; who may read it is who can
+// read the secret, so adding a reader rewraps the secret, not the file.
+package dataset
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"filippo.io/age"
+)
+
+// Dataset is one file piped into run the first time an instance needs it.
+type Dataset struct {
+	URL     string `yaml:"url"`     // gs://, http(s)://, or a path, relative to the workspace file
+	SHA256  string `yaml:"sha256"`  // of the file as stored, sealed or not
+	Key     string `yaml:"key"`     // the secret holding its age key; empty: not sealed
+	In      string `yaml:"in"`      // member whose checkout run runs in; default the anchor
+	Service string `yaml:"service"` // run inside this service's container instead
+	Run     string `yaml:"run"`     // shell; reads the data, decrypted, on stdin
+}
+
+var sumRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Check reports a dataset missing what it needs.
+func (d Dataset) Check(name string) error {
+	switch {
+	case d.URL == "" || d.Run == "":
+		return fmt.Errorf("dataset %s: url and run are required", name)
+	case !sumRE.MatchString(d.SHA256):
+		return fmt.Errorf("dataset %s: sha256 is required, 64 lowercase hex digits: shasum -a 256 <file>", name)
+	}
+	return nil
+}
+
+// Remote reports whether url is downloaded rather than read in place.
+func Remote(url string) bool {
+	for _, p := range []string{"gs://", "https://", "http://"} {
+		if strings.HasPrefix(url, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Fetch is a local path holding url, checked against sum: a local file in
+// place, else a download kept in cache under its sum, so a new file is a new
+// download and the same one is fetched once per machine.
+// shortcut: cache entries are never pruned; rm the folder, until holt prune does.
+func Fetch(ctx context.Context, url, sum, cache string) (string, error) {
+	if !Remote(url) {
+		return url, verify(url, sum)
+	}
+	dst := filepath.Join(cache, sum)
+	if _, err := os.Stat(dst); err == nil {
+		return dst, nil
+	}
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(cache, sum+".*.part")
+	if err != nil {
+		return "", err
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	fmt.Fprintf(os.Stderr, "holt: downloading %s\n", url)
+	if err := download(ctx, url, tmp.Name()); err != nil {
+		return "", err
+	}
+	if err := verify(tmp.Name(), sum); err != nil {
+		return "", fmt.Errorf("%s: %w", url, err)
+	}
+	return dst, os.Rename(tmp.Name(), dst)
+}
+
+func download(ctx context.Context, url, dst string) error {
+	if strings.HasPrefix(url, "gs://") {
+		cmd := exec.CommandContext(ctx, "gcloud", "storage", "cp", url, dst)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("gcloud storage cp %s: %w", url, err)
+		}
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		return fmt.Errorf("GET %s: %w", url, err)
+	}
+	return f.Close()
+}
+
+func verify(path, sum string) error {
+	got, err := hashFile(path)
+	if err != nil {
+		return err
+	}
+	if got != sum {
+		return fmt.Errorf("sha256 is %s, not the %s the config names; not using it", got, sum)
+	}
+	return nil
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Open reads path, decrypted with key, an age secret key, unless key is empty.
+func Open(path string, key []byte) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil || len(key) == 0 {
+		return f, err
+	}
+	ids, err := age.ParseIdentities(bytes.NewReader(key))
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("the key is not an age secret key: %w", err)
+	}
+	r, err := age.Decrypt(f, ids...)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{r, f}, nil
+}
+
+// Keygen is a new dataset key: an age secret key, and the recipient files
+// are sealed to.
+func Keygen() (key, recipient string, err error) {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		return "", "", err
+	}
+	return id.String(), id.Recipient().String(), nil
+}
+
+// Seal encrypts src into dst, to key's recipient, and returns dst's sha256.
+func Seal(src, dst string, key []byte) (string, error) {
+	ids, err := age.ParseIdentities(bytes.NewReader(key))
+	var id *age.X25519Identity
+	if err == nil && len(ids) == 1 {
+		id, _ = ids[0].(*age.X25519Identity)
+	}
+	if id == nil {
+		return "", errors.Join(errors.New("the key is not one age X25519 secret key"), err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.part")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(out.Name())
+	h := sha256.New()
+	w, err := age.Encrypt(io.MultiWriter(out, h), id.Recipient())
+	if err == nil {
+		_, err = io.Copy(w, in)
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), os.Rename(out.Name(), dst)
+}
