@@ -276,3 +276,29 @@ func TestStoreInASourceCloneIsNotWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A member's recipients are for its own team files: merged over a workspace,
+// they must not re-encrypt the workspace's file to fewer people.
+func TestMergedRecipientsStayWithTheirFile(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	me, _, _, _ := Keygen(cfgDir)
+	other, _ := age.GenerateX25519Identity()
+	dir := t.TempDir()
+	ws := Config{
+		Recipients: []string{me, other.Recipient().String()},
+		Backends:   map[string]BackendConfig{"team": {Type: "age", File: "team.age"}},
+	}.Absolute(dir)
+	member := Config{
+		Recipients: []string{me},
+		Backends:   map[string]BackendConfig{"mine": {Type: "age", File: "mine.age"}},
+		Values:     map[string]Value{"TOKEN": {From: "team"}},
+	}.Absolute(t.TempDir())
+	r := &Resolver{Config: ws.Merge(member), Group: "shop", StateDir: stateDir, ConfigDir: cfgDir}
+	if err := r.Set("TOKEN", "team", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	s := &AgeStore{Path: filepath.Join(dir, "team.age"), Identities: func() ([]age.Identity, error) { return []age.Identity{other}, nil }}
+	if _, ok, err := s.Entry("TOKEN"); err != nil || !ok {
+		t.Fatalf("the workspace's recipient lost the team file to a member's recipients: %v %v", ok, err)
+	}
+}

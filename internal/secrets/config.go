@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,6 +28,9 @@ type BackendConfig struct {
 	File    string `yaml:"file"`    // age: a team file, relative to the config; none means personal
 	Project string `yaml:"project"` // gcp
 	Account string `yaml:"account"` // 1password
+	// Recipients are those of the config that declared this team file, set
+	// by Absolute: a merged config's recipients belong to its other files.
+	Recipients []string `yaml:"-"`
 }
 
 type Value struct {
@@ -94,9 +98,21 @@ func (c Config) Absolute(dir string) Config {
 		if b.File != "" && !filepath.IsAbs(b.File) {
 			b.File = filepath.Join(dir, b.File)
 		}
+		if b.File != "" && len(b.Recipients) == 0 {
+			b.Recipients = c.Recipients
+		}
 		out.Backends[n] = b
 	}
 	return out
+}
+
+// recipientsOf is who a team file is encrypted to: its own config's
+// recipients, else this config's.
+func (c Config) recipientsOf(b BackendConfig) []string {
+	if len(b.Recipients) > 0 {
+		return b.Recipients
+	}
+	return c.Recipients
 }
 
 // Merge layers o over c: its recipients replace c's, its backends and values win by name.
@@ -128,11 +144,15 @@ func (c Config) Check() error {
 		if b.File != "" && b.Type != "age" {
 			return fmt.Errorf("secrets backend %s: only age backends have a file", name)
 		}
-		if b.Type == "age" && b.File != "" && len(c.Recipients) == 0 {
+		if b.Type == "age" && b.File != "" && len(c.recipientsOf(b)) == 0 {
 			return fmt.Errorf("secrets backend %s is a team file, but secrets.recipients is empty", name)
 		}
 	}
-	for _, r := range c.Recipients {
+	all := slices.Clone(c.Recipients)
+	for _, b := range c.Backends {
+		all = append(all, b.Recipients...)
+	}
+	for _, r := range all {
 		if _, err := ParseRecipient(r); err != nil {
 			return fmt.Errorf("secrets recipient %q: %w", short(r), err)
 		}
