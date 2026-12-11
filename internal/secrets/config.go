@@ -206,6 +206,28 @@ func (c Config) Check() error {
 	return nil
 }
 
+// Describe is what a backend spec names beyond its name, for a grant: its
+// type and settings, and for a team file who it is encrypted to, so a change
+// to any of them asks holt approve again. Empty for a builtin used as is.
+func (c Config) Describe(name, spec string) string {
+	bname, _, _ := strings.Cut(spec, ":")
+	b, ok := c.Backends[bname]
+	if !ok {
+		return ""
+	}
+	parts := []string{"type " + b.Type}
+	if b.File != "" {
+		parts = append(parts, "file "+b.File, "to "+strings.Join(slices.Sorted(slices.Values(c.recipientsOf(b))), " "))
+	}
+	if b.Project != "" {
+		parts = append(parts, "project "+b.Project)
+	}
+	if b.Account != "" {
+		parts = append(parts, "account "+b.Account)
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
 // backendOf splits backend[:ref] and finds the backend; ref defaults to name.
 func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
 	bname, ref, _ := strings.Cut(spec, ":")

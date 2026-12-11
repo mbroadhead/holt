@@ -1,0 +1,74 @@
+package orchestrator
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func headOf(t *testing.T, dir string) string {
+	out, _ := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	return strings.TrimSpace(string(out))
+}
+
+func refMarket(t *testing.T) (platform, shopDir, ws string) {
+	platform, shopDir = market(t, "")
+	git(t, platform, "tag", "v1")
+	os.WriteFile(filepath.Join(platform, "x"), []byte("2"), 0o644)
+	git(t, platform, "add", ".")
+	git(t, platform, "commit", "-qm", "two")
+	git(t, platform, "tag", "v2")
+	ws = filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "market.yml")
+	data, _ := os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "api: { from: platform/api }", "api: { from: platform/api, ref: v1 }", 1)), 0o644)
+	return
+}
+
+func TestRefChangeMovesTheWorktree(t *testing.T) {
+	platform, shopDir, ws := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	inst, _, err := o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "ref: v1", "ref: v2", 1)), 0o644)
+	inst, _, err = o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2 := headOf(t, platform)
+	got := headOf(t, inst.Members["api"].Checkout)
+
+	if got != v2 {
+		t.Errorf("ref changed to v2, api still runs %s", got[:8])
+	}
+}
+
+func TestBindAwayFromARefKeepsTheUsersWorktree(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	mine := platform + "-mine"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine", mine)
+	os.WriteFile(filepath.Join(mine, "precious.txt"), []byte("uncommitted work"), 0o644)
+	_, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := o.Destroy(ctx, Target{Instance: "market"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(mine, "precious.txt")); err != nil {
+		t.Errorf("user's worktree %s deleted by destroy: %v", mine, err)
+	}
+}

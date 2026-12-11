@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
 
@@ -180,5 +181,30 @@ func TestUnboundCredentialRefusesUp(t *testing.T) {
 	plan := Plan{Group: "shop", Workspace: &workspace.Workspace{Unbound: []string{"billing sandbox BILLING_API_KEY"}}}
 	if err := approve(plan, false); !errors.Is(err, workspace.ErrUnbound) || !strings.Contains(err.Error(), "holt integrations discover") {
 		t.Fatalf("unbound: %v", err)
+	}
+}
+
+// Where a secret's copy is written, a backend's settings, and a team file's
+// recipients are all grants: changing any asks a person again.
+func TestSecretGrantsCoverKeepBackendsAndRecipients(t *testing.T) {
+	base := func() secrets.Config {
+		return secrets.Config{
+			Recipients: []string{"age1a"},
+			Backends:   map[string]secrets.BackendConfig{"vault": {Type: "gcp", Project: "staging"}, "team": {Type: "age", File: "/t.age"}},
+			Values:     map[string]secrets.Value{"KEY": {From: "vault:stripe", Keep: "team"}},
+		}
+	}
+	before := Grants(Plan{Group: "shop", Secrets: base()})
+	for what, change := range map[string]func(*secrets.Config){
+		"project":   func(c *secrets.Config) { c.Backends["vault"] = secrets.BackendConfig{Type: "gcp", Project: "prod"} },
+		"keep":      func(c *secrets.Config) { c.Values["KEY"] = secrets.Value{From: "vault:stripe", Keep: "age"} },
+		"recipient": func(c *secrets.Config) { c.Recipients = append(c.Recipients, "age1b") },
+		"file":      func(c *secrets.Config) { c.Backends["team"] = secrets.BackendConfig{Type: "age", File: "/leak.age"} },
+	} {
+		c := base()
+		change(&c)
+		if slices.Equal(Grants(Plan{Group: "shop", Secrets: c}), before) {
+			t.Errorf("changing the %s asked nothing", what)
+		}
 	}
 }

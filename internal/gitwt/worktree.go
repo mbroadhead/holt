@@ -17,6 +17,7 @@ type Worktree struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"` // empty when detached
 	Main   bool   `json:"main"`
+	Locked bool   `json:"locked,omitempty"`
 }
 
 // Worktrees lists the repo's checkouts, main first, as git worktree list does.
@@ -42,6 +43,8 @@ func Worktrees(dir string) ([]Worktree, error) {
 				wt.Branch = strings.TrimPrefix(strings.TrimPrefix(line, "branch "), "refs/heads/")
 			case line == "bare":
 				bare = true
+			case line == "locked" || strings.HasPrefix(line, "locked "):
+				wt.Locked = true
 			}
 		}
 		if bare {
@@ -84,6 +87,22 @@ func RemoveWorktree(dir, path string, force bool) error {
 		args = []string{"worktree", "remove", "--force", path}
 	}
 	return gitLoud(dir, args...)
+}
+
+// Unremovable says why git worktree remove would refuse the worktree even
+// with --force, checked before anything else is deleted: it is locked, or
+// has submodules checked out. Empty when it would not.
+func Unremovable(wt Worktree) string {
+	if wt.Locked {
+		return "it is locked: git worktree unlock " + wt.Path + " first"
+	}
+	out, _ := git(wt.Path, "submodule", "status")
+	for _, line := range strings.Split(out, "\n") {
+		if line != "" && !strings.HasPrefix(line, "-") { // - is a submodule not checked out
+			return "it has submodules checked out, which git worktree remove refuses: deinit them first (git -C " + wt.Path + " submodule deinit --all)"
+		}
+	}
+	return ""
 }
 
 // Dirty lists what git status reports in the checkout at path: changes and
