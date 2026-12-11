@@ -210,7 +210,9 @@ func TestWorkspaceFileErrors(t *testing.T) {
 		"name: bad\nmembers:\n  a: { path: /tmp }\nbootstrap:\n  - name: x\n":              "name and run are required",
 		"name: bad\nmembers:\n  a: { path: /tmp, colour: red }\n":                          "colour",
 		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat }\n": "sha256 is required",
-		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat, sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, key: K }\n": "key K is not in secrets.values",
+		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat, sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, key: K }\n":                                                    "key K is not in secrets.values",
+		"name: bad\nmembers:\n  a: { path: /tmp }\nbootstrap:\n  - { name: s, run: x, after: nope }\n":                                                                                                                          "after names no dataset",
+		"name: bad\nmembers:\n  a: { path: /tmp }\ndatasets:\n  d: { url: x, run: cat, sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }\nbootstrap:\n  - { name: s, run: x, after: d, once: true }\n": "drop once",
 	} {
 		os.WriteFile(filepath.Join(cfg, "workspaces", "bad.yml"), []byte(body), 0o644)
 		if _, err := Resolve(web); err == nil || !strings.Contains(err.Error(), want) {

@@ -100,6 +100,9 @@ type Step struct {
 	Run      string `yaml:"run"`
 	Once     bool   `yaml:"once"`      // never again once it has succeeded
 	DoneWhen string `yaml:"done_when"` // shell; exit 0 means skip
+	// After names a dataset: the step runs once per file of it, so a new
+	// dump is, say, sanitized again. Implies once.
+	After string `yaml:"after"`
 }
 
 // Dir is the workspaces folder of holt's config dir.
@@ -339,6 +342,12 @@ func (ws *Workspace) check() error {
 		seen[s.Name] = true
 		if _, ok := ws.Members[s.In]; s.In != "" && !ok {
 			return fmt.Errorf("bootstrap step %s: no member %q", s.Name, s.In)
+		}
+		if _, ok := ws.Datasets[s.After]; s.After != "" && !ok {
+			return fmt.Errorf("bootstrap step %s: after names no dataset %q", s.Name, s.After)
+		}
+		if s.After != "" && s.Once {
+			return fmt.Errorf("bootstrap step %s: after already runs it once per file of %s; drop once", s.Name, s.After)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {

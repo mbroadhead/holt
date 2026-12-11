@@ -1906,13 +1906,18 @@ func appsOf(plan Plan, inst *registry.Instance) ([]driver.App, error) {
 // checkout (default: the anchor member, whose checkout is Root) with that
 // member's env plus secrets; done_when checks get the env alone, so a
 // skipped step resolves none. A step marked once is recorded when it
-// succeeds; done_when exiting 0 skips a step.
+// succeeds; done_when exiting 0 skips a step. A step after a dataset is
+// recorded under that dataset's sha256, so it runs again for a new file.
 func bootstrap(plan Plan, inst *registry.Instance, runs []hookRun) error {
 	if plan.Workspace == nil {
 		return nil
 	}
 	for _, step := range plan.Workspace.Bootstrap {
-		if step.Once && inst.Done[step.Name] {
+		done, once := step.Name, step.Once
+		if step.After != "" {
+			done, once = step.Name+" after "+plan.Workspace.Datasets[step.After].SHA256, true
+		}
+		if once && inst.Done[done] {
 			continue
 		}
 		member := or(step.In, inst.Member)
@@ -1927,8 +1932,8 @@ func bootstrap(plan Plan, inst *registry.Instance, runs []hookRun) error {
 		if err := r.run("bootstrap "+step.Name, r.dir, []string{step.Run}); err != nil {
 			return err
 		}
-		if step.Once {
-			if err := markDone(inst, step.Name); err != nil {
+		if once {
+			if err := markDone(inst, done); err != nil {
 				return err
 			}
 		}

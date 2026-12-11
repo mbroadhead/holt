@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestSealFetchOpen(t *testing.T) {
+func TestEncryptFetchOpen(t *testing.T) {
 	dir := t.TempDir()
 	plain := filepath.Join(dir, "dump.sql")
 	if err := os.WriteFile(plain, []byte("INSERT INTO t VALUES (1);\n"), 0o600); err != nil {
@@ -21,16 +21,16 @@ func TestSealFetchOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed := filepath.Join(dir, "dump.sql.age")
-	sum, err := Seal(plain, sealed, []byte(key))
+	encrypted := filepath.Join(dir, "dump.sql.age")
+	sum, err := Encrypt(plain, encrypted, []byte(key))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (Dataset{URL: sealed, SHA256: sum, Run: "cat"}).Check("db"); err != nil {
+	if err := (Dataset{URL: encrypted, SHA256: sum, Run: "cat"}).Check("db"); err != nil {
 		t.Fatal(err)
 	}
 
-	data, _ := os.ReadFile(sealed)
+	data, _ := os.ReadFile(encrypted)
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++; w.Write(data) }))
 	defer srv.Close()
@@ -67,7 +67,7 @@ func TestSealFetchOpen(t *testing.T) {
 	}
 
 	other, _, _ := Keygen()
-	if _, err := Open(sealed, []byte(other)); err == nil {
+	if _, err := Open(encrypted, []byte(other)); err == nil {
 		t.Error("another key opened it")
 	}
 }

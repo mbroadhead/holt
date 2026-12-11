@@ -1,4 +1,4 @@
-# Sealed datasets: client dumps a new developer can open
+# Encrypted datasets: client dumps a new developer can open
 
 ## The problem
 
@@ -30,7 +30,7 @@ README's Datasets section.
 ```sh
 holt dataset keygen UAG_DATA_KEY --to uag
 for f in code.zip dump.sql.zip cache.tar.gz; do
-  gpg -d "$f.gpg" > "$f" && holt dataset seal "$f" --key UAG_DATA_KEY && rm -P "$f"
+  gpg -d "$f.gpg" > "$f" && holt dataset encrypt "$f" --key UAG_DATA_KEY && rm -P "$f"
   gcloud storage cp -n "$f.age" gs://pbx-shared-assets/shopware/utah-airguns/store/
 done
 ```
@@ -46,14 +46,15 @@ secrets:
 datasets:
   uag-db:
     url: gs://pbx-shared-assets/shopware/utah-airguns/store/<dump>.sql.zip.age
-    sha256: <printed by seal>
+    sha256: <printed by encrypt>
     key: UAG_DATA_KEY
     service: database
     run: funzip | mariadb -uroot -proot shopware
 ```
 
 This replaces the justfile's `fetch`, its hash check, the gpg decrypt and
-`_uag-key`. `sanitize.sql` and the store URL rewrite stay as a bootstrap step,
+`_uag-key`. `sanitize.sql` and the store URL rewrite stay as a bootstrap step
+with `after: uag-db`, so each new dump is sanitized,
 and `holt snapshot` replaces the `sw66-uag-db:<key>` image cache.
 
 ### Adding a developer

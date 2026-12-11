@@ -1,6 +1,6 @@
 // Package dataset fetches the data an instance starts from, such as a
 // client's database dump: downloaded once, checked against its sha256 and,
-// when it is sealed, decrypted with an age key that holt keeps as a secret.
+// when it is encrypted, decrypted with an age key that holt keeps as a secret.
 // The large file is encrypted once, to that key; who may read it is who can
 // read the secret, so adding a reader rewraps the secret, not the file.
 package dataset
@@ -26,8 +26,8 @@ import (
 // Dataset is one file piped into run the first time an instance needs it.
 type Dataset struct {
 	URL     string `yaml:"url"`     // gs://, http(s)://, or a path, relative to the workspace file
-	SHA256  string `yaml:"sha256"`  // of the file as stored, sealed or not
-	Key     string `yaml:"key"`     // the secret holding its age key; empty: not sealed
+	SHA256  string `yaml:"sha256"`  // of the file as stored, encrypted or not
+	Key     string `yaml:"key"`     // the secret holding its age key; empty: not encrypted
 	In      string `yaml:"in"`      // member whose checkout run runs in; default the anchor
 	Service string `yaml:"service"` // run inside this service's container instead
 	Run     string `yaml:"run"`     // shell; reads the data, decrypted, on stdin
@@ -166,7 +166,7 @@ func Open(path string, key []byte) (io.ReadCloser, error) {
 }
 
 // Keygen is a new dataset key: an age secret key, and the recipient files
-// are sealed to.
+// are encrypted to.
 func Keygen() (key, recipient string, err error) {
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -175,8 +175,8 @@ func Keygen() (key, recipient string, err error) {
 	return id.String(), id.Recipient().String(), nil
 }
 
-// Seal encrypts src into dst, to key's recipient, and returns dst's sha256.
-func Seal(src, dst string, key []byte) (string, error) {
+// Encrypt encrypts src into dst, to key's recipient, and returns dst's sha256.
+func Encrypt(src, dst string, key []byte) (string, error) {
 	ids, err := age.ParseIdentities(bytes.NewReader(key))
 	var id *age.X25519Identity
 	if err == nil && len(ids) == 1 {

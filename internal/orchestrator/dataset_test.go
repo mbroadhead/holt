@@ -11,8 +11,8 @@ import (
 	"github.com/mbroadhead/holt/internal/router"
 )
 
-// A sealed dataset loads, decrypted, once per file: a second up skips it,
-// a new file (a new sha256) loads again.
+// An encrypted dataset loads, decrypted, once per file: a second up skips it,
+// a new file (a new sha256) loads again, and so does a step after it.
 func TestDatasetLoadsOncePerFile(t *testing.T) {
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	cfg := t.TempDir()
@@ -34,7 +34,7 @@ func TestDatasetLoadsOncePerFile(t *testing.T) {
 	write := func(body string) {
 		plain := filepath.Join(base, "dump.sql")
 		os.WriteFile(plain, []byte(body), 0o600)
-		sum, err := dataset.Seal(plain, filepath.Join(wsDir, "dump.sql.age"), []byte(key))
+		sum, err := dataset.Encrypt(plain, filepath.Join(wsDir, "dump.sql.age"), []byte(key))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +50,10 @@ datasets:
     sha256: %s
     key: DATA_KEY
     run: cat >> loaded.log
+bootstrap:
+  - name: sanitize
+    after: db
+    run: echo sanitized >> loaded.log
 `, web, keyFile, sum)), 0o644)
 	}
 	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}, Router: &fakeRouter{routes: map[string]router.Route{}}}
@@ -62,12 +66,12 @@ datasets:
 	write("one\n")
 	up()
 	up()
-	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\n" {
+	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\nsanitized\n" {
 		t.Fatalf("after two ups: %q", got)
 	}
 	write("two\n")
 	up()
-	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\ntwo\n" {
+	if got, _ := os.ReadFile(filepath.Join(web, "loaded.log")); string(got) != "one\nsanitized\ntwo\nsanitized\n" {
 		t.Fatalf("after a new file: %q", got)
 	}
 }
