@@ -69,12 +69,12 @@ func TestPolicyLayout(t *testing.T) {
 		t.Errorf("postgres networks %v", svc["postgres"].Networks)
 	}
 	gw := svc["gw-api"]
-	if !slices.Equal(gw.Ports, []string{"127.0.0.1:20002:20002"}) || !slices.Equal(gw.Networks, []string{"outside", "ingress-api"}) ||
+	if !slices.Equal(gw.Ports, []string{"127.0.0.1:20002:20002"}) || !slices.Equal(gw.Networks, []string{"pub-api", "ingress-api"}) ||
 		!slices.Equal(gw.Command, []string{"sh", "-c", "exec socat TCP-LISTEN:20002,fork,reuseaddr TCP:api:8000"}) {
 		t.Errorf("gw-api %+v", gw)
 	}
 	for name, n := range doc.Networks {
-		if n.Internal == (name == "outside") {
+		if n.Internal == (name == "outside" || strings.HasPrefix(name, "pub-")) {
 			t.Errorf("network %s internal=%v", name, n.Internal)
 		}
 	}

@@ -94,7 +94,7 @@ func TestSealedPolicyAliasesAndRelays(t *testing.T) {
 	if !ok || !strings.Contains(strings.Join(relay["command"].([]string), " "), "TCP:host.docker.internal:41000") {
 		t.Fatalf("relay:\n%s", out)
 	}
-	if nets := relay["networks"].([]string); len(nets) != 2 || nets[0] != "link-relay-api--web" || nets[1] != "outside" {
+	if nets := relay["networks"].([]string); len(nets) != 2 || nets[0] != "link-relay-api--web" || nets[1] != "pub-relay-api" {
 		t.Fatalf("relay networks %v", nets)
 	}
 	if web := svcs["web"].(map[string]any)["networks"].([]string); !strings.Contains(strings.Join(web, ","), "link-relay-api--web") {

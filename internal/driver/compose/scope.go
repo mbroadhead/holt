@@ -151,7 +151,7 @@ func scope(doc map[string]any, c driver.Component) error {
 			if env == nil {
 				env = map[string]any{}
 			}
-			for k, v := range c.Env {
+			for k, v := range literal(c.Env) {
 				env[k] = v
 			}
 			svc["environment"] = env
