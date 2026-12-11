@@ -37,6 +37,19 @@ func (r *Resolver) mint(ctx context.Context, name string, v Value) ([]byte, erro
 	if len(val) == 0 {
 		return nil, fmt.Errorf("secret %s: mint printed nothing", name)
 	}
+	// Checked before it is kept: a kept bad value would fail every later up
+	// and never be minted again.
+	if err := v.Check(val); err != nil {
+		err = fmt.Errorf("secret %s: minted: %w", name, err)
+		if v.Revoke == "" {
+			return nil, err
+		}
+		if _, rerr := r.shell(ctx, v.Revoke, []string{name + "=" + string(val)}); rerr == nil {
+			r.audit(name, "mint", "revoked")
+			return nil, err
+		}
+		// Revoke failed: keep it so holt destroy retries the revoke; resolve still refuses it.
+	}
 	if err := store.Put(map[string]Entry{key: {Value: val, Source: "mint", Fetched: r.now()}}); err != nil {
 		return nil, fmt.Errorf("secret %s: keeping the minted value: %w", name, err)
 	}

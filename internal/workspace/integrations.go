@@ -83,7 +83,9 @@ func IntegrationsDirs() ([]string, error) {
 	}
 	dirs := []string{filepath.Join(config.Dir(), "integrations")}
 	for _, s := range c.Sources() {
-		dirs = append(dirs, filepath.Join(expand(s.Dir(), ""), "integrations"))
+		if usable(s) {
+			dirs = append(dirs, filepath.Join(expand(s.Dir(), ""), "integrations"))
+		}
 	}
 	return dirs, nil
 }

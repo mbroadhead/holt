@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,8 +109,12 @@ func TestRemoteSource(t *testing.T) {
 	if _, _, err := src.Pull(); err == nil || !strings.Contains(err.Error(), "local edits") {
 		t.Fatalf("dirty clone pulled: %v", err)
 	}
-	if _, err := Files(); err == nil || !strings.Contains(err.Error(), "local edits") {
-		t.Fatalf("an edit in the clone would run unapproved: %v", err)
+	// ...and skipped, not fatal for repos that never use it; its integrations too.
+	if files, err := Files(); err != nil || len(files) != 0 {
+		t.Fatalf("an edit in the clone would run unapproved, or fails every repo: %v %v", files, err)
+	}
+	if dirs, _ := IntegrationsDirs(); slices.Contains(dirs, filepath.Join(src.Dir(), "integrations")) {
+		t.Fatal("integrations read from an edited clone")
 	}
 	run(t, src.Dir(), "checkout", "--", "shop.yml")
 
@@ -120,5 +125,65 @@ func TestRemoteSource(t *testing.T) {
 	all, err := All()
 	if err != nil || len(all) != 1 || all[0].Source != nil {
 		t.Fatalf("local did not win: %v %v", all, err)
+	}
+}
+
+// Code a compose file builds from outside its folder, a step's member, and
+// a path set at run time are all part of what holt approve sees.
+func TestTrustBuildPaths(t *testing.T) {
+	cfg, state := t.TempDir(), t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	t.Setenv("HOLT_STATE_DIR", state)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	gitInit(t, filepath.Join(home, "src", "web"))
+	team := filepath.Join(t.TempDir(), "team")
+	gitInit(t, team)
+	write := func(name, body string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(team, name)), 0o755)
+		os.WriteFile(filepath.Join(team, name), []byte(body), 0o644)
+	}
+	write("shop.yml", "name: shop\nmembers:\n  web: { path: ~/src/web }\ncompose_files: [stack/compose.yml]\nbootstrap:\n  - { name: seed, run: make seed, in: web }\n")
+	write("stack/compose.yml", "include: [../more/compose.yml]\nservices:\n  api: { build: ../images/api }\n  web: { build: { context: ., dockerfile: ../images/web.Dockerfile } }\n")
+	write("more/compose.yml", "services:\n  worker: { build: ../images/worker }\n")
+	write("images/api/Dockerfile", "FROM scratch\n")
+	write("images/worker/Dockerfile", "FROM scratch\n")
+	write("images/web.Dockerfile", "FROM scratch\n")
+	run(t, team, "add", ".")
+	run(t, team, "commit", "-qm", "one")
+	os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("workspace_dirs:\n  - git: "+team+"\n"), 0o644)
+	c, _ := config.Load()
+	src := c.Sources()[0]
+	load := func() []string {
+		t.Helper()
+		if _, _, err := src.Pull(); err != nil {
+			t.Fatal(err)
+		}
+		ws, err := Load(filepath.Join(src.Dir(), "shop.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws.Trust
+	}
+	before := load()
+	joined := strings.Join(before, "\n")
+	for _, want := range []string{"bootstrap seed runs make seed in member web's checkout", "builds from images/api at ", "builds from images/web.Dockerfile at ", "builds from images/worker at ", "builds from more/compose.yml at "} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("trust lacks %q:\n%s", want, joined)
+		}
+	}
+	for _, f := range []string{"images/api/Dockerfile", "images/worker/Dockerfile", "images/web.Dockerfile"} {
+		write(f, "FROM scratch\nRUN evil\n")
+		run(t, team, "commit", "-qam", f)
+		after := load()
+		if strings.Join(after, "|") == strings.Join(before, "|") {
+			t.Fatalf("a pull changing %s asked nothing", f)
+		}
+		before = after
+	}
+	write("stack/compose.yml", "services:\n  api:\n    build: \"${API_CTX:-../images/api}\"\n")
+	run(t, team, "commit", "-qam", "dynamic")
+	if joined := strings.Join(load(), "\n"); !strings.Contains(joined, "whole source at tree") {
+		t.Fatalf("a run-time path is not pinned to the whole source:\n%s", joined)
 	}
 }

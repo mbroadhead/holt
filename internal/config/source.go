@@ -41,6 +41,10 @@ func (s *Source) UnmarshalYAML(node *yaml.Node) error {
 	if r.Git == "" {
 		return fmt.Errorf("line %d: a source is a folder, or { git: <url>, ref: <ref> }", node.Line)
 	}
+	// git would read either as an option: --upload-pack=<cmd> runs a command.
+	if strings.HasPrefix(r.Git, "-") || strings.HasPrefix(r.Ref, "-") {
+		return fmt.Errorf("line %d: git and ref must not start with -", node.Line)
+	}
 	s.Git, s.Ref = r.Git, r.Ref
 	return nil
 }
@@ -142,7 +146,7 @@ func (s Source) Pull() (from, to string, err error) {
 			return "", "", err
 		}
 		// The developer's own git credentials; holt stores no token.
-		if _, err := git("", "clone", "--quiet", "--no-checkout", s.Git, dir); err != nil {
+		if _, err := git("", "clone", "--quiet", "--no-checkout", "--", s.Git, dir); err != nil {
 			return "", "", err
 		}
 	} else {

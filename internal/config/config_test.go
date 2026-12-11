@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestDurationAndIdle(t *testing.T) {
@@ -76,5 +78,18 @@ func TestClonePath(t *testing.T) {
 		if _, err := (Config{Clones: tmpl}).ClonePath("github.com", "acme", "pbx"); err == nil {
 			t.Errorf("%q accepted", tmpl)
 		}
+	}
+}
+
+func TestSourceRefusesOptionLikeValues(t *testing.T) {
+	for _, in := range []string{"{ git: --upload-pack=touch /tmp/x }", "{ git: https://x/y.git, ref: --upload-pack=touch /tmp/x }"} {
+		var s Source
+		if err := yaml.Unmarshal([]byte(in), &s); err == nil {
+			t.Errorf("%s accepted", in)
+		}
+	}
+	var s Source
+	if err := yaml.Unmarshal([]byte("{ git: https://x/y.git, ref: v1-rc }"), &s); err != nil || s.Ref != "v1-rc" {
+		t.Fatal(s, err)
 	}
 }
