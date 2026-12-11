@@ -8,16 +8,19 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // PruneItem is one thing prune removes, or would remove.
 type PruneItem struct {
-	Kind   string `json:"kind"` // instance, orphan, state, snapshot
+	Kind   string `json:"kind"` // instance, orphan, state, snapshot, server, dataset
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 }
@@ -76,6 +79,7 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 		}
 	}
 	items = append(items, o.unusedSnapshots(ctx, reg)...)
+	items = append(items, unusedDownloads()...)
 	stale := map[string]bool{}
 	for _, inst := range Stale(reg) {
 		stale[inst.Name] = true
@@ -135,6 +139,10 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 			}); err != nil {
 				return items, err
 			}
+		case "dataset":
+			if err := os.Remove(filepath.Join(downloads(), it.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return items, err
+			}
 		case "orphan", "state":
 			if now.Instances[it.Name] != nil {
 				continue // adopted since the scan
@@ -181,6 +189,43 @@ func (o Orchestrator) unusedSnapshots(ctx context.Context, reg *registry.Registr
 	for _, name := range held {
 		if reg.Snapshots[name] == nil {
 			items = append(items, PruneItem{"snapshot", name, "snapshot data with no record, such as from a failed refresh"})
+		}
+	}
+	return items
+}
+
+// downloads is where dataset downloads are kept, by sha256.
+func downloads() string { return filepath.Join(registry.StateDir(), "datasets") }
+
+// unusedDownloads are dataset downloads no workspace file names, and parts a
+// failed download left. With a workspace file that does not load, none are
+// listed: its datasets cannot be read, so nothing is known to be unused.
+func unusedDownloads() []PruneItem {
+	files, _ := os.ReadDir(downloads())
+	if len(files) == 0 {
+		return nil
+	}
+	all, err := workspace.All()
+	if err != nil {
+		warn("dataset downloads not checked: %v", err)
+		return nil
+	}
+	named := map[string]bool{}
+	for _, ws := range all {
+		for _, d := range ws.Datasets {
+			named[d.SHA256] = true
+		}
+	}
+	var items []PruneItem
+	for _, f := range files {
+		switch {
+		case strings.HasSuffix(f.Name(), ".part"):
+			// A recent one may be a download still running.
+			if info, err := f.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+				items = append(items, PruneItem{"dataset", f.Name(), "part of a download that did not finish"})
+			}
+		case !named[f.Name()]:
+			items = append(items, PruneItem{"dataset", f.Name(), "download no workspace file names"})
 		}
 	}
 	return items

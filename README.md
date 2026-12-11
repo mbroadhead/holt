@@ -61,13 +61,14 @@ holt wt new feat/x   # worktree at config.yml's worktrees (default <project>-fea
 holt wt ls           # checkouts with their instance, state and URL
 holt wt rm feat/x    # destroy its instance, then remove the worktree; the branch stays
                      # (a workspace instance other members' worktrees still use stays up)
-holt prune           # dry run: instances whose checkout is gone, orphaned containers and state
+holt prune           # dry run: instances whose checkout is gone, orphaned containers and state, unused dataset downloads
 holt prune --yes     # remove them, with their data
 holt top             # memory and CPU per workspace, instance and service, largest first
 holt du [--all]      # disk: volumes, containers, built images; --all adds Docker's non-holt usage
 holt gc [--yes]      # stop instances idle longer than gc.idle (default 12h); data stays
 holt gc --destroy-after 14d --yes   # also destroy worktree instances down that long
 holt snapshot [ws]   # save the main instance's data; new instances start from it
+holt dataset encrypt <file> --key <secret>  # encrypt a dump once, to a key holt keeps; prints its sha256
 ```
 
 `top`, `du` and `gc` cover every instance on the machine; `--workspace <name>`
@@ -202,7 +203,7 @@ bootstrap:                   # after services are up, before after_create
   - name: load-fixtures
     in: api                  # default: the member whose checkout first brought the instance up
     run: ./bin/load-fixtures
-    once: true               # or done_when: <shell test>
+    once: true               # or done_when: <shell test>, or after: <dataset>
 ```
 
 An instance is the workspace's, not a checkout's: `holt up` in any member's
@@ -556,6 +557,88 @@ holt finds your age key as mise does: `$HOLT_AGE_KEY`, `~/.config/holt/age.txt`,
 `$MISE_AGE_KEY`, `~/.config/mise/age.txt`, then `~/.ssh/id_ed25519` (without
 a passphrase). A plugin key, such as `age-plugin-se`'s, works; with access
 control it prompts once per holt command. Container members do not get secrets yet.
+
+### Datasets
+
+A workspace's `datasets:` are files a new instance starts from, such as a
+client's database dump. `holt up` fetches each one (`gs://` with your gcloud
+login, `http(s)://`, or a path relative to the workspace file), checks its
+`sha256`, and pipes it into `run` before bootstrap, datasets in name order: in a member's checkout, or
+with `service:` inside that service's container. An encrypted one is decrypted on
+the way, with the age key in the secret `key` names; the plaintext is never
+written to disk by holt.
+
+```yaml
+secrets:
+  recipients: [age1...mitch, age1...dana]
+  backends:
+    team: { type: age, file: shop.secrets.age }
+  values:
+    DATA_KEY: { from: team }
+datasets:
+  db:
+    url: gs://dev-assets/shop/staging-2026-12.sql.gz.age
+    sha256: 61042a3f01b015c050e1969ce942c52e25d199b3b0cde82158b4ef38b7785b53
+    key: DATA_KEY                     # omit for a file that is not encrypted
+    service: database                 # or in: <member>; default the anchor member
+    run: gunzip | mariadb -uroot -proot shop
+```
+
+The file is encrypted once, to the dataset key, so who can read it is who can
+read the secret: adding a reader is `holt secret rekey`, not a new upload.
+Removing one stops them reading the next key, not a key or file they already
+have, so rotate it:
+
+```sh
+holt dataset keygen DATA_KEY --to team        # a new dataset key, kept in the team file
+holt dataset encrypt dump.sql.gz --key DATA_KEY  # writes dump.sql.gz.age, prints its sha256
+holt dataset rotate DATA_KEY --dir out        # a new key; every dataset with key: DATA_KEY again
+```
+
+`rotate` puts a new key in the secret's age store, encrypted to its current
+recipients, and writes each dataset that uses the key into `--dir`, decrypted
+and encrypted again without being written in clear, named with its new
+sha256. It prints each new `url` and `sha256`, and the `gcloud storage cp`
+for a `gs://` one. Upload the files, put those values in `datasets:` and
+commit them with the store together: until then a new instance cannot open
+the old files. Each instance loads a rotated file again, since its sha256 is
+new.
+
+A download is kept in holt's state dir under its sha256, so each file is
+fetched once per machine; `holt prune` removes those no workspace file names.
+A load that fails is not recorded, so the next `holt up` runs it again: make
+`run` start clean, such as dropping the database first. A dataset loads once per instance and file: a new
+`sha256` loads again, and a snapshot taken after the load carries it, so
+instances made from the snapshot skip it. `run` gets the instance's env, not
+its secrets. In a remote workspace file, a dataset's `url`, `run`, `service` and
+`done_when` are grants, as a bootstrap step's `run` and `done_when` are.
+
+A snapshot holds volumes only, so a dataset written into a checkout, such as
+code unpacked into a folder git ignores, is recorded as loaded in a worktree
+made from the snapshot that does not have its files. `done_when: <shell test>`
+on the dataset, run in its member's checkout, loads it again when the test
+fails. It only adds loads: a dataset not yet loaded, or with a new `sha256`,
+loads whatever the test says.
+
+```yaml
+datasets:
+  code:
+    url: gs://dev-assets/shop/code.zip.age
+    sha256: 54a51b43a606cc88feb308280175b0c7d81e001c14d40de4d10031dec71c644f
+    key: DATA_KEY
+    run: mkdir -p app && bsdtar -xf - -C app
+    done_when: test -f app/composer.json
+```
+
+A bootstrap step with `after: <dataset>` runs once per file of that dataset,
+and again whenever that dataset loads, so a new or reloaded dump is sanitized again:
+
+```yaml
+bootstrap:
+  - name: sanitize
+    after: db                         # implies once; recorded under db's sha256
+    run: ./bin/sanitize
+```
 
 ### Approval and the audit log
 

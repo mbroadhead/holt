@@ -707,6 +707,7 @@ func Root() *cobra.Command {
 	root.AddCommand(machineCmds(o)...)
 	root.AddCommand(snapshotCmd(o))
 	root.AddCommand(secretCmd())
+	root.AddCommand(datasetCmd())
 	root.AddCommand(egressCmd())
 	root.AddCommand(captureCmd())
 	root.AddCommand(integrationsCmd())

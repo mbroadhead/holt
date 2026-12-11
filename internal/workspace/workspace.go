@@ -20,6 +20,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/secrets"
@@ -30,8 +31,10 @@ type Workspace struct {
 	Members   map[string]Member               `yaml:"members"`
 	Services  map[string]manifest.ServiceOpts `yaml:"services"`
 	Bootstrap []Step                          `yaml:"bootstrap"`
-	Network   *Network                        `yaml:"network"`
-	Secrets   secrets.Config                  `yaml:"secrets"`
+	// Datasets load before bootstrap, once per instance and file.
+	Datasets map[string]dataset.Dataset `yaml:"datasets"`
+	Network  *Network                   `yaml:"network"`
+	Secrets  secrets.Config             `yaml:"secrets"`
 	// ComposeFiles run beside the members' own, so a repo needs no
 	// infrastructure files; relative to the workspace file, absolute once loaded.
 	ComposeFiles []string `yaml:"compose_files"`
@@ -97,6 +100,9 @@ type Step struct {
 	Run      string `yaml:"run"`
 	Once     bool   `yaml:"once"`      // never again once it has succeeded
 	DoneWhen string `yaml:"done_when"` // shell; exit 0 means skip
+	// After names a dataset: the step runs once per file of it, so a new
+	// dump is, say, sanitized again. Implies once.
+	After string `yaml:"after"`
 }
 
 // Dir is the workspaces folder of holt's config dir.
@@ -211,7 +217,11 @@ func relative(p string) bool {
 func trust(ws *Workspace) ([]string, error) {
 	var t []string
 	for _, s := range ws.Bootstrap {
-		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run))
+		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run)+doneWhen(s.DoneWhen))
+	}
+	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
+		d := ws.Datasets[name]
+		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service)+doneWhen(d.DoneWhen))
 	}
 	root := expand(ws.Source.Dir(), "")
 	for _, f := range ws.ComposeFiles {
@@ -232,6 +242,15 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", filepath.ToSlash(name), strings.TrimSpace(string(out))))
 	}
 	return t, nil
+}
+
+// doneWhen is a step's done_when as part of its grant; empty without one, so
+// a grant approved before holt read done_when stays approved.
+func doneWhen(test string) string {
+	if test == "" {
+		return ""
+	}
+	return ", done when " + test
 }
 
 func loadWorkspace(file string, data []byte) (*Workspace, error) {
@@ -332,6 +351,28 @@ func (ws *Workspace) check() error {
 		seen[s.Name] = true
 		if _, ok := ws.Members[s.In]; s.In != "" && !ok {
 			return fmt.Errorf("bootstrap step %s: no member %q", s.Name, s.In)
+		}
+		if _, ok := ws.Datasets[s.After]; s.After != "" && !ok {
+			return fmt.Errorf("bootstrap step %s: after names no dataset %q", s.Name, s.After)
+		}
+		if s.After != "" && s.Once {
+			return fmt.Errorf("bootstrap step %s: after already runs it once per file of %s; drop once", s.Name, s.After)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
+		d := ws.Datasets[name]
+		if err := d.Check(name); err != nil {
+			return err
+		}
+		if _, ok := ws.Members[d.In]; d.In != "" && !ok {
+			return fmt.Errorf("dataset %s: no member %q", name, d.In)
+		}
+		if _, ok := ws.Secrets.Values[d.Key]; d.Key != "" && !ok {
+			return fmt.Errorf("dataset %s: key %s is not in secrets.values", name, d.Key)
+		}
+		if !dataset.Remote(d.URL) {
+			d.URL = expand(d.URL, filepath.Dir(ws.File))
+			ws.Datasets[name] = d
 		}
 	}
 	return nil

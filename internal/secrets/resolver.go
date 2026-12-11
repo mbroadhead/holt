@@ -154,6 +154,27 @@ func (r *Resolver) Env(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
+// Value resolves one secret, as Env resolves them all.
+func (r *Resolver) Value(ctx context.Context, name string) ([]byte, error) {
+	if err := r.Config.Check(); err != nil {
+		return nil, err
+	}
+	if _, ok := r.Config.Values[name]; !ok {
+		return nil, fmt.Errorf("no secret %s in secrets.values", name)
+	}
+	return r.resolve(ctx, name, false)
+}
+
+// Has reports whether the age store to already holds name.
+func (r *Resolver) Has(name, to string) (bool, error) {
+	store, err := r.ageBackend(name, to)
+	if err != nil {
+		return false, err
+	}
+	_, ok, err := store.Entry(name)
+	return ok, err
+}
+
 func (r *Resolver) names() []string {
 	var names []string
 	for n := range r.Config.Values {
