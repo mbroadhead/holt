@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,12 +18,18 @@ const copier = "alpine:3.20"
 
 func volume(inst *registry.Instance, service string) string { return Project(inst) + "_" + service }
 
-// snapVolume is outside the holt-<instance> namespace, so no instance name can collide with it.
-func snapVolume(name, service string) string { return "holtsnap-" + name + "_" + service }
+// snapVolume is outside the holt-<instance> namespace, so no instance name
+// can collide with it; a named setup's is its own, as its projects are.
+func snapVolume(name, service string) string {
+	if s := registry.Setup(); s != "" {
+		return "holtsnap_" + s + "_" + name + "_" + service
+	}
+	return "holtsnap-" + name + "_" + service
+}
 
 // Snapshot stops inst's containers, copies each service volume into a
 // snapshot volume, and brings the containers back if they were running.
-func (Driver) Snapshot(ctx context.Context, inst *registry.Instance, name string, services []string) ([]string, error) {
+func (Driver) Snapshot(ctx context.Context, inst *registry.Instance, name string, services []string) (copied []string, err error) {
 	sts, err := Driver{}.Status(ctx, inst)
 	if err != nil {
 		return nil, err
@@ -35,8 +42,15 @@ func (Driver) Snapshot(ctx context.Context, inst *registry.Instance, name string
 		if err := run(ctx, inst, "stop"); err != nil {
 			return nil, err
 		}
+		// Back up whether or not the copy worked.
+		defer func() {
+			if uerr := run(ctx, inst, "up", "-d", "--wait"); uerr != nil {
+				err = errors.Join(err, uerr)
+			}
+		}()
 	}
-	var copied []string
+	// shortcut: a copy that fails midway loses the snapshot it replaces;
+	// copy to a temporary volume first if that turns up in practice.
 	for _, svc := range services {
 		from := volume(inst, svc)
 		if docker(ctx, "volume", "inspect", from) != nil {
@@ -55,11 +69,6 @@ func (Driver) Snapshot(ctx context.Context, inst *registry.Instance, name string
 			return copied, err
 		}
 		copied = append(copied, svc)
-	}
-	if wasUp {
-		if err := run(ctx, inst, "up", "-d", "--wait"); err != nil {
-			return copied, err
-		}
 	}
 	return copied, nil
 }

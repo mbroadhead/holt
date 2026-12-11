@@ -76,7 +76,7 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 			"labels": svcLabels,
 		}
 		if len(s.Compose.Env) > 0 {
-			svc["environment"] = s.Compose.Env
+			svc["environment"] = literal(s.Compose.Env)
 		}
 		if s.Compose.Volume != "" {
 			svc["volumes"] = []string{s.Name + ":" + s.Compose.Volume}
@@ -115,7 +115,7 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 			app["image"], app["pull_policy"] = a.Image, "missing"
 		}
 		if len(a.Env) > 0 {
-			app["environment"] = a.Env
+			app["environment"] = literal(a.Env)
 		}
 		// Apps start once the services they may need are healthy.
 		deps := map[string]any{}
@@ -204,6 +204,26 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 		if restart, err = prepareTrust(ctx, inst, nw); err != nil {
 			return err
 		}
+		// Recorded until done: a failed up must not leave them on the old CA
+		// or certificate while the next up finds the files fresh.
+		if prev, err := os.ReadFile(pendingRestart(inst)); err == nil {
+			var doc struct {
+				Services map[string]any `yaml:"services"`
+			}
+			yaml.Unmarshal(data, &doc)
+			for _, name := range strings.Fields(string(prev)) {
+				if _, ok := doc.Services[name]; ok { // one the policy since dropped is not restarted
+					restart = append(restart, name)
+				}
+			}
+			slices.Sort(restart)
+			restart = slices.Compact(restart)
+		}
+		if len(restart) > 0 {
+			if err := os.WriteFile(pendingRestart(inst), []byte(strings.Join(restart, "\n")+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
 		if err := egress.Prepare(registry.InstanceDir(inst.Name), owners); err != nil {
 			return err
 		}
@@ -225,9 +245,16 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	}
 	if len(restart) > 0 {
 		// Unchanged config leaves them running with the CA or certificate they loaded.
-		return run(ctx, inst, append([]string{"restart"}, restart...)...)
+		if err := run(ctx, inst, append([]string{"restart"}, restart...)...); err != nil {
+			return err
+		}
+		os.Remove(pendingRestart(inst))
 	}
 	return nil
+}
+
+func pendingRestart(inst *registry.Instance) string {
+	return filepath.Join(registry.InstanceDir(inst.Name), "restart-pending")
 }
 
 // Down stops and removes containers; named volumes, and so data, stay.
@@ -337,4 +364,14 @@ func run(ctx context.Context, inst *registry.Instance, args ...string) error {
 		return fmt.Errorf("docker compose %s for %s: %w", args[0], inst.Name, err)
 	}
 	return nil
+}
+
+// literal escapes $ in values holt rendered, which compose would otherwise
+// interpolate: a password abc$def must reach the container whole.
+func literal(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		out[k] = strings.ReplaceAll(v, "$", "$$")
+	}
+	return out
 }

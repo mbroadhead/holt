@@ -335,8 +335,8 @@ network:
 ```
 
 - `deny`: no route out. `open`: full egress. `allow`: an HTTPS proxy
-  (`HTTP(S)_PROXY` set) that lets CONNECT through to port 443 on the listed
-  domains only. Each proxy logs every request, allowed, refused or failed:
+  (`HTTP(S)_PROXY` set) that reaches the listed domains only: HTTPS
+  (CONNECT) on port 443, and plain HTTP on any port of a listed domain. Each proxy logs every request, allowed, refused or failed:
   `holt egress log [-n N] [--json] [--container C] [--refused] [--all]`
   shows them, and `holt status` counts them per container since the last `up`.
 - `links` pairs containers that may talk; the rest cannot resolve each other.

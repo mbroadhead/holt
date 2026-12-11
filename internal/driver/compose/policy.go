@@ -18,8 +18,9 @@ import (
 // what cuts a container off from the internet, so:
 //
 //   - every container is only on internal networks;
-//   - gw-<c>, a container on <c>'s own ingress network and on the outside
-//     network, publishes each of <c>'s ports to 127.0.0.1, one socat each;
+//   - gw-<c>, a container on <c>'s own ingress network and a pub-<c> network
+//     no other container is on, publishes each of <c>'s ports to 127.0.0.1,
+//     one socat each; a relay-<p> likewise has a pub-relay-<p> of its own;
 //   - containers reach each other over one internal mesh, or, with links,
 //     over one internal network per linked pair;
 //   - open egress adds the outside network; an allow list adds an internal
@@ -75,6 +76,10 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 	networks := map[string]any{outside: map[string]any{}}
 	internal := func(name string) string {
 		networks[name] = map[string]any{"internal": true}
+		return name
+	}
+	own := func(name string) string {
+		networks[name] = map[string]any{}
 		return name
 	}
 	configs := map[string]any{}
@@ -177,9 +182,11 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 		// $$: compose interpolates $ in the file, and the shell needs its own.
 		command := []string{"sh", "-c", strings.ReplaceAll(supervise(forwards), "$", "$$")}
 		services["gw-"+c] = map[string]any{
-			"image":    "holt-gateway:1",
-			"build":    map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
-			"networks": []string{outside, "ingress-" + c},
+			"image": "holt-gateway:1",
+			"build": map[string]any{"context": ".", "dockerfile_inline": gatewayDockerfile},
+			// A network of its own to publish on: on outside, an open
+			// container could reach c through it, links or no links.
+			"networks": []string{own("pub-" + c), "ingress-" + c},
 			"ports":    published,
 			"command":  command,
 			"restart":  "unless-stopped",
@@ -189,7 +196,7 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 
 	for _, p := range relays {
 		r := nw.Relays[p]
-		nets := []string{outside}
+		nets := []string{own("pub-relay-" + p)} // not outside: only its consumers reach it
 		if links == nil {
 			nets = append(nets, internal("mesh"))
 		}

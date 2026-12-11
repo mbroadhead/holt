@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -286,9 +287,12 @@ func Format(vars []Var, format string) (string, error) {
 	return b.String(), nil
 }
 
-// quote single-quotes values that a shell or dotenv parser would split.
+var bare = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// quote single-quotes every value but those a shell reads as one plain word:
+// & ; | ( ) < > * ? and the like would run or glob under eval "$(holt env)".
 func quote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"$`\\#") {
+	if bare.MatchString(s) {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
