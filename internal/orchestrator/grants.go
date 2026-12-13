@@ -24,7 +24,8 @@ var Confirm func(prompt string) bool
 const defaultGrant = "egress * open"
 
 // Grants is what a plan allows that a person must approve before it widens:
-// container egress, links between containers, and each secret's source.
+// container egress, links between containers, intercepted hosts, and each
+// secret's source.
 func Grants(plan Plan) []string {
 	var g []string
 	if nw := plan.Network; nw == nil {
@@ -45,6 +46,11 @@ func Grants(plan Plan) []string {
 		}
 		for _, l := range nw.Links {
 			g = append(g, "link "+l[0]+" "+l[1])
+		}
+		for _, i := range nw.Intercept {
+			// A certificate for the real host, signed by the router's root, which
+			// this machine's browsers trust: its key goes into the intercept container.
+			g = append(g, "intercept "+i.Host)
 		}
 		if nw.Capture != nil {
 			for _, d := range nw.Capture.Forward {

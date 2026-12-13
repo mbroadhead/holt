@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
 
@@ -111,6 +112,39 @@ func TestSnapshotVolumesNeedAPerson(t *testing.T) {
 	if err := approve(plan, true); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "snapshot volume db_data") ||
 		strings.Contains(err.Error(), "uploads") {
 		t.Fatalf("re-added volume: %v", err)
+	}
+}
+
+// Intercepting a host mints a certificate for it that this machine trusts,
+// so a new intercepted host needs a person; its target container does not.
+func TestInterceptNeedsAPerson(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	Confirm = nil
+	t.Cleanup(func() { Confirm = nil })
+	plan := func(hosts ...string) Plan {
+		nw := &driver.Network{Egress: map[string]driver.Egress{}, Links: [][2]string{}}
+		for _, h := range hosts {
+			nw.Intercept = append(nw.Intercept, driver.Intercept{Host: h, To: "api", Port: 8080})
+		}
+		return Plan{Group: "shop", Network: nw}
+	}
+	approve(plan(), false) // no grants: recorded silently
+
+	if err := approve(plan("api.payments.example"), false); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "intercept api.payments.example") {
+		t.Fatalf("intercept without a person: %v", err)
+	}
+	Confirm = func(string) bool { return true }
+	if err := approve(plan("api.payments.example"), false); err != nil {
+		t.Fatal(err)
+	}
+	Confirm = nil
+	moved := plan("api.payments.example")
+	moved.Network.Intercept[0].To, moved.Network.Intercept[0].Port = "mock", 9000
+	if err := approve(moved, false); err != nil {
+		t.Fatalf("a new target for an approved host asked again: %v", err)
+	}
+	if err := approve(plan("api.payments.example", "accounts.example"), false); !errors.Is(err, ErrNotApproved) || !strings.Contains(err.Error(), "intercept accounts.example") {
+		t.Fatalf("a second host without a person: %v", err)
 	}
 }
 
