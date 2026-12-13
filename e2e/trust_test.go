@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mbroadhead/holt/internal/pki"
 )
 
 // trustWorkspace is a workspace whose one member runs a mock (whoami, which
@@ -48,28 +46,6 @@ func trustWorkspace(t *testing.T, r *holt, name, network string) string {
 	return app
 }
 
-// routerCA stands in for the CA the router's Caddy makes on its first start.
-func routerCA(t *testing.T, r *holt) {
-	t.Helper()
-	tmp := t.TempDir()
-	if _, _, err := pki.CaptureCA(tmp, "router stand-in"); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(r.state, "router", "data", "pki", "authorities", "local")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for from, to := range map[string]string{"ca.crt": "root.crt", "ca.key": "root.key"} {
-		data, err := os.ReadFile(filepath.Join(tmp, from))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, to), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 // curl runs curl in the client container: status, then body. Certificates
 // are verified, against the bundle holt mounted.
 func curl(t *testing.T, container string, args ...string) (int, string) {
@@ -104,7 +80,6 @@ func records(t *testing.T, r *holt, dir string, args ...string) []map[string]any
 // An intercepted host answers from the mock, over TLS the client verifies.
 func TestInterceptAnswersARealHostFromAMock(t *testing.T) {
 	r := newHolt(t)
-	routerCA(t, r)
 	app := trustWorkspace(t, r, "e2eint", "network:\n  intercept:\n    api.payments.example: { to: mock:80, http: true }\n")
 	r.must(app, "up")
 	client := "holt-e2eint-client-1"
@@ -119,7 +94,7 @@ func TestInterceptAnswersARealHostFromAMock(t *testing.T) {
 	if code, _ = curl(t, client, "https://example.com/"); code != 0 {
 		t.Fatalf("egress deny let example.com through: %d", code)
 	}
-	if out := r.must(app, "status"); !strings.Contains(out, "intercept api.payments.example") {
+	if out := r.must(app, "status"); !strings.Contains(out, "intercept api.payments.example") || !strings.Contains(out, "intercept's CA, the instance's own") {
 		t.Fatalf("status:\n%s", out)
 	}
 	var seen []string
@@ -144,7 +119,6 @@ func TestInterceptAnswersARealHostFromAMock(t *testing.T) {
 // resolve as before; every other name reaches capture, which logs and refuses.
 func TestCaptureLogsWhatNothingElseAnswers(t *testing.T) {
 	r := newHolt(t)
-	routerCA(t, r)
 	app := trustWorkspace(t, r, "e2ecap", "network:\n  intercept:\n    api.payments.example: mock:80\n")
 	r.must(app, "up") // then turn capture on over running containers
 	r.must(app, "up", "--capture")

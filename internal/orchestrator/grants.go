@@ -48,8 +48,7 @@ func Grants(plan Plan) []string {
 			g = append(g, "link "+l[0]+" "+l[1])
 		}
 		for _, i := range nw.Intercept {
-			// A certificate for the real host, signed by the router's root, which
-			// this machine's browsers trust: its key goes into the intercept container.
+			// A real name answered by a container of the instance instead.
 			g = append(g, "intercept "+i.Host)
 		}
 		if nw.Capture != nil {

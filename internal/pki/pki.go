@@ -1,11 +1,13 @@
 // Package pki makes the certificates intercept and capture need, and the CA
 // bundle containers trust them through.
 //
-// Two CAs sign them. The router's root signs one leaf per intercepted host,
-// on the host machine: its key never enters a container. Capture's CA is
-// self-signed and per instance, because mitmproxy signs any name on the fly
-// inside its container; an intermediate under the root would be trusted by
-// the host's browsers too.
+// Each instance has two self-signed CAs that only its containers trust,
+// never the host: a certificate for a real hostname such as an API's must not
+// be one the developer's browsers accept. Intercept's CA signs one leaf per
+// intercepted host, on the host machine, and its key never enters a
+// container; the leaves' keys do, in the front end that serves them.
+// Capture's CA goes into mitmproxy's container, which signs any name with it
+// on the fly.
 package pki
 
 import (
@@ -31,7 +33,7 @@ import (
 
 const (
 	leafLife    = 30 * 24 * time.Hour
-	captureLife = 30 * 24 * time.Hour
+	caLife      = 30 * 24 * time.Hour
 	renewBefore = 7 * 24 * time.Hour
 	// systemImage supplies the public roots every bundle starts from.
 	systemImage = "alpine:3.20"
@@ -133,11 +135,36 @@ func Leaf(ca *x509.Certificate, caKey crypto.Signer, host, dir string) (made boo
 	return true, os.WriteFile(crt, pemBytes("CERTIFICATE", der), 0o644)
 }
 
+// InterceptCA makes sure dir holds intercept's CA for instance, valid for 30
+// days: ca.crt and ca.key, which Load reads to sign leaves. It returns the
+// certificate's PEM, and whether it made a new CA, which every container
+// that read the old one must load.
+func InterceptCA(dir, instance string) (certPEM []byte, made bool, err error) {
+	return selfSignedCA(dir, "holt intercept "+instance, nil)
+}
+
 // CaptureCA makes sure dir holds capture's CA, valid for 30 days: ca.crt,
 // ca.key, and mitmproxy-ca.pem (key and certificate), which mitmproxy reads
 // from its confdir. It returns the certificate's PEM, and whether it made
 // a new CA, which a running mitmproxy must then load.
 func CaptureCA(dir, instance string) (certPEM []byte, made bool, err error) {
+	return selfSignedCA(dir, "holt capture "+instance, func(key *ecdsa.PrivateKey, certPEM []byte) error {
+		// Stale files mitmproxy derived from the old CA would no longer match it.
+		for _, f := range []string{"mitmproxy-ca-cert.pem", "mitmproxy-ca-cert.cer", "mitmproxy-ca-cert.p12", "mitmproxy-ca.p12"} {
+			os.Remove(filepath.Join(dir, f))
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, "mitmproxy-ca.pem"), append(pemBytes("PRIVATE KEY", keyDER), certPEM...), 0o600)
+	})
+}
+
+// selfSignedCA makes sure dir holds a CA named cn with time left, as ca.crt
+// and ca.key; extra writes what else a new one needs before ca.crt, the
+// file whose freshness says the rest is there.
+func selfSignedCA(dir, cn string, extra func(key *ecdsa.PrivateKey, certPEM []byte) error) (certPEM []byte, made bool, err error) {
 	crt := filepath.Join(dir, "ca.crt")
 	if fresh(crt, nil) {
 		certPEM, err = os.ReadFile(crt)
@@ -155,9 +182,9 @@ func CaptureCA(dir, instance string) (certPEM []byte, made bool, err error) {
 	tmpl := &x509.Certificate{
 		SubjectKeyId:          skid,
 		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: "holt capture " + instance, Organization: []string{"holt"}},
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"holt"}},
 		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(captureLife),
+		NotAfter:              now.Add(caLife),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
@@ -169,20 +196,14 @@ func CaptureCA(dir, instance string) (certPEM []byte, made bool, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
-	// Stale files mitmproxy derived from the old CA would no longer match it.
-	for _, f := range []string{"mitmproxy-ca-cert.pem", "mitmproxy-ca-cert.cer", "mitmproxy-ca-cert.p12", "mitmproxy-ca.p12"} {
-		os.Remove(filepath.Join(dir, f))
-	}
 	if err := writeKey(filepath.Join(dir, "ca.key"), key); err != nil {
 		return nil, false, err
 	}
 	certPEM = pemBytes("CERTIFICATE", der)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "mitmproxy-ca.pem"), append(pemBytes("PRIVATE KEY", keyDER), certPEM...), 0o600); err != nil {
-		return nil, false, err
+	if extra != nil {
+		if err := extra(key, certPEM); err != nil {
+			return nil, false, err
+		}
 	}
 	return certPEM, true, os.WriteFile(crt, certPEM, 0o644)
 }

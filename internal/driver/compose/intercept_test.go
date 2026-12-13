@@ -1,7 +1,13 @@
 package compose
 
 import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +16,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/pki"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
@@ -90,6 +97,78 @@ func TestInterceptLayout(t *testing.T) {
 	}
 	if _, ok := doc["services"].(map[string]any)[captureSvc]; ok {
 		t.Fatal("capture without capture")
+	}
+	// Intercept's CA signs on the host: no container mounts its folder.
+	for name, svc := range doc["services"].(map[string]any) {
+		vols, _ := svc.(map[string]any)["volumes"].([]any)
+		for _, v := range vols {
+			if m, ok := v.(map[string]any); ok && strings.HasPrefix(fmt.Sprint(m["source"]), InterceptCADir(inst.Name)) {
+				t.Fatalf("%s mounts intercept's CA: %v", name, m)
+			}
+		}
+	}
+}
+
+// Intercept's leaves are signed by the instance's own CA, which goes into the
+// containers' bundle and nowhere near the host's trust store or the leaves'
+// folder, the one the front end mounts. A second up replaces nothing.
+func TestPrepareTrustSignsWithTheInstancesOwnCA(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("HOLT_STATE_DIR", state)
+	// The public roots, cached as if read from the system image: no docker here.
+	public, _, err := pki.CaptureCA(t.TempDir(), "a public root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(state, "ca"), 0o755)
+	os.WriteFile(filepath.Join(state, "ca", "system-roots.pem"), public, 0o644)
+
+	inst := &registry.Instance{Name: "shop-main"}
+	nw := &driver.Network{
+		Egress:     map[string]driver.Egress{"api": {Mode: "deny"}, "mock": {Mode: "deny"}, "postgres": {Mode: "deny"}},
+		Intercept:  []driver.Intercept{{Host: "api.payments.example", To: "mock", Port: 8080}},
+		NoCABundle: map[string]bool{"postgres": true},
+	}
+	restart, err := prepareTrust(context.Background(), inst, nw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(restart)
+	if !slices.Equal(restart, []string{"api", interceptSvc, "mock"}) {
+		t.Fatalf("restart %v", restart)
+	}
+
+	caPEM, err := os.ReadFile(filepath.Join(InterceptCADir(inst.Name), "ca.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	leafPEM, _ := os.ReadFile(filepath.Join(interceptCerts(inst), "api.payments.example.crt"))
+	b, _ := pem.Decode(leafPEM)
+	if b == nil {
+		t.Fatal("no leaf")
+	}
+	leaf, _ := x509.ParseCertificate(b.Bytes)
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "api.payments.example", Roots: roots}); err != nil {
+		t.Fatalf("the leaf does not verify against the instance's CA: %v", err)
+	}
+	if leaf.Issuer.CommonName != "holt intercept shop-main" {
+		t.Fatalf("issued by %q", leaf.Issuer.CommonName)
+	}
+	bundle, _ := os.ReadFile(bundlePath(inst))
+	if !strings.Contains(string(bundle), strings.TrimSpace(string(caPEM))) || !strings.Contains(string(bundle), strings.TrimSpace(string(public))) {
+		t.Fatal("the bundle lacks the public roots or intercept's CA")
+	}
+	entries, _ := os.ReadDir(interceptCerts(inst))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "ca.") {
+			t.Fatalf("the front end's folder holds %s", e.Name())
+		}
+	}
+
+	if restart, err := prepareTrust(context.Background(), inst, nw); err != nil || len(restart) != 0 {
+		t.Fatalf("a second up restarted %v: %v", restart, err)
 	}
 }
 
