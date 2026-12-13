@@ -18,7 +18,6 @@ import (
 	"github.com/mbroadhead/holt/internal/egress"
 	"github.com/mbroadhead/holt/internal/pki"
 	"github.com/mbroadhead/holt/internal/registry"
-	"github.com/mbroadhead/holt/internal/router/caddy"
 )
 
 // Intercept and capture. Both need the containers to trust a CA holt
@@ -47,8 +46,16 @@ func trusted(nw *driver.Network) bool { return len(nw.Intercept) > 0 || nw.Captu
 func bundlePath(inst *registry.Instance) string {
 	return filepath.Join(registry.InstanceDir(inst.Name), "ca", "bundle.pem")
 }
+
+// interceptCerts holds a leaf per intercepted host: mounted into the front end.
 func interceptCerts(inst *registry.Instance) string {
 	return filepath.Join(registry.InstanceDir(inst.Name), "intercept", "certs")
+}
+
+// InterceptCADir holds intercept's CA for inst, which signs those leaves on
+// the host; it is never mounted into a container.
+func InterceptCADir(name string) string {
+	return filepath.Join(registry.InstanceDir(name), "intercept", "ca")
 }
 
 // CaptureCADir holds capture's CA for inst; holt capture reset deletes it.
@@ -210,9 +217,10 @@ func applyTrust(doc map[string]any, inst *registry.Instance, nw *driver.Network,
 }
 
 // prepareTrust makes, on the host, the files applyTrust mounts: the bundle,
-// a leaf per intercepted host signed by the router's root, capture's CA.
-// Without capture the bundle is rebuilt without its CA, so containers stop
-// trusting it. It returns the services to restart, which loaded a
+// a leaf per intercepted host signed by intercept's CA, capture's CA. Both
+// CAs are the instance's own, trusted by its containers and never by the
+// host. Without capture the bundle is rebuilt without its CA, so containers
+// stop trusting it. It returns the services to restart, which loaded a
 // certificate or CA it has since replaced.
 func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Network) (restart []string, err error) {
 	if !trusted(nw) {
@@ -222,15 +230,31 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 	if err != nil {
 		return nil, err
 	}
+	// newCA adds every container that read the bundle at start (Node's
+	// NODE_EXTRA_CA_CERTS, Go's cached roots) to restart, once.
+	newCA := func(svc string) {
+		for _, c := range append([]string{svc}, slices.Sorted(maps.Keys(nw.Egress))...) {
+			if c != svc && (nw.Host[c] || nw.NoCABundle[c]) {
+				continue
+			}
+			if !slices.Contains(restart, c) {
+				restart = append(restart, c)
+			}
+		}
+	}
 	parts := [][]byte{roots}
 	if len(nw.Intercept) > 0 {
-		crt := caddy.RootCert()
-		ca, key, err := pki.Load(crt, filepath.Join(filepath.Dir(crt), "root.key"))
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("intercept signs its certificates with the router's CA, which does not exist yet: run holt router up once")
-		}
+		dir := InterceptCADir(inst.Name)
+		caPEM, made, err := pki.InterceptCA(dir, inst.Name)
 		if err != nil {
-			return nil, fmt.Errorf("intercept: the router's CA: %w", err)
+			return nil, fmt.Errorf("intercept's CA: %w", err)
+		}
+		if made {
+			newCA(interceptSvc)
+		}
+		ca, key, err := pki.Load(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
+		if err != nil {
+			return nil, fmt.Errorf("intercept's CA: %w", err)
 		}
 		for _, i := range nw.Intercept {
 			made, err := pki.Leaf(ca, key, i.Host, interceptCerts(inst))
@@ -241,11 +265,7 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 				restart = append(restart, interceptSvc)
 			}
 		}
-		root, err := os.ReadFile(crt)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, root)
+		parts = append(parts, caPEM)
 	}
 	if nw.Capture != nil {
 		ca, made, err := pki.CaptureCA(CaptureCADir(inst.Name), inst.Name)
@@ -253,14 +273,7 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 			return nil, fmt.Errorf("capture's CA: %w", err)
 		}
 		if made {
-			// mitmproxy loads the new CA, and so must every container that read the
-			// old bundle at start (Node's NODE_EXTRA_CA_CERTS, Go's cached roots).
-			restart = append(restart, captureSvc)
-			for _, c := range slices.Sorted(maps.Keys(nw.Egress)) {
-				if !nw.Host[c] && !nw.NoCABundle[c] {
-					restart = append(restart, c)
-				}
-			}
+			newCA(captureSvc) // mitmproxy loads the new CA, and so do the containers
 		}
 		parts = append(parts, ca)
 		if err := os.MkdirAll(filepath.Dir(CaptureFlows(inst.Name)), 0o700); err != nil {
