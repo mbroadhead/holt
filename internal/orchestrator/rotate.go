@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mbroadhead/holt/internal/dataset"
+	"github.com/mbroadhead/holt/internal/secrets"
 )
 
 // Rotated is one dataset a key rotation encrypted again: the new file, the
@@ -50,9 +51,15 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	}
 	r := p.Resolver()
 	r.For = "dataset rotate " + name
-	// Only an age store can take the new key: check before any file is written.
+	// Only an age store holt may write can take the new key: check before any
+	// file is written.
 	if _, err := r.Has(name, p.Secrets.Values[name].From); err != nil {
 		return nil, fmt.Errorf("secret %s: %w; rotate a key holt does not keep by hand", name, err)
+	}
+	if path, err := r.StorePath(name, p.Secrets.Values[name].From); err != nil {
+		return nil, err
+	} else if err := secrets.Writable(path); err != nil {
+		return nil, fmt.Errorf("secret %s: %w", name, err)
 	}
 	old, err := r.Value(ctx, name)
 	if err != nil {

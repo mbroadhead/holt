@@ -18,6 +18,8 @@ import (
 	"filippo.io/age/armor"
 	"filippo.io/age/plugin"
 	"filippo.io/age/tag"
+
+	"github.com/mbroadhead/holt/internal/config"
 )
 
 // ui shows a plugin's messages and prompts, such as a hardware key's PIN, on stderr.
@@ -277,8 +279,24 @@ func (s *AgeStore) Put(set map[string]Entry) error {
 	})
 }
 
+// Writable refuses a store file inside holt's clone of a remote workspace
+// source: holt never writes there (a dirty clone is refused by holt up), and
+// a change to a team's store reaches the team only as a commit to its repo.
+func Writable(path string) error {
+	rel, err := filepath.Rel(config.SourcesDir(), path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	return fmt.Errorf("%s is in holt's clone of a workspace source, which holt never writes to: "+
+		"make the change in your own checkout of that repo (name it under workspace_dirs, where a local folder's files win), "+
+		"commit and push it, then run holt ws pull", path)
+}
+
 // locked applies change to the freshly loaded entries and rewrites the file.
 func (s *AgeStore) locked(change func()) error {
+	if err := Writable(s.Path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
 	}

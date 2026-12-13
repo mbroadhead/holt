@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/mbroadhead/holt/internal/dataset"
+	"github.com/mbroadhead/holt/internal/secrets"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // Rotation encrypts each dataset again to a new key, kept in the same store,
@@ -97,5 +99,61 @@ datasets:
 
 	if _, err := plan.RotateKey(context.Background(), "NOPE", out); err == nil || !strings.Contains(err.Error(), "no dataset") {
 		t.Fatalf("a key no dataset uses: %v", err)
+	}
+}
+
+// A key whose store is in holt's clone of a remote source cannot be
+// rotated there: refused before any file is written or any key made.
+func TestRotateKeyRefusesAStoreInASourceClone(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("HOLT_STATE_DIR", state)
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	me, pub, _ := dataset.Keygen()
+	t.Setenv("HOLT_AGE_KEY", me)
+	clone := filepath.Join(state, "sources", "example.com", "acme", "holt-workspaces")
+	os.MkdirAll(clone, 0o700)
+	// The clone as holt ws pull leaves it: a store holding the key, and a
+	// dataset encrypted to it. Both are made elsewhere and copied in, as
+	// holt writes into a clone no more.
+	old, _, _ := dataset.Keygen()
+	seeded := Plan{Group: "shop", Secrets: secrets.Config{
+		Recipients: []string{pub},
+		Backends:   map[string]secrets.BackendConfig{"team": {Type: "age", File: filepath.Join(t.TempDir(), "team.age")}},
+		Values:     map[string]secrets.Value{"DATA_KEY": {From: "team"}},
+	}}
+	if err := seeded.Resolver().Set("DATA_KEY", "team", []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(seeded.Secrets.Backends["team"].File)
+	os.WriteFile(filepath.Join(clone, "team.age"), data, 0o600)
+	plain := filepath.Join(t.TempDir(), "dump.sql")
+	os.WriteFile(plain, []byte("INSERT 1;\n"), 0o600)
+	sum, err := dataset.Encrypt(plain, filepath.Join(clone, "dump.sql.age"), []byte(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{
+		Group: "shop",
+		Secrets: secrets.Config{
+			Recipients: []string{pub},
+			Backends:   map[string]secrets.BackendConfig{"team": {Type: "age", File: filepath.Join(clone, "team.age")}},
+			Values:     map[string]secrets.Value{"DATA_KEY": {From: "team"}},
+		},
+		Workspace: &workspace.Workspace{
+			File:     filepath.Join(clone, "shop.yml"),
+			Datasets: map[string]dataset.Dataset{"db": {URL: filepath.Join(clone, "dump.sql.age"), SHA256: sum, Key: "DATA_KEY", Run: "cat"}},
+		},
+	}
+	before, _ := os.ReadFile(filepath.Join(clone, "team.age"))
+	out := t.TempDir()
+	if _, err := plan.RotateKey(context.Background(), "DATA_KEY", out); err == nil || !strings.Contains(err.Error(), "your own checkout") {
+		t.Fatalf("rotate in a clone: %v", err)
+	}
+	if files, _ := os.ReadDir(out); len(files) != 0 {
+		t.Fatalf("wrote %v before refusing", files)
+	}
+	if after, _ := os.ReadFile(filepath.Join(clone, "team.age")); string(after) != string(before) {
+		t.Fatal("the store in the clone changed")
 	}
 }
