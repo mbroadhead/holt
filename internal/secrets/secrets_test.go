@@ -235,3 +235,44 @@ func TestCommandSourceAndLooksLike(t *testing.T) {
 		t.Fatalf("live key: %v", err)
 	}
 }
+
+// A team store inside holt's clone of a remote source is never written: set
+// and rekey are refused with what to do instead, and a kept copy there is
+// skipped, with a warning, rather than failing the value.
+func TestStoreInASourceCloneIsNotWritten(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	t.Setenv("HOLT_STATE_DIR", stateDir)
+	os.MkdirAll(stateDir, 0o700) // for the audit log
+	me, _, _, _ := Keygen(cfgDir)
+	team := filepath.Join(stateDir, "sources", "example.com", "acme", "holt-workspaces", "shop.secrets.age")
+	src := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(src, []byte("one"), 0o600)
+	var warned []string
+	r := &Resolver{
+		Config: Config{
+			Recipients: []string{me},
+			Backends:   map[string]BackendConfig{"team": {Type: "age", File: team}},
+			Values:     map[string]Value{"SMTP_PASSWORD": {From: "team"}, "API_KEY": {From: "file:" + src, Keep: "team"}},
+		},
+		Group: "shop", StateDir: stateDir, ConfigDir: cfgDir,
+		Warn: func(f string, a ...any) { warned = append(warned, f) },
+	}
+	if err := r.Set("SMTP_PASSWORD", "team", []byte("s3cret")); err == nil || !strings.Contains(err.Error(), "your own checkout") {
+		t.Fatalf("set into the clone: %v", err)
+	}
+	if _, err := r.Rekey("team"); err == nil || !strings.Contains(err.Error(), "holt's clone") {
+		t.Fatalf("rekey in the clone: %v", err)
+	}
+	if v, err := r.Value(context.Background(), "API_KEY"); err != nil || string(v) != "one" || len(warned) != 1 {
+		t.Fatalf("a kept copy in the clone: %q %v %v", v, err, warned)
+	}
+	if _, err := os.Stat(team); !os.IsNotExist(err) {
+		t.Fatalf("the clone was written: %v", err)
+	}
+
+	// A store anywhere else is written as before.
+	r.Config.Backends["team"] = BackendConfig{Type: "age", File: filepath.Join(t.TempDir(), "shop.secrets.age")}
+	if err := r.Set("SMTP_PASSWORD", "team", []byte("s3cret")); err != nil {
+		t.Fatal(err)
+	}
+}

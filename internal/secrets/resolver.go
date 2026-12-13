@@ -135,6 +135,11 @@ func (r *Resolver) keepOf(name string, v Value) (*AgeStore, error) {
 	if src, _, _ := r.Config.backendOf(name, v.From); src.Type == "age" && r.store(src) == keep {
 		return nil, nil // kept where it comes from
 	}
+	if err := Writable(keep.Path); err != nil {
+		// A cache, not the value: fetch on every use rather than fail.
+		r.warn("secret %s: not keeping a copy in %s: it is in holt's clone of a workspace source; fetching it on every use", name, v.Keep)
+		return nil, nil
+	}
 	return keep, nil
 }
 

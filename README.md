@@ -277,6 +277,12 @@ and dataset, with the member it runs in and the secret a dataset is decrypted
 with, and each compose file's folder, by git tree, is a grant: a pull that
 changes one asks `holt approve` again, and the prompt gives the `git diff`
 since the commit a person last approved. A pull that changes none asks nothing.
+holt never writes into its clone: `holt secret set`, `secret rekey`,
+`dataset keygen` and `dataset rotate` refuse a team store there, since the
+change must reach the team as a commit anyway. Make it in your own checkout
+of the repo, named under `workspace_dirs` as a local folder (its files win),
+then push and `holt ws pull`. A `keep:` copy in such a store is skipped, with
+a warning, and the value fetched on every use.
 
 A workspace file can bring the compose files itself, so a member's repo
 holds no infrastructure: `compose_files:` are relative to the workspace file,
