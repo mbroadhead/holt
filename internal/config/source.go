@@ -86,8 +86,26 @@ func (s Source) Dir() string {
 }
 
 // pulled marks a clone whose last pull checked its ref out completely; its
-// time is the fetch time.
+// time is the fetch time, and it holds the ref, so two refs that Dir maps
+// to one folder (a/b and a_b) are caught rather than read for each other.
+// A marker from before it held the ref is empty.
 func (s Source) pulled() string { return filepath.Join(s.Dir(), ".git", "holt-pulled") }
+
+func (s Source) marker() string { return "ref: " + s.Ref + "\n" }
+
+// shared is the error for a clone another ref of the same URL pulled last,
+// nil when the marker is this ref's or predates refs in markers.
+func (s Source) shared() error {
+	data, err := os.ReadFile(s.pulled())
+	if err != nil || len(data) == 0 || string(data) == s.marker() {
+		return nil
+	}
+	other := strings.TrimSpace(strings.TrimPrefix(string(data), "ref:"))
+	if other == "" {
+		other = "the remote's HEAD"
+	}
+	return fmt.Errorf("source %s: its clone %s holds %s, another ref that names the same folder; give one of them a ref whose name differs by more than / and _", s, s.Dir(), other)
+}
 
 // ErrNotFetched is a remote source holt ws pull has never fetched.
 var ErrNotFetched = errors.New("never fetched")
@@ -101,6 +119,9 @@ func (s Source) Fetched() (commit string, at time.Time, err error) {
 		return "", time.Time{}, fmt.Errorf("source %s: %w: run holt ws pull", s, ErrNotFetched)
 	}
 	if err != nil {
+		return "", time.Time{}, err
+	}
+	if err := s.shared(); err != nil {
 		return "", time.Time{}, err
 	}
 	// What holt approved is the fetched commit; an edit in the clone would run unapproved.
@@ -124,10 +145,22 @@ func (s Source) Pull() (from, to string, err error) {
 		if _, err := git("", "clone", "--quiet", "--no-checkout", s.Git, dir); err != nil {
 			return "", "", err
 		}
-	} else if _, err := os.Stat(s.pulled()); err == nil { // else a first pull that failed: nothing checked out yet
-		from, _ = git(dir, "rev-parse", "HEAD")
-		if dirty, err := git(dir, "status", "--porcelain"); err != nil || dirty != "" {
-			return "", "", fmt.Errorf("source %s: %s has local edits; holt never merges them: put edited files in a local workspace_dirs folder, then delete %s", s, dir, dir)
+	} else {
+		if _, err := os.Stat(s.pulled()); err == nil { // else a first pull that failed: nothing checked out yet
+			if err := s.shared(); err != nil {
+				return "", "", err
+			}
+			from, _ = git(dir, "rev-parse", "HEAD")
+			if dirty, err := git(dir, "status", "--porcelain"); err != nil || dirty != "" {
+				return "", "", fmt.Errorf("source %s: %s has local edits; holt never merges them: put edited files in a local workspace_dirs folder, then delete %s", s, dir, dir)
+			}
+		}
+		// One repo by another URL (ssh for https, say) shares the clone: fetch
+		// from the URL the config names now, not the one it was cloned from.
+		if origin, err := git(dir, "remote", "get-url", "origin"); err != nil || origin != s.Git {
+			if _, err := git(dir, "remote", "set-url", "origin", s.Git); err != nil {
+				return "", "", err
+			}
 		}
 	}
 	ref := s.Ref
@@ -143,7 +176,7 @@ func (s Source) Pull() (from, to string, err error) {
 	if to, err = git(dir, "rev-parse", "HEAD"); err != nil {
 		return "", "", err
 	}
-	return from, to, os.WriteFile(s.pulled(), nil, 0o600)
+	return from, to, os.WriteFile(s.pulled(), []byte(s.marker()), 0o600)
 }
 
 func git(dir string, args ...string) (string, error) {
