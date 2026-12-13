@@ -2,6 +2,9 @@ package dataset
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEncryptFetchOpen(t *testing.T) {
@@ -80,5 +84,37 @@ func TestCheck(t *testing.T) {
 		if d.Check("d") == nil {
 			t.Errorf("%+v passed", d)
 		}
+	}
+}
+
+// A server that stops sending is given up after stallAfter, not waited on
+// forever; one that keeps sending, however slowly, is not.
+func TestFetchGivesUpOnAStalledDownload(t *testing.T) {
+	defer func(d time.Duration) { stallAfter = d }(stallAfter)
+	stallAfter = 300 * time.Millisecond
+	body := []byte(strings.Repeat("x", 10))
+	sum := sha256.Sum256(body)
+	want := hex.EncodeToString(sum[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		for i := range body {
+			w.Write(body[i : i+1])
+			w.(http.Flusher).Flush()
+			if r.URL.Path == "/stalls" && i == 4 {
+				<-r.Context().Done() // sends half, then nothing
+				return
+			}
+			time.Sleep(100 * time.Millisecond) // slow, but under stallAfter between bytes
+		}
+	}))
+	defer srv.Close()
+
+	start := time.Now()
+	_, err := Fetch(context.Background(), srv.URL+"/stalls", want, t.TempDir())
+	if !errors.Is(err, errStalled) || time.Since(start) > 5*time.Second {
+		t.Fatalf("stalled download: %v after %s", err, time.Since(start))
+	}
+	if _, err := Fetch(context.Background(), srv.URL+"/slow", want, t.TempDir()); err != nil {
+		t.Fatalf("a slow download that keeps sending: %v", err)
 	}
 }
