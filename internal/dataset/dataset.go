@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 )
@@ -98,13 +99,19 @@ func download(ctx context.Context, url, dst string) error {
 		}
 		return nil
 	}
+	// A dump may take an hour to download, so no deadline covers the whole
+	// file: a connection that sends nothing for stallAfter is given up instead.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	idle := time.AfterFunc(stallAfter, func() { cancel(errStalled) })
+	defer idle.Stop()
+	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("GET %s: %w", url, stalled(ctx, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -114,11 +121,46 @@ func download(ctx context.Context, url, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	if _, err := io.Copy(f, progress{resp.Body, idle}); err != nil {
 		f.Close()
-		return fmt.Errorf("GET %s: %w", url, err)
+		return fmt.Errorf("GET %s: %w", url, stalled(ctx, err))
 	}
 	return f.Close()
+}
+
+// stallAfter is how long a download may send nothing before it is given up.
+var stallAfter = 2 * time.Minute
+
+var errStalled = errors.New("stalled")
+
+// client is http.DefaultClient's transport with the connection's own steps
+// bounded; the body is bounded by stallAfter.
+var client = &http.Client{Transport: func() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = time.Minute
+	return t
+}()}
+
+// stalled is err, or why the download was cancelled when it was stallAfter.
+func stalled(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return fmt.Errorf("nothing received for %s, giving up: %w", stallAfter, errStalled)
+	}
+	return err
+}
+
+// progress resets idle each time a read brings data.
+type progress struct {
+	r    io.Reader
+	idle *time.Timer
+}
+
+func (p progress) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.idle.Reset(stallAfter)
+	}
+	return n, err
 }
 
 func verify(path, sum string) error {
