@@ -328,6 +328,15 @@ func (r *Resolver) Rekey(to string) (string, error) {
 	return store.Path, store.Rekey()
 }
 
+// StorePath is the file of the age store to names, as Set writes it.
+func (r *Resolver) StorePath(name, to string) (string, error) {
+	store, err := r.ageBackend(name, to)
+	if err != nil {
+		return "", err
+	}
+	return store.Path, nil
+}
+
 func (r *Resolver) ageBackend(name, spec string) (*AgeStore, error) {
 	b, _, err := r.Config.backendOf(name, spec)
 	if err != nil {

@@ -79,6 +79,22 @@ datasets:
 	if _, err := dataset.Open(done[0].File, []byte(old)); err == nil {
 		t.Fatal("the old key opens the new file")
 	}
+	// What to do next names the store, the workspace file, and each step.
+	steps := plan.RotateNextSteps("DATA_KEY", done)
+	for _, want := range []string{filepath.Join(wsDir, "team.age"), "no instance on this machine can load", "1. in " + filepath.Join(wsDir, "shop.yml"), "2. commit"} {
+		if !strings.Contains(steps, want) {
+			t.Errorf("next steps lack %q:\n%s", want, steps)
+		}
+	}
+	if strings.Contains(steps, "upload") {
+		t.Errorf("a local dataset was given an upload step:\n%s", steps)
+	}
+	remote := []Rotated{{Dataset: "db", File: "/out/dump.sql.abc.age", URL: "gs://bucket/dump.sql.abc.age"}}
+	if steps := plan.RotateNextSteps("DATA_KEY", remote); !strings.Contains(steps, "1. upload") ||
+		!strings.Contains(steps, "gcloud storage cp -n /out/dump.sql.abc.age gs://bucket/dump.sql.abc.age") || !strings.Contains(steps, "3. commit") {
+		t.Errorf("remote next steps:\n%s", steps)
+	}
+
 	if _, err := plan.RotateKey(context.Background(), "NOPE", out); err == nil || !strings.Contains(err.Error(), "no dataset") {
 		t.Fatalf("a key no dataset uses: %v", err)
 	}
