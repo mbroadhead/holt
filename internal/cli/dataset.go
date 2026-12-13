@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -106,11 +105,8 @@ func datasetCmd() *cobra.Command {
 			}
 			for _, d := range done {
 				fmt.Printf("%s:\n  url: %s\n  sha256: %s\n", d.Dataset, d.URL, d.SHA256)
-				if strings.HasPrefix(d.URL, "gs://") {
-					fmt.Fprintf(os.Stderr, "holt: upload: gcloud storage cp -n %s %s\n", d.File, d.URL)
-				}
 			}
-			fmt.Fprintf(os.Stderr, "holt: %s replaced; commit it with these url and sha256 in datasets:, together\n", args[0])
+			fmt.Fprint(os.Stderr, plan.RotateNextSteps(args[0], done))
 			return nil
 		},
 	}

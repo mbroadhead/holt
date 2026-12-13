@@ -87,3 +87,39 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	}
 	return out, r.Set(name, p.Secrets.Values[name].From, []byte(key))
 }
+
+// RotateNextSteps is what a person must do after RotateKey replaced the key
+// in secret name: until the new files are uploaded and named in datasets:,
+// an instance that loads one of them (a new one, or one whose done_when
+// fails) reads the old file, which the new key cannot open.
+func (p Plan) RotateNextSteps(name string, done []Rotated) string {
+	from := p.Secrets.Values[name].From
+	store := from
+	if path, err := p.Resolver().StorePath(name, from); err == nil {
+		store = path
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "holt: %s now holds a new key, in %s.\n", name, store)
+	fmt.Fprintf(&b, "holt: until the steps below are done, no instance on this machine can load these datasets: the files %s names are encrypted to the old key.\n", filepath.Base(p.Workspace.File))
+	n := 1
+	var uploads []Rotated
+	for _, d := range done {
+		if dataset.Remote(d.URL) {
+			uploads = append(uploads, d)
+		}
+	}
+	if len(uploads) > 0 {
+		fmt.Fprintf(&b, "  %d. upload each new file to its url:\n", n)
+		for _, d := range uploads {
+			if strings.HasPrefix(d.URL, "gs://") {
+				fmt.Fprintf(&b, "       gcloud storage cp -n %s %s\n", d.File, d.URL)
+			} else {
+				fmt.Fprintf(&b, "       %s -> %s\n", d.File, d.URL)
+			}
+		}
+		n++
+	}
+	fmt.Fprintf(&b, "  %d. in %s, put each dataset's url and sha256 above under datasets:\n", n, p.Workspace.File)
+	fmt.Fprintf(&b, "  %d. commit %s and %s together: a teammate who has one without the other cannot load the datasets either\n", n+1, p.Workspace.File, store)
+	return b.String()
+}
