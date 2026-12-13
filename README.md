@@ -355,7 +355,9 @@ holds a certificate for exactly that name, signed on the host by the router's
 CA (run `holt router up` once first), and forwards with the original `Host`
 and `X-Forwarded-*`. The name resolves only on the target's networks: the
 mesh, or with `links`, the networks of containers linked to the target. The
-router CA's key never enters a container. Every container gets a CA bundle
+router CA's key never enters a container, but each host's certificate, which
+this machine's browsers trust, does: so each intercepted host is a grant, and
+a new one asks `holt approve`. Every container gets a CA bundle
 (the public roots plus holt's CA) mounted over `/etc/ssl/certs/ca-certificates.crt`
 and `/etc/ssl/cert.pem`, and `SSL_CERT_FILE`, `CURL_CA_BUNDLE`,
 `REQUESTS_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` unless set. Java keystores

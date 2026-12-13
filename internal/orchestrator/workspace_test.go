@@ -458,7 +458,8 @@ func TestWorkspaceInterceptAndCapture(t *testing.T) {
 		inst.Policy["api"] != "egress deny under capture (enforced)" || strings.Contains(inst.Policy["web"], "capture") {
 		t.Fatalf("policy %v", inst.Policy)
 	}
-	if plan, _ = Resolve(web); !slices.Contains(Grants(plan), "capture forward example.com") {
+	if plan, _ = Resolve(web); !slices.Contains(Grants(plan), "capture forward example.com") ||
+		!slices.Contains(Grants(plan), "intercept api.payments.example") || !slices.Contains(Grants(plan), "intercept api.tax.example") {
 		t.Fatalf("grants %v", Grants(plan))
 	}
 

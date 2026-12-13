@@ -15,7 +15,8 @@ import (
 )
 
 // trustWorkspace is a workspace whose one member runs a mock (whoami, which
-// echoes the request) and a client with curl, under network.
+// echoes the request) and a client with curl, under network, approved as a
+// person would: its links, and intercepting api.payments.example.
 func trustWorkspace(t *testing.T, r *holt, name, network string) string {
 	t.Helper()
 	app := repo(t, map[string]string{
@@ -41,7 +42,7 @@ func trustWorkspace(t *testing.T, r *holt, name, network string) string {
 	if err := os.MkdirAll(approved, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(approved, name+".json"), []byte(`{"grants": ["link * *"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(approved, name+".json"), []byte(`{"grants": ["link * *", "intercept api.payments.example"], "approved": "2026-01-01T00:00:00Z"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return app
