@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/dataset"
 )
 
 func gitInit(t *testing.T, dir string) {
@@ -83,6 +86,38 @@ func TestComposeFilesAndMemberWebPort(t *testing.T) {
 	} {
 		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+}
+
+// Where a remote workspace's command runs, and which secret decrypts a
+// dataset, are part of what a person approves: changing either asks again.
+// Lines that set neither read as they did before either was named.
+func TestTrustNamesMemberAndKey(t *testing.T) {
+	ws := func(stepIn, dsIn, key string) []string {
+		w := &Workspace{
+			Source:    &config.Source{Path: t.TempDir()},
+			Bootstrap: []Step{{Name: "seed", Run: "make seed", In: stepIn}},
+			Datasets:  map[string]dataset.Dataset{"db": {URL: "gs://b/db.age", Run: "psql", Service: "postgres", In: dsIn, Key: key}},
+		}
+		got, err := trust(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	plain := ws("", "", "")
+	if plain[0] != "bootstrap seed runs make seed" || plain[1] != `dataset db from gs://b/db.age runs psql in service "postgres"` {
+		t.Fatalf("unset in and key changed the lines: %q", plain)
+	}
+	set := ws("api", "api", "DB_KEY")
+	if set[0] != "bootstrap seed runs make seed in member api's checkout" ||
+		set[1] != `dataset db from gs://b/db.age runs psql in service "postgres" in member api's checkout, decrypted with DB_KEY` {
+		t.Fatalf("trust %q", set)
+	}
+	for _, other := range [][]string{ws("web", "api", "DB_KEY"), ws("api", "web", "DB_KEY"), ws("api", "api", "AWS_SECRET")} {
+		if strings.Join(other, "|") == strings.Join(set, "|") {
+			t.Fatalf("a different in or key kept the same trust: %q", other)
 		}
 	}
 }

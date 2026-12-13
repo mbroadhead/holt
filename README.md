@@ -273,9 +273,10 @@ gets a clone each. Members of a remote file name
 a `repos.yml` entry with `repo: web` (or an absolute or `~` path); a relative
 path would land in holt's clone and is refused. `holt ws check` gives the
 clone command for a member whose checkout is missing. Each bootstrap command
-and each compose file's folder, by git tree, is a grant: a pull that changes
-one asks `holt approve` again, and the prompt gives the `git diff` since the
-commit a person last approved. A pull that changes neither asks nothing.
+and dataset, with the member it runs in and the secret a dataset is decrypted
+with, and each compose file's folder, by git tree, is a grant: a pull that
+changes one asks `holt approve` again, and the prompt gives the `git diff`
+since the commit a person last approved. A pull that changes none asks nothing.
 
 A workspace file can bring the compose files itself, so a member's repo
 holds no infrastructure: `compose_files:` are relative to the workspace file,

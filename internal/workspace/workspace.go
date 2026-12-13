@@ -216,12 +216,17 @@ func relative(p string) bool {
 // asks holt approve again; a pull that changes none asks nothing.
 func trust(ws *Workspace) ([]string, error) {
 	var t []string
+	// in and key are named only when set, so a line without them reads as before.
 	for _, s := range ws.Bootstrap {
-		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run)+doneWhen(s.DoneWhen))
+		t = append(t, fmt.Sprintf("bootstrap %s runs %s", s.Name, s.Run)+inMember(s.In)+doneWhen(s.DoneWhen))
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
 		d := ws.Datasets[name]
-		t = append(t, fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service)+doneWhen(d.DoneWhen))
+		line := fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service) + inMember(d.In)
+		if d.Key != "" {
+			line += ", decrypted with " + d.Key
+		}
+		t = append(t, line+doneWhen(d.DoneWhen))
 	}
 	root := expand(ws.Source.Dir(), "")
 	for _, f := range ws.ComposeFiles {
@@ -246,6 +251,15 @@ func trust(ws *Workspace) ([]string, error) {
 
 // doneWhen is a step's done_when as part of its grant; empty without one, so
 // a grant approved before holt read done_when stays approved.
+// inMember names the member whose checkout a command runs in, when not the
+// one holt up ran in.
+func inMember(member string) string {
+	if member == "" {
+		return ""
+	}
+	return fmt.Sprintf(" in member %s's checkout", member)
+}
+
 func doneWhen(test string) string {
 	if test == "" {
 		return ""
