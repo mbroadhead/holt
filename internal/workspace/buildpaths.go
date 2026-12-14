@@ -33,9 +33,7 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 			Include  []yaml.Node `yaml:"include"`
 			Services map[string]struct {
 				Build   yaml.Node `yaml:"build"`
-				Extends struct {
-					File string `yaml:"file"`
-				} `yaml:"extends"`
+				Extends yaml.Node `yaml:"extends"` // a service of this file, or {service, file}
 			} `yaml:"services"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -60,17 +58,25 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 			}
 		}
 		for _, svc := range doc.Services {
-			if svc.Extends.File != "" {
-				files = append(files, svc.Extends.File)
+			if svc.Extends.Kind == yaml.MappingNode {
+				var e struct {
+					File string `yaml:"file"`
+				}
+				if err := svc.Extends.Decode(&e); err != nil {
+					return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+				}
+				if e.File != "" {
+					files = append(files, e.File)
+				}
 			}
 			switch svc.Build.Kind {
 			case yaml.ScalarNode:
 				refs = append(refs, svc.Build.Value)
 			case yaml.MappingNode:
 				var b struct {
-					Context    string            `yaml:"context"`
-					Dockerfile string            `yaml:"dockerfile"`
-					Additional map[string]string `yaml:"additional_contexts"`
+					Context    string    `yaml:"context"`
+					Dockerfile string    `yaml:"dockerfile"`
+					Additional yaml.Node `yaml:"additional_contexts"` // {name: path} or [name=path]
 				}
 				if err := svc.Build.Decode(&b); err != nil {
 					return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
@@ -83,7 +89,20 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				if b.Dockerfile != "" && !remote(ctx) {
 					refs = append(refs, filepath.Join(ctx, b.Dockerfile))
 				}
-				for _, a := range b.Additional {
+				var additional []string
+				switch b.Additional.Kind {
+				case yaml.MappingNode:
+					for i := 1; i < len(b.Additional.Content); i += 2 {
+						additional = append(additional, b.Additional.Content[i].Value)
+					}
+				case yaml.SequenceNode:
+					for _, n := range b.Additional.Content {
+						if _, path, ok := strings.Cut(n.Value, "="); ok {
+							additional = append(additional, path)
+						}
+					}
+				}
+				for _, a := range additional {
 					if !strings.Contains(a, ":") || remote(a) { // name:tag and docker-image:// are images, not code here
 						refs = append(refs, a)
 					}

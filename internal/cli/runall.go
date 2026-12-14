@@ -96,12 +96,12 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 		}
 		if p.perCheckout {
 			// holt holds it for as long as it runs the process.
-			release, err := checkoutLock(p.dir, p.process, inst.Name, os.Getpid())
+			lock, err := checkoutLock(p.dir, p.process, inst.Name, os.Getpid())
 			if err != nil {
 				stopAll(cmds, syscall.SIGTERM)
 				return err
 			}
-			defer release()
+			defer lock.Close()
 		}
 		cmd := exec.Command("sh", "-c", "exec "+p.line)
 		cmd.Dir, cmd.Env = p.dir, envgen.Environ(append(p.vars, sv...))

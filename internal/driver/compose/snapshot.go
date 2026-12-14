@@ -20,12 +20,17 @@ func volume(inst *registry.Instance, service string) string { return Project(ins
 
 // snapVolume is outside the holt-<instance> namespace, so no instance name
 // can collide with it; a named setup's is its own, as its projects are.
+// Neither a setup nor a snapshot name holds "_", so no two collide.
 func snapVolume(name, service string) string {
 	if s := registry.Setup(); s != "" {
 		return "holtsnap_" + s + "_" + name + "_" + service
 	}
-	return "holtsnap-" + name + "_" + service
+	return legacySnapVolume(name, service)
 }
+
+// legacySnapVolume is where every setup kept its snapshots before named
+// setups had their own: restore still reads one taken then.
+func legacySnapVolume(name, service string) string { return "holtsnap-" + name + "_" + service }
 
 // Snapshot stops inst's containers, copies each service volume into a
 // snapshot volume, and brings the containers back if they were running.
@@ -110,7 +115,11 @@ func restore(ctx context.Context, inst *registry.Instance, r *driver.Restore) er
 		return err
 	}
 	for _, svc := range r.Services {
-		if err := copyVolume(ctx, snapVolume(r.Name, svc), volume(inst, svc)); err != nil {
+		from := snapVolume(r.Name, svc)
+		if old := legacySnapVolume(r.Name, svc); from != old && exec.CommandContext(ctx, "docker", "volume", "inspect", from).Run() != nil && exec.CommandContext(ctx, "docker", "volume", "inspect", old).Run() == nil {
+			from = old
+		}
+		if err := copyVolume(ctx, from, volume(inst, svc)); err != nil {
 			return err
 		}
 	}

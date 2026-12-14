@@ -144,6 +144,7 @@ func Files() ([]string, error) {
 // usable reports whether a source's files may be read: a remote one only
 // when its clone holds the commit holt ws pull fetched, unedited. Any other
 // is skipped with a warning: a repo must not fail for a source it never uses.
+// One it is a member of in is refused by For (brokenFor).
 func usable(src config.Source) bool {
 	if !src.Remote() {
 		return true
@@ -153,6 +154,39 @@ func usable(src config.Source) bool {
 		return false
 	}
 	return true
+}
+
+// brokenFor is the error of a remote source that is fetched but not usable
+// (edited, say) and names the repo at commonDir as a member: that repo must
+// not come up without its workspace. Its files are only read, never run.
+func brokenFor(commonDir string) error {
+	c, err := config.Load()
+	if err != nil {
+		return err
+	}
+	for _, src := range c.Sources() {
+		if !src.Remote() {
+			continue
+		}
+		_, _, ferr := src.Fetched()
+		if ferr == nil || errors.Is(ferr, config.ErrNotFetched) {
+			continue
+		}
+		files, _ := filepath.Glob(filepath.Join(expand(src.Dir(), ""), "*.yml"))
+		for _, f := range files {
+			if filepath.Base(f) == "repos.yml" {
+				continue
+			}
+			ws, err := parse(f)
+			if err != nil {
+				continue // edited past reading: nothing says this repo is in it
+			}
+			if len(membersFor(ws, commonDir)) > 0 {
+				return fmt.Errorf("workspace %s, which this repo is in: %w", ws.Name, ferr)
+			}
+		}
+	}
+	return nil
 }
 
 // All reads every workspace file, by name.
@@ -176,16 +210,7 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Load reads and checks one workspace file. Unknown keys are rejected.
 func Load(file string) (*Workspace, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	var ws *Workspace
-	if isScenario(data) {
-		ws, err = loadScenario(file, data)
-	} else {
-		ws, err = loadWorkspace(file, data)
-	}
+	ws, err := parse(file)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +224,18 @@ func Load(file string) (*Workspace, error) {
 		}
 	}
 	return ws, nil
+}
+
+// parse reads one workspace file without checking the source it is in.
+func parse(file string) (*Workspace, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if isScenario(data) {
+		return loadScenario(file, data)
+	}
+	return loadWorkspace(file, data)
 }
 
 // remoteOf is the remote source a file or folder is in, nil for a local one.
@@ -300,10 +337,8 @@ func trust(ws *Workspace) ([]string, error) {
 				continue // in the folder's tree already
 			}
 			rel, obj, err := object(p)
-			if err != nil {
-				return nil, fmt.Errorf("compose_files %s builds from %w", f, err)
-			}
-			if obj == "" {
+			// Not committed at HEAD (gitignored, generated): named by path, as one outside the clone.
+			if err != nil || obj == "" {
 				extra = append(extra, fmt.Sprintf("compose %s builds from %s", name, p))
 			} else {
 				extra = append(extra, fmt.Sprintf("compose %s builds from %s at %.12s", name, rel, obj))
@@ -494,14 +529,14 @@ func For(commonDir, name string) (*Workspace, []string, error) {
 		if name != "" && ws.Name != name {
 			continue
 		}
-		for _, mname := range slices.Sorted(maps.Keys(ws.Members)) {
-			id, err := gitwt.Identify(ws.Members[mname].Path)
-			if err == nil && id.CommonDir == commonDir {
-				if members[ws] == nil {
-					found = append(found, ws)
-				}
-				members[ws] = append(members[ws], mname)
-			}
+		if m := membersFor(ws, commonDir); len(m) > 0 {
+			found = append(found, ws)
+			members[ws] = m
+		}
+	}
+	if len(found) == 0 {
+		if err := brokenFor(commonDir); err != nil {
+			return nil, nil, err
 		}
 	}
 	switch {
@@ -517,6 +552,17 @@ func For(commonDir, name string) (*Workspace, []string, error) {
 		names = append(names, ws.Name+" ("+strings.Join(members[ws], ", ")+")")
 	}
 	return nil, nil, fmt.Errorf("this repo is in several workspaces: %s; name one with workspace: <name> in holt.local.yml, or start an instance already made with holt up --instance <instance>", strings.Join(names, ", "))
+}
+
+// membersFor names ws's members whose repo is the one at commonDir.
+func membersFor(ws *Workspace, commonDir string) []string {
+	var out []string
+	for _, mname := range slices.Sorted(maps.Keys(ws.Members)) {
+		if id, err := gitwt.Identify(ws.Members[mname].Path); err == nil && id.CommonDir == commonDir {
+			out = append(out, mname)
+		}
+	}
+	return out
 }
 
 // Checkout is where a member runs in the variant on branch: a worktree of its

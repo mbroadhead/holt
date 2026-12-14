@@ -89,17 +89,21 @@ func RemoveWorktree(dir, path string, force bool) error {
 	return gitLoud(dir, args...)
 }
 
-// Unremovable says why git worktree remove would refuse the worktree even
-// with --force, checked before anything else is deleted: it is locked, or
-// has submodules checked out. Empty when it would not.
-func Unremovable(wt Worktree) string {
+// Unremovable says why git worktree remove would refuse the worktree,
+// checked before anything else is deleted: it is locked (single --force
+// refuses that too), or, without force, has submodules checked out. Empty
+// when it would not.
+func Unremovable(wt Worktree, force bool) string {
 	if wt.Locked {
 		return "it is locked: git worktree unlock " + wt.Path + " first"
+	}
+	if force {
+		return ""
 	}
 	out, _ := git(wt.Path, "submodule", "status")
 	for _, line := range strings.Split(out, "\n") {
 		if line != "" && !strings.HasPrefix(line, "-") { // - is a submodule not checked out
-			return "it has submodules checked out, which git worktree remove refuses: deinit them first (git -C " + wt.Path + " submodule deinit --all)"
+			return "it has submodules checked out, which git worktree remove refuses without --force: deinit them first (git -C " + wt.Path + " submodule deinit --all), or pass --force"
 		}
 	}
 	return ""

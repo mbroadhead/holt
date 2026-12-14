@@ -123,7 +123,7 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 	}
 	project := gitwt.Slug(m.Project)
 	if project == "" {
-		project = id.DefaultProject()
+		project = defaultProject(id)
 	}
 	ws, members, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
 	if err != nil {
@@ -919,10 +919,20 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	if err := o.ensureServers(ctx, &inst); err != nil {
 		return nil, nil, err
 	}
-	if inst.State == "adopted" {
+	if inst.State == "adopted" && !inst.Claimed {
 		if err := o.checkPrefixFree(ctx, &inst); err != nil {
 			return nil, nil, err
 		}
+		// Checked once: a retry after a failed first up finds its own databases.
+		if err := registry.Update(func(r *registry.Registry) error {
+			if cur := r.Instances[inst.Name]; cur != nil {
+				cur.Claimed = true
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+		inst.Claimed = true
 	}
 	if plan.Network != nil {
 		for _, w := range inst.Wires {
@@ -1576,6 +1586,29 @@ func warn(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "holt: warning: "+format+"\n", args...)
 }
 
+// defaultProject is id's DefaultProject, unless the repo's instances were
+// made under its LegacyProject: those keep their name, so their volumes and
+// databases stay theirs.
+func defaultProject(id gitwt.Identity) string {
+	p, old := id.DefaultProject(), id.LegacyProject()
+	if p == old {
+		return p
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return p
+	}
+	for _, inst := range reg.Instances {
+		if inst.Project != old || inst.Workspace != "" {
+			continue
+		}
+		if o, err := gitwt.Identify(inst.Root); err == nil && o.CommonDir == id.CommonDir {
+			return old
+		}
+	}
+	return p
+}
+
 func setState(name, state string) error {
 	return registry.Update(func(r *registry.Registry) error {
 		if inst := r.Instances[name]; inst != nil {
@@ -1612,7 +1645,7 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 		}
 		project := gitwt.Slug(m.Project)
 		if project == "" {
-			project = id.DefaultProject()
+			project = defaultProject(id)
 		}
 		if path, err = cfg.WorktreePath(main, project, gitwt.Slug(branch), gitwt.Origin(main)); err != nil {
 			return "", nil, err
@@ -1664,7 +1697,7 @@ func WorktreeFind(dir, name string) (gitwt.Worktree, error) {
 // up again once the worktree is gone. Local changes stop it before
 // anything is deleted, unless force. It returns the instances it kept.
 func (o Orchestrator) WorktreeRm(ctx context.Context, dir string, wt gitwt.Worktree, force bool) ([]string, error) {
-	if why := gitwt.Unremovable(wt); why != "" {
+	if why := gitwt.Unremovable(wt, force); why != "" {
 		return nil, fmt.Errorf("%s cannot be removed, so nothing was: %s", wt.Path, why)
 	}
 	if !force {

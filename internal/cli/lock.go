@@ -11,9 +11,10 @@ import (
 
 // checkoutLock claims a scope: checkout process for one checkout: whatever
 // instance asks, one copy runs. The claim is a lock on the pid file, which
-// the process holding it keeps across exec and the kernel drops when it
-// exits: a stale file is no claim, and two claimants can never both win.
-func checkoutLock(checkout, process, instance string, pid int) (release func(), err error) {
+// the kernel drops when its holder exits: a stale file is no claim, and two
+// claimants can never both win. The file is close-on-exec, so no child
+// inherits the claim; keepOnExec hands it to the process holt run execs.
+func checkoutLock(checkout, process, instance string, pid int) (*os.File, error) {
 	dir := filepath.Join(checkout, ".holt", "run")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -43,16 +44,20 @@ func checkoutLock(checkout, process, instance string, pid int) (release func(), 
 		}
 		return nil, fmt.Errorf("%s runs once per checkout, and %s runs it in %s", process, holder, checkout)
 	}
-	// Kept open across exec, so holt run's process holds the claim itself.
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_SETFD, 0); errno != 0 {
-		f.Close()
-		return nil, errno
-	}
 	f.Truncate(0)
 	fmt.Fprintf(f, "%d %s\n", pid, instance)
 	// The file stays: removing it would let a second claimant lock a new one
 	// while a third still holds the old.
-	return func() { f.Close() }, nil
+	return f, nil
+}
+
+// keepOnExec clears close-on-exec on the lock, right before syscall.Exec,
+// so the exec'd process holds the claim itself.
+func keepOnExec(f *os.File) error {
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_SETFD, 0); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func exists(path string) bool {

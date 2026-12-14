@@ -71,17 +71,22 @@ func RefCheckout(instance, member, repo, ref string) (string, error) {
 	if _, err := os.Stat(repo); err != nil {
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
 	}
+	_, statErr := os.Stat(path)
 	commit, err := gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
 		// Not here yet: a tag or branch only the remote has.
 		if err := gitIn(repo, "fetch", "--quiet", "origin", ref); err != nil {
+			if statErr == nil { // offline, say: the checkout made before still runs
+				warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, err)
+				return path, nil
+			}
 			return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
 		}
 		if commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}"); err != nil {
 			return "", err
 		}
 	}
-	if _, err := os.Stat(path); err == nil {
+	if statErr == nil {
 		// Made before: move it to the ref as it is now, which may have changed.
 		if head, _ := gitOut(path, "rev-parse", "HEAD"); head != commit {
 			if err := gitIn(path, "checkout", "--quiet", "--detach", commit); err != nil {
