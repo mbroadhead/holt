@@ -44,6 +44,9 @@ type Workspace struct {
 	// Unbound lists the credentials uses: needs that this developer has no
 	// binding for, as "<service> <env> <VAR>": holt up refuses until they are.
 	Unbound []string `yaml:"-"`
+	// LooksLike is each uses: credential's looks_like, by env var, which
+	// holds whichever layer ends up supplying the value.
+	LooksLike map[string]string `yaml:"-"`
 
 	// Set for a file from a remote source: the source, its fetched commit,
 	// and what holt approve must see again when a pull changes it.

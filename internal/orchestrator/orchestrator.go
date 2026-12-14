@@ -1345,7 +1345,19 @@ func lazyHook(ctx context.Context, plan Plan, vars []envgen.Var) func(name, dir 
 
 // Resolver resolves the plan's secrets.
 func (p Plan) Resolver() *secrets.Resolver {
-	return &secrets.Resolver{Config: p.Secrets, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir(), Dir: p.ID.Root}
+	cfg := p.Secrets
+	// A uses: credential's looks_like holds even when a member's holt.yml
+	// or holt.local.yml supplies the value instead of the binding.
+	if ws := p.Workspace; ws != nil && len(ws.LooksLike) > 0 {
+		cfg.Values = maps.Clone(cfg.Values)
+		for n, re := range ws.LooksLike {
+			if v, ok := cfg.Values[n]; ok && v.LooksLike == "" {
+				v.LooksLike = re
+				cfg.Values[n] = v
+			}
+		}
+	}
+	return &secrets.Resolver{Config: cfg, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir(), Dir: p.ID.Root}
 }
 
 // SecretVars resolves the plan's secrets as env vars, in name order; purpose

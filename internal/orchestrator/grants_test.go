@@ -182,6 +182,16 @@ func TestUnboundCredentialRefusesUp(t *testing.T) {
 	if err := approve(plan, false); !errors.Is(err, workspace.ErrUnbound) || !strings.Contains(err.Error(), "holt integrations discover") {
 		t.Fatalf("unbound: %v", err)
 	}
+	// A member's holt.local.yml supplying it binds it; the integration's
+	// looks_like still holds for that value.
+	plan.Secrets = secrets.Config{Values: map[string]secrets.Value{"BILLING_API_KEY": {Value: "live_1"}}}
+	plan.Workspace.LooksLike = map[string]string{"BILLING_API_KEY": "^test_"}
+	if err := approve(plan, false); errors.Is(err, workspace.ErrUnbound) {
+		t.Fatalf("supplied by a member, still unbound: %v", err)
+	}
+	if _, err := plan.Resolver().Env(context.Background()); err == nil || !strings.Contains(err.Error(), "does not look like") {
+		t.Fatalf("a live key passed the integration's looks_like: %v", err)
+	}
 }
 
 // Where a secret's copy is written, a backend's settings, and a team file's
@@ -206,5 +216,20 @@ func TestSecretGrantsCoverKeepBackendsAndRecipients(t *testing.T) {
 		if slices.Equal(Grants(Plan{Group: "shop", Secrets: c}), before) {
 			t.Errorf("changing the %s asked nothing", what)
 		}
+	}
+}
+
+// holt secret pull reaches sources only once a person approved them: a
+// command: source is shell from holt.yml.
+func TestPlanApproveGatesSecretSources(t *testing.T) {
+	main, _ := setup(t)
+	Confirm = nil // an agent's shell: nobody to ask
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("secrets:\n  values:\n    X: { from: \"command:touch pwned\", keep: age }\n"), 0o644)
+	plan, err := Resolve(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Approve(); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("unapproved command source: %v", err)
 	}
 }
