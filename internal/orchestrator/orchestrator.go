@@ -252,8 +252,8 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 					name, cur.Name, cur.Members[name].Checkout, name, id.Root, cur.Name)
 			}
 		}
-		// The ref's worktree only when the member runs from it: one bound elsewhere gets none.
-		if mem.Ref != "" && !entry[name] && b.Checkout == def {
+		// The ref's worktree only when the member runs from it: one bound elsewhere, or pinned, gets none.
+		if mem.Ref != "" && !entry[name] && b.Checkout == def && !b.Pinned {
 			if _, err := RefCheckout(plan.Instance, name, mem.Path, mem.Ref, up); err != nil {
 				return Plan{}, err
 			}
@@ -896,20 +896,23 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		return nil, nil, err
 	}
 	// Before any hook: a database before_up makes is this instance's, not another's.
-	if inst.State == "adopted" && !inst.Claimed {
-		if err := o.checkPrefixFree(ctx, &inst); err != nil {
+	// Each server once, also one the config adds later: a retry after a failed
+	// first up finds its own databases there.
+	if fresh := unchecked(&inst); len(fresh) > 0 {
+		if err := o.checkPrefixFree(ctx, &inst, fresh); err != nil {
 			return nil, nil, err
 		}
-		// Checked once: a retry after a failed first up finds its own databases.
 		if err := registry.Update(func(r *registry.Registry) error {
 			if cur := r.Instances[inst.Name]; cur != nil {
-				cur.Claimed = true
+				cur.Checked = append(cur.Checked, fresh...)
+				slices.Sort(cur.Checked)
+				cur.Checked = slices.Compact(cur.Checked)
 			}
 			return nil
 		}); err != nil {
 			return nil, nil, err
 		}
-		inst.Claimed = true
+		inst.Checked = append(inst.Checked, fresh...)
 	}
 	if err := runEach(runs, "before_up"); err != nil {
 		return nil, nil, err
@@ -1463,7 +1466,12 @@ func revoke(ctx context.Context, inst *registry.Instance) error {
 		return nil
 	}
 	if !ownPlan(plan, inst) {
-		warn("minted secrets of %s, if any, were not revoked: %s is on another branch now, whose config may not say how", inst.Name, inst.Root)
+		why := "whose config may not say how"
+		// shortcut: no proof of a rename without a reflog; record the branch's ref identity at up if this bites.
+		if log, err := gitOut(inst.Root, "reflog", "show", "--format=%gs", "--end-of-options", "refs/heads/"+plan.ID.Branch); plan.ID.Branch != "" && inst.Branch != "" && err == nil && log == "" {
+			why = fmt.Sprintf("and git keeps no reflog of %s (core.logAllRefUpdates, or a rename run in a bare repo), so holt cannot tell a rename of %s from a switch: if it was renamed, its minted credentials are still live; revoke them by hand", plan.ID.Branch, inst.Branch)
+		}
+		warn("minted secrets of %s, if any, were not revoked: %s is on another branch now, %s", inst.Name, inst.Root, why)
 		return nil
 	}
 	plan.Instance = inst.Name // minted under it, whatever the branch is called now
@@ -1910,6 +1918,10 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 	id, err := gitwt.Identify(abs)
 	if err != nil {
 		return nil, err
+	}
+	// A worktree holt keeps at a ref: up would move it back to the ref, and no destroy would remove it.
+	if wts, err := filepath.EvalSymlinks(filepath.Join(registry.StateDir(), "worktrees")); err == nil && strings.HasPrefix(id.Root, wts+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s is a worktree holt keeps at a scenario ref; bind a checkout of your own (git worktree add)", id.Root)
 	}
 	was, err := gitwt.Identify(old.Checkout)
 	if err == nil && was.CommonDir != id.CommonDir {

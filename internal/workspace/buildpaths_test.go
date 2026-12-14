@@ -27,7 +27,7 @@ func TestBuildPathsShortForms(t *testing.T) {
     extends: {service: web, file: other.yml}
 `), 0o644)
 	os.WriteFile(filepath.Join(dir, "other.yml"), []byte("services:\n  web:\n    build: ../other\n"), 0o644)
-	paths, dynamic, err := buildPaths(f)
+	paths, dynamic, err := buildPaths(f, filepath.Dir(f))
 	if err != nil || dynamic {
 		t.Fatal(err, dynamic)
 	}
@@ -53,7 +53,7 @@ func TestBuildPathsBindMounts(t *testing.T) {
       - {type: bind, source: ../lib, target: /lib}
       - {type: volume, source: other, target: /other}
 `), 0o644)
-	paths, dynamic, err := buildPaths(f)
+	paths, dynamic, err := buildPaths(f, filepath.Dir(f))
 	if err != nil || dynamic {
 		t.Fatal(err, dynamic)
 	}
@@ -80,7 +80,7 @@ volumes:
     driver_opts: {type: none, o: bind, device: ../tools}
   pgdata:
 `), 0o644)
-	paths, dynamic, err := buildPaths(f)
+	paths, dynamic, err := buildPaths(f, filepath.Dir(f))
 	if err != nil || dynamic {
 		t.Fatal(err, dynamic)
 	}
@@ -104,8 +104,52 @@ func TestBuildPathsBindMountVariables(t *testing.T) {
 	} {
 		f := filepath.Join(t.TempDir(), "compose.yml")
 		os.WriteFile(f, []byte(vol+"\n"), 0o644)
-		if _, dynamic, err := buildPaths(f); err != nil || !dynamic {
+		if _, dynamic, err := buildPaths(f, filepath.Dir(f)); err != nil || !dynamic {
 			t.Errorf("%s: dynamic %v, err %v", vol, dynamic, err)
 		}
+	}
+}
+
+// Paths resolve as compose resolves them (checked with docker compose config):
+// a later -f file's from the first file's folder, extends' file from the
+// referring base and its own paths from its folder, an include list from its
+// first file's folder, and an include's project_directory.
+func TestBuildPathsComposeBases(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	a := filepath.Join(root, "a")
+	for _, d := range []string{"overrides", "sub", "inc", "inc2"} {
+		os.MkdirAll(filepath.Join(a, d), 0o755)
+	}
+	write := func(rel, body string) { os.WriteFile(filepath.Join(a, rel), []byte(body), 0o644) }
+	write("compose.yml", "services: {one: {build: ./one}}\n")
+	write("overrides/dev.yml", `services:
+  two: {build: ../worker}
+  three: {extends: {file: sub/base.yml, service: base}}
+include:
+  - path: [inc/i.yml, inc2/j.yml]
+  - path: inc/k.yml
+    project_directory: ../b
+`)
+	write("sub/base.yml", "services: {base: {build: ./ctx}}\n")
+	write("inc/i.yml", "services: {five: {build: ./c5}}\n")
+	write("inc2/j.yml", "services: {six: {build: ./c6}}\n")
+	write("inc/k.yml", "services: {seven: {build: ./c7}}\n")
+	paths, dynamic, err := buildPaths(filepath.Join(a, "overrides/dev.yml"), a)
+	if err != nil || dynamic {
+		t.Fatal(err, dynamic)
+	}
+	for _, want := range []string{filepath.Join(root, "worker"), filepath.Join(a, "sub", "ctx"), filepath.Join(a, "inc", "c6"), filepath.Join(root, "b", "c7")} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("missing %s in %v", want, paths)
+		}
+	}
+	for _, wrong := range []string{filepath.Join(a, "worker"), filepath.Join(a, "inc2", "c6"), filepath.Join(a, "inc", "c7")} {
+		if slices.Contains(paths, wrong) {
+			t.Errorf("%s is not where compose builds from: %v", wrong, paths)
+		}
+	}
+	write("overrides/dev.yml", "include: [{path: inc/i.yml, project_directory: \"${PD}\"}]\n")
+	if _, dynamic, err := buildPaths(filepath.Join(a, "overrides/dev.yml"), a); err != nil || !dynamic {
+		t.Errorf("project_directory from a variable: dynamic %v, err %v", dynamic, err)
 	}
 }

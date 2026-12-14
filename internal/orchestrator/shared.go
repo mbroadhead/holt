@@ -144,19 +144,31 @@ func (o Orchestrator) owned(ctx context.Context, srv *registry.Server, inst *reg
 	return out, nil
 }
 
-// checkPrefixFree refuses a new instance whose database prefix already
-// names databases on its shared servers: they are another instance's, such
-// as main's myapp_development for a branch named development, and the new
-// instance would take them over, and drop them on destroy.
-func (o Orchestrator) checkPrefixFree(ctx context.Context, inst *registry.Instance) error {
-	if len(inst.Shared) == 0 {
+// unchecked is inst's shared servers its database prefix was never found
+// free on: what matches it there may be another instance's.
+func unchecked(inst *registry.Instance) []string {
+	if inst.Claimed {
 		return nil
 	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+		if !slices.Contains(inst.Checked, name) {
+			out = append(out, name)
+		}
+	}
+	return slices.Compact(out)
+}
+
+// checkPrefixFree refuses an instance whose database prefix already names
+// databases on servers, shared servers it has made none on yet: they are
+// another instance's, such as main's myapp_development for a branch named
+// development, and the instance would take them over, and drop them on destroy.
+func (o Orchestrator) checkPrefixFree(ctx context.Context, inst *registry.Instance, servers []string) error {
 	reg, err := registry.Read()
 	if err != nil {
 		return err
 	}
-	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+	for _, name := range servers {
 		dbs, err := o.owned(ctx, reg.Servers[name], inst)
 		if err != nil {
 			return err
@@ -306,8 +318,7 @@ func (o Orchestrator) dropTemplates(ctx context.Context, srv *registry.Server, n
 
 // dropShared drops inst's databases on every shared server it uses.
 func (o Orchestrator) dropShared(ctx context.Context, inst *registry.Instance) error {
-	// Prefix never checked: what matches it may be another's (checkPrefixFree).
-	if len(inst.Shared) == 0 || (inst.State == "adopted" && !inst.Claimed) {
+	if len(inst.Shared) == 0 {
 		return nil
 	}
 	if err := o.ensureServers(ctx, inst); err != nil {
@@ -321,7 +332,11 @@ func (o Orchestrator) dropShared(ctx context.Context, inst *registry.Instance) e
 	if err != nil {
 		return err
 	}
+	skip := unchecked(inst)
 	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+		if slices.Contains(skip, name) {
+			continue // prefix never checked here: what matches it may be another's (checkPrefixFree)
+		}
 		srv := reg.Servers[name]
 		dbs, err := o.owned(ctx, srv, inst)
 		if err != nil {

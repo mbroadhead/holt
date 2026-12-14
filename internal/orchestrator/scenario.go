@@ -67,8 +67,9 @@ func refPath(instance, member string) string {
 
 // RefCheckout is the worktree holt keeps for a member bound to a git ref,
 // under its state dir, made from the member's repo on first use. update
-// (holt up) moves one made before to the ref as it is now, fetching it if
-// only the remote has it; otherwise one made before is left as it is.
+// (holt up) moves one made before to the ref as origin has it now, else as
+// the repo has it when origin is out of reach; otherwise one made before is
+// left as it is.
 func RefCheckout(instance, member, repo, ref string, update bool) (string, error) {
 	path := refPath(instance, member)
 	if err := gitwt.CheckRef(ref); err != nil {
@@ -81,19 +82,30 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	if statErr == nil && !update {
 		return path, nil
 	}
-	commit, err := gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err != nil {
+	// holt up takes the ref as origin has it now: the repo's own branch may be behind.
+	var fetchErr error
+	if update {
+		fetchErr = gitIn(repo, "fetch", "--quiet", "origin", ref)
+	}
+	var commit string
+	var err error
+	if update && fetchErr == nil {
+		commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}")
+	} else if commit, err = gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil && !update {
 		// Not here yet: a tag or branch only the remote has.
-		if err := gitIn(repo, "fetch", "--quiet", "origin", ref); err != nil {
-			if statErr == nil { // offline, say: the checkout made before still runs
-				warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, err)
-				return path, nil
-			}
-			return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
+		if fetchErr = gitIn(repo, "fetch", "--quiet", "origin", ref); fetchErr == nil {
+			commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}")
 		}
-		if commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}"); err != nil {
+	}
+	if err != nil {
+		if fetchErr == nil {
 			return "", err
 		}
+		if statErr == nil { // offline, say: the checkout made before still runs
+			warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
+			return path, nil
+		}
+		return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
 	}
 	if statErr == nil {
 		// Made before: move it to the ref as it is now, which may have changed.
