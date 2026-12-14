@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
@@ -216,17 +218,44 @@ func approve(plan Plan, snapshot bool) error {
 	return approveGrants(plan, snapshot, false)
 }
 
-// approveGrants is approve without the unbound check. widenOnly keeps every
-// grant approved before and writes nothing when none is pending: holt up's
-// check of a plan read from ref worktrees not yet moved, which may lack
-// grants the moved ones still need.
-func approveGrants(plan Plan, snapshot, widenOnly bool) error {
-	pend, record, a, err := pending(plan, snapshot)
-	if err != nil || widenOnly && len(pend) == 0 {
+// approveTrust is holt up's check, before it moves any ref worktree, of the
+// remote workspace file's own trust lines, a component's ref among them: a
+// changed ref is approved before its code is checked out. Only those lines:
+// they read no worktree, so a stale one can neither fail the check nor ask
+// for grants only its old holt.yml has.
+func approveTrust(dir, scenario string) error {
+	id, err := gitwt.Identify(dir)
+	if err != nil {
 		return err
 	}
-	if widenOnly && a != nil {
-		record = slices.Compact(slices.Sorted(slices.Values(append(record, a.Grants...))))
+	m, err := manifest.Load(id.Root)
+	if err != nil {
+		return err
+	}
+	ws, _, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
+	if err != nil || ws == nil || len(ws.Trust) == 0 {
+		return err
+	}
+	return approveGrants(Plan{Group: ws.Name, Workspace: ws}, false, true)
+}
+
+// approveGrants is approve without the unbound check. widenOnly asks only for
+// the workspace's trust lines and keeps every grant approved before: the
+// plan is approveTrust's, which holds nothing else of the workspace's.
+func approveGrants(plan Plan, snapshot, widenOnly bool) error {
+	pend, record, a, err := pending(plan, snapshot)
+	if err != nil {
+		return err
+	}
+	if widenOnly {
+		pend = slices.DeleteFunc(pend, func(g string) bool { return !slices.Contains(plan.Workspace.Trust, g) })
+		if len(pend) == 0 {
+			return nil
+		}
+		record = pend
+		if a != nil {
+			record = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a.Grants), pend...))))
+		}
 	}
 	var commit, moved string
 	if ws := plan.Workspace; ws != nil && ws.Source != nil {
