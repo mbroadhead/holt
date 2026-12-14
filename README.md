@@ -402,6 +402,128 @@ steps:
   - run: holt push ghcr.io/${{ github.repository }}:${{ github.sha }}
 ```
 
+### Scenarios
+
+A scenario is a workspace built from parts that each repo describes for itself.
+In a workspace file, you name whole repos and write their env by hand. In a
+scenario, each repo's `holt.yml` says what it can run (components), what it
+serves (`provides:`) and what it takes in (`needs:`). The scenario file only
+chooses components and wires one's needs to another's outputs.
+
+| | Workspace | Scenario |
+|---|---|---|
+| Runs | `members:`, whole repos, by `path:` or `repo:` | `components:`, by `from: <repo>[/<component>]` |
+| Connects them with | templated `env:` (`{{ .Members.api.URL }}`) | `wire:` from `needs:` to `provides:` |
+| Code per part | its checkout | its checkout, or a `ref:` or `image:` |
+| Compose service names | shared by the instance | `<component>--<service>`, private to the component |
+| Compose files | its own `compose_files:` may hold them | only in each component's `holt.yml` |
+| Network | `network:` policy | the same, or `sealed`, `open`, `capture` |
+
+Use a workspace when one team repo owns the setup and the app repos carry no holt
+or Docker files. Use a scenario when each repo should describe itself and other
+setups should reuse it.
+
+Each repo declares its components in its `holt.yml`. Without `components:`, a
+file is one component named after the repo:
+
+```yaml
+# ~/src/platform/holt.yml: two components
+components:
+  api:
+    processes: { web: "bin/api --port $PORT" }   # offers http: its web process
+  files:
+    compose: [files/compose.yml]                 # relative to the repo
+    provides:
+      http: { service: www, port: 80 }           # a compose service's container port
+```
+
+```yaml
+# ~/src/shop/holt.yml: one component, shop
+compose_files: [compose.yml]
+needs:
+  API_URL: { kind: http }
+  FILES_URL: { kind: http }
+  METRICS_ADDR: { kind: tcp, optional: true }
+```
+
+A scenario file sits beside a `repos.yml` that names those repos. Its
+`scenario:` must match the file's name:
+
+```yaml
+# ~/src/team-config/holt/market.yml
+scenario: market
+components:
+  api:   { from: platform/api }
+  files: { from: platform/files }
+  shop:  { from: shop }
+wire:
+  shop.API_URL: api.http           # <component>.<NEED>: <component>.<output>
+  shop.FILES_URL: files.http
+network: sealed
+```
+
+```yaml
+# ~/src/team-config/holt/repos.yml
+platform: { url: git@github.com:example/platform.git }   # checked out at ~/src/platform
+shop:     { url: git@github.com:example/shop.git, path: ~/work/shop }
+```
+
+holt reads scenario files from the same places as workspace files: the
+`workspaces` folder of holt's config, and the folders or `{ git, ref }` sources
+listed under `workspace_dirs` or `scenarios` in `config.yml`. `repos:` in
+`config.yml` overrides where this machine checks a repo out, and `holt ws check`
+gives the clone command for a missing one. `holt up` in a checkout of any
+component's repo brings up the scenario, and binds and names the instance as it
+does for a workspace.
+
+**Provides.** Each `provides:` entry is an output, named by its key. It points
+at a compose service's container port (`service:` and `port:`) or at a host
+process (`process:`). A host process serves an output other than `web` on the
+port in `PORT_<OUTPUT>`. An output's kind defaults to its name, and `kind:`
+overrides it. A component that declares no outputs offers `http`: its `web`
+process, or its compose app.
+
+**Needs and wires.** A need is an env var the component reads. Its value is the
+provider's address: `<kind>://<host>:<port>`, or `<host>:<port>` for kind `tcp`.
+Host processes get a `127.0.0.1` port. Containers get the provider's service name,
+or, when the provider is a host process, `host.docker.internal` (a relay
+container when sealed). `holt up` refuses a need that isn't wired unless it is
+`optional: true`. It also refuses a wire whose output kind isn't the need's
+`kind:`, and a need wired twice. When a component declares `needs:`, a wire must
+name one of them.
+
+**Bindings.** A component runs from a checkout of its repo, as a workspace
+member does: the one `holt up` ran in, else a worktree on the same branch, else
+the main checkout. `ref:` runs it from a git ref instead, in a worktree that
+holt keeps under its state dir. `image:` runs a prebuilt image in place of the
+one compose service that builds, and the component's definition is still read
+from its main checkout. A component has one or the other.
+
+```yaml
+components:
+  api:   { from: platform/api, ref: v2.3.0 }
+  files: { from: platform/files, image: ghcr.io/example/files:1.4 }
+```
+
+**Isolation.** Each component's compose services are named
+`<component>--<service>`, so two components can each have a `db`. Inside a
+component, they still reach each other by their own names. With a `network:`
+set, a container reaches its own component's containers, the scenario's catalog
+`services:`, and the components it is wired to, and nothing else. The wires are
+its links, so a scenario takes no `network.links`. `sealed` denies egress for
+every container. `open` allows all of it, and `capture` records what apps call
+(see Capture below). The full form sets egress per component:
+`network: { default: { egress: deny }, egress: { api: open } }`. Egress is
+enforced for containers. For host processes, it is advisory.
+
+**Data.** `data: { class: production }` marks a scenario that runs on production
+data. holt then refuses `capture` with `forward:`, which would carry that data to
+the real host.
+
+A scenario also takes `services:`, `bootstrap:`, `secrets:` and `uses:`, as a
+workspace does, and the same approval rules apply. From a git source, a change to
+a component's `ref:` or `image:` asks for `holt approve` again.
+
 ### Network policy
 
 A `network:` section turns on policy for the workspace's containers. Each
