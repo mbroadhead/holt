@@ -22,7 +22,7 @@ func secretCmd() *cobra.Command {
 		Use:   "secret",
 		Short: "Secrets: where each comes from, the local copies holt keeps, and team age files",
 		Long: "secrets: in the workspace file or holt.yml names a source for each secret and, optionally,\n" +
-			"an age store that keeps a copy. Values reach holt exec, holt run, hooks and bootstrap\n" +
+			"an age store that keeps a copy. Values reach holt exec, holt start, hooks and bootstrap\n" +
 			"steps, never .holt/env.",
 	}
 	// approved: a command that reads a source or writes to recipients holt.yml

@@ -62,7 +62,7 @@ type Seed struct {
 	From     string `yaml:"from"` // instance to clone; default the main checkout's
 }
 
-// Process is a command holt run starts, such as web. It is written as the
+// Process is a command holt start starts, such as web. It is written as the
 // command alone, or with scope: checkout for one copy per checkout however
 // many instances use it (an asset watcher building into the shared tree).
 type Process struct {

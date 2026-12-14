@@ -9,7 +9,7 @@ from the main checkout into a worktree, runs `bin/rails db:prepare` on the first
 leaves `DATABASE_URL` out so the test suite never reaches the development
 database. Other presets, each detected from one file:
 
-| Preset | Detected by | Services | `holt run` |
+| Preset | Detected by | Services | `holt start` |
 | --- | --- | --- | --- |
 | `rails` | `Gemfile` names rails | postgres, redis | `bin/rails server -b 127.0.0.1 -p $PORT` |
 | `django` | `manage.py` names django | postgres | `python manage.py runserver 127.0.0.1:$PORT`; `migrate` on the first up |
@@ -37,7 +37,7 @@ hooks:                  # replaces the preset's list per hook; $HOLT_BIN calls h
 link_files: [.env.local]  # added to the preset's; symlinked from the main checkout
 env:                    # over the preset's env; templated like it
   PERL5LIB: local/lib/perl5
-processes:              # replaces the preset's per process; holt run [name]
+processes:              # replaces the preset's per process; holt start [name]
   web: { cmd: morbo -l http://127.0.0.1:$PORT script/reports }
 seed: { strategy: clone }  # new worktrees copy the main checkout's postgres databases
 YML
@@ -45,7 +45,7 @@ holt up          # adopt, allocate ports, start, wait for health, write .holt/en
 holt status      # this instance
 holt ls          # every instance on the machine
 holt env         # --format sh|dotenv|json
-holt run         # the preset's web process on $PORT
+holt start       # the preset's web process on $PORT
 holt open        # http://myapp.localhost, or http://feat-x.myapp.localhost in a worktree
 holt exec -- sh -c 'bin/rails server -p $PORT'
 holt logs [-f] [service...]   # this instance's container logs
@@ -74,7 +74,7 @@ holt dataset encrypt <file> --key <secret>  # encrypt a dump once, to a key holt
 `top`, `du` and `gc` cover every instance on the machine; `--workspace <name>`
 (a workspace, or a project outside one) or `--instance <name>` narrows them,
 and `--json` prints JSON. An instance is idle when no `holt up`, `down`, `exec`
-or `run` has touched it for that long and no process `holt exec` or `holt run`
+or `start` has touched it for that long and no process `holt exec` or `holt start`
 started there is still running. `gc` never destroys a main checkout's instance.
 Set the threshold in `~/.config/holt/config.yml`:
 
@@ -231,8 +231,8 @@ idempotent. Only host members get `.holt/env`.
 ```sh
 holt up --label demo        # a second instance of this branch: shop-demo, web.demo.shop.localhost
 holt up --instance shop-demo  # bring a recorded instance up from anywhere
-holt run --all              # every host member's web process at once, output prefixed by member
-holt up --run               # holt up, then holt run --all
+holt start --all            # every host member's web process at once, output prefixed by member
+holt up --start             # holt up, then holt start --all
 holt bind web=<path>        # run a member from another checkout of its repo
 ```
 
@@ -321,7 +321,8 @@ Scenario files keep compose files in their components' `holt.yml`.
 `holt push <image>` builds the one `compose_files` service that has `build:`,
 puts `holt.yml` and its compose files in the image as a label, and pushes it
 with your `docker login`. `holt run <image>` pulls it and brings an instance
-up from the image alone, in any folder: no clone, no build.
+up from the image alone, in any folder: no clone, no build. `run` is for
+images, as `docker run` is; `holt start` runs a checkout's own processes.
 
 ```sh
 holt push ghcr.io/acme/api:1.4    # in the api checkout, or in CI on merge
@@ -581,7 +582,7 @@ request (`{"op":"get"|"latest","ref":…,"backend":{…}}`) with
 A secret resolves from, in order: a literal in `holt.local.yml`; the kept copy,
 if younger than `max_age` or still the source's latest version; the source,
 whose value is then kept with its provenance; a stale copy, with a warning,
-when the source is unreachable. Values reach `holt exec`, `holt run`, hooks and
+when the source is unreachable. Values reach `holt exec`, `holt start`, hooks and
 bootstrap steps, resolved only when one runs, and never `.holt/env`.
 
 ```sh
@@ -685,7 +686,7 @@ bootstrap:
 What a config grants (container egress, links between containers, and each
 secret's source; no `network:` section counts as `egress * open`) is approved
 per workspace or project. Narrowing passes silently; widening makes `holt up`,
-`exec`, `run` and hooks refuse until a person runs `holt approve` in a terminal,
+`exec`, `start` and hooks refuse until a person runs `holt approve` in a terminal,
 or answers holt's prompt in one. Agents and CI have no terminal. This guards
 against unreviewed widening, not a determined process: an agent runs as the
 same user and can fake a terminal (`script`) or edit the approval file.
@@ -748,7 +749,7 @@ under a network policy, or its `intercept` in the network for a mock. A
 credential nobody bound refuses `holt up` with the command to run, and a new
 binding is a new secret source, so `holt approve` asks. `holt capture report`
 names the integration each host belongs to, and which hosts none has. Discovery finds only what a convention makes findable: agree a tag or
-label such as `holt:<service>-<env>`. Credentials reach `exec`, `run` and
+label such as `holt:<service>-<env>`. Credentials reach `exec`, `start` and
 hooks; container members do not get secrets yet.
 
 ## Tests

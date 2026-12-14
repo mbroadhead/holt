@@ -73,8 +73,8 @@ func Root() *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 
-	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up and run)")
-	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and run: another member of this workspace instance")
+	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up, run and start)")
+	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec and start: another member of this workspace instance")
 	var setup string
 	root.PersistentFlags().StringVar(&setup, "setup", "", "use this named setup (as HOLT_SETUP does): its own state, config, Docker names, and no router")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
@@ -85,7 +85,7 @@ func Root() *cobra.Command {
 	}
 
 	var from, label string
-	var upRun, upCapture bool
+	var upStart, upCapture bool
 	up := &cobra.Command{
 		Use:   "up",
 		Short: "Start this checkout's services and write .holt/env",
@@ -104,7 +104,7 @@ func Root() *cobra.Command {
 			if url, err := webURL(cmd.Context(), seenFrom(inst, cwd())); err == nil {
 				fmt.Println(url)
 			}
-			if upRun {
+			if upStart {
 				return runAll(cmd.Context(), inst, "web")
 			}
 			return nil
@@ -112,7 +112,7 @@ func Root() *cobra.Command {
 	}
 	up.Flags().StringVar(&from, "from", "", "a new instance's data from the workspace's snapshot of this name")
 	up.Flags().StringVar(&label, "label", "", "a workspace instance of this label (<workspace>-<label>) instead of the branch's")
-	up.Flags().BoolVar(&upRun, "run", false, "then run every host member's web process, as holt run --all")
+	up.Flags().BoolVar(&upStart, "start", false, "then start every host member's web process, as holt start --all")
 	up.Flags().BoolVar(&upCapture, "capture", false, "capture this run: log every outbound lookup and connection, refuse them; see holt capture")
 	root.AddCommand(up)
 
@@ -345,40 +345,46 @@ func Root() *cobra.Command {
 		},
 	})
 
-	var runEvery bool
 	var runPull string
 	run := &cobra.Command{
-		Use:   "run [process | image]",
-		Short: "Run a preset process (default web) with this checkout's env, or a server someone pushed, from its image",
-		Long: "With a process name, or none, runs that process of this checkout.\n" +
-			"With an image name (it has a /, as ghcr.io/acme/api:1.4), pulls the image with your docker login,\n" +
-			"reads the recipe holt push put inside, and brings up an instance of it from any folder: its containers\n" +
-			"and the services its holt.yml asks for. Nothing of the recipe runs on the host. As docker run does, it\n" +
-			"pulls only an image this machine lacks: --pull always fetches a tag that moved. A run of another tag\n" +
-			"updates the same instance; holt down, logs and destroy take it by --instance.",
-		Args: cobra.MaximumNArgs(1),
+		Use:   "run <image>",
+		Short: "Run a server someone pushed, from its image, as docker run does",
+		Long: "Pulls the image with your docker login when this machine lacks it, reads the recipe holt push\n" +
+			"put inside, and brings up an instance of it from any folder: its containers and the services its\n" +
+			"holt.yml asks for. Nothing of the recipe runs on the host. --pull always fetches a tag that moved.\n" +
+			"A run of another tag updates the same instance; holt down, logs and destroy take it by --instance.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && strings.Contains(args[0], "/") {
-				dir, err := pullRecipe(cmd.Context(), args[0], runPull)
-				if err != nil {
-					return err
-				}
-				inst, _, err := o.UpWith(cmd.Context(), dir, orchestrator.UpOptions{})
-				if err != nil {
-					return err
-				}
-				fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
-				if url, err := webURL(cmd.Context(), inst); err == nil {
-					fmt.Println(url)
-				}
-				fmt.Printf("stop it with holt down --instance %s\n", inst.Name)
-				return nil
+			dir, err := pullRecipe(cmd.Context(), args[0], runPull)
+			if err != nil {
+				return err
 			}
+			inst, _, err := o.UpWith(cmd.Context(), dir, orchestrator.UpOptions{})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
+			if url, err := webURL(cmd.Context(), inst); err == nil {
+				fmt.Println(url)
+			}
+			fmt.Printf("stop it with holt down --instance %s\n", inst.Name)
+			return nil
+		},
+	}
+	run.Flags().StringVar(&runPull, "pull", "missing", "as docker run --pull: missing, always or never")
+	root.AddCommand(run)
+
+	var startEvery bool
+	start := &cobra.Command{
+		Use:   "start [process]",
+		Short: "Start a preset or holt.yml process (default web) with this checkout's env, in the foreground",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			name := "web"
 			if len(args) == 1 {
 				name = args[0]
 			}
-			if runEvery {
+			if startEvery {
 				inst, err := orchestrator.Find(target())
 				if err != nil {
 					return err
@@ -389,7 +395,7 @@ func Root() *cobra.Command {
 				return runAll(cmd.Context(), inst, name)
 			}
 			if instanceFlag != "" {
-				return fmt.Errorf("run works on the current checkout; cd into it instead of --instance")
+				return fmt.Errorf("start works on the current checkout; cd into it instead of --instance")
 			}
 			t := target() // before any chdir, so it names this checkout's instance
 			inst, vars, err := orchestrator.Env(t)
@@ -425,7 +431,7 @@ func Root() *cobra.Command {
 			if err := orchestrator.Attach(inst.Name, seen.Self(), os.Getpid(), p.Cmd); err != nil {
 				return err
 			}
-			sv, err := orchestrator.SecretEnv(cmd.Context(), orchestrator.Target{Instance: inst.Name, Member: member}, "run "+name)
+			sv, err := orchestrator.SecretEnv(cmd.Context(), orchestrator.Target{Instance: inst.Name, Member: member}, "start "+name)
 			if err != nil {
 				return err
 			}
@@ -438,9 +444,8 @@ func Root() *cobra.Command {
 			return syscall.Exec(sh, argv, env)
 		},
 	}
-	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the instance at once, output prefixed; with no process, run every process of every member")
-	run.Flags().StringVar(&runPull, "pull", "missing", "with an image, as docker run --pull: missing, always or never")
-	root.AddCommand(run)
+	start.Flags().BoolVar(&startEvery, "all", false, "start it in every host member of the instance at once, output prefixed; with no process, start every process of every member")
+	root.AddCommand(start)
 	root.AddCommand(pushCmd())
 
 	root.AddCommand(&cobra.Command{
