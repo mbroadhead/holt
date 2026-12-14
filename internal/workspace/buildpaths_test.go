@@ -287,3 +287,20 @@ func TestBuildPathsMemberIncludeWithoutProjectDir(t *testing.T) {
 		t.Fatalf("dynamic %v, err %v", dynamic, err)
 	}
 }
+
+// An additional context with a default holds a ':' as name:tag does, but is a
+// path compose interpolates: dynamic, not taken for an image.
+func TestBuildPathsInterpolatedAdditionalContext(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	f := filepath.Join(dir, "compose.yml")
+	os.WriteFile(f, []byte(`services:
+  web:
+    build:
+      context: .
+      additional_contexts: {lib: "${LIB:-../lib}"}
+`), 0o644)
+	_, dynamic, err := buildPaths(f, dir, "", nil)
+	if err != nil || !dynamic {
+		t.Fatal(err, dynamic)
+	}
+}

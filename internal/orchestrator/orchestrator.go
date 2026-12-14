@@ -125,7 +125,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	}
 	project := gitwt.Slug(m.Project)
 	if project == "" {
-		project = defaultProject(id)
+		if project, err = defaultProject(id); err != nil {
+			return Plan{}, err
+		}
 	}
 	ws, members, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
 	if err != nil {
@@ -1649,18 +1651,20 @@ func ownPlan(plan Plan, inst *registry.Instance) bool {
 
 // defaultProject is id's DefaultProject, unless the repo's instances were
 // made under its LegacyProject: those keep their name, so their volumes and
-// databases stay theirs.
-func defaultProject(id gitwt.Identity) string {
+// databases stay theirs. A bare repo or submodule's name, its own folder's,
+// is refused when another repo of that name has instances or data under it,
+// which it would otherwise share.
+func defaultProject(id gitwt.Identity) (string, error) {
 	p, old := id.DefaultProject(), id.LegacyProject()
 	if p == old {
-		return p
+		return p, nil
 	}
 	reg, err := registry.Read()
 	if err != nil {
-		return p
+		return p, nil
 	}
 	if reg.Legacy[id.CommonDir] != "" {
-		return reg.Legacy[id.CommonDir]
+		return reg.Legacy[id.CommonDir], nil
 	}
 	for _, inst := range reg.Instances {
 		if inst.Project != old || inst.Workspace != "" {
@@ -1674,11 +1678,24 @@ func defaultProject(id gitwt.Identity) string {
 				r.Legacy[id.CommonDir] = old
 				return nil
 			})
-			return old
+			return old, nil
+		}
+	}
+	for _, inst := range reg.Instances {
+		if inst.Project != p || inst.Workspace != "" {
+			continue
+		}
+		if o, err := gitwt.Identify(inst.Root); err == nil && o.CommonDir != id.CommonDir {
+			return "", fmt.Errorf("project %s is already that of %s, another repo of the same name: set project: in holt.local.yml", p, inst.Root)
+		}
+	}
+	for dir, name := range reg.Legacy {
+		if _, err := os.Stat(dir); err == nil && name == p && dir != id.CommonDir {
+			return "", fmt.Errorf("project %s is already that of the repo at %s, another repo: set project: in holt.local.yml", p, dir)
 		}
 	}
 	legacyData(reg, p, old)
-	return p
+	return p, nil
 }
 
 // legacyData warns, until the repo has an instance under its new name, of
@@ -1742,7 +1759,9 @@ func (o Orchestrator) WorktreeNew(ctx context.Context, dir, branch, path, base s
 		}
 		project := gitwt.Slug(m.Project)
 		if project == "" {
-			project = defaultProject(id)
+			if project, err = defaultProject(id); err != nil {
+				return "", nil, err
+			}
 		}
 		if path, err = cfg.WorktreePath(main, project, gitwt.Slug(branch), gitwt.Origin(main)); err != nil {
 			return "", nil, err

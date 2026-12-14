@@ -65,7 +65,11 @@ func Migrate(dir, dest string, ok func(from, to string) bool) (to string, warnin
 		return "", nil, err
 	}
 	if m.Project == "" {
-		was, will := defaultProject(id), gitwt.Identity{CommonDir: filepath.Join(to, ".git")}.DefaultProject()
+		was, err := defaultProject(id)
+		if err != nil {
+			return "", nil, err
+		}
+		will := gitwt.Identity{CommonDir: filepath.Join(to, ".git")}.DefaultProject()
 		var orphans []string
 		for name, inst := range r.Instances {
 			if inst.Project == was && inst.Workspace == "" {

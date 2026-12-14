@@ -249,7 +249,8 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 					}
 				}
 				for _, a := range additional {
-					if !strings.Contains(a, ":") || remote(a) { // name:tag and docker-image:// are images, not code here
+					// name:tag and docker-image:// are images, not code here; ${X:-../lib} is a path, interpolated
+					if strings.Contains(a, "$") || !strings.Contains(a, ":") || remote(a) {
 						refs = append(refs, a)
 					}
 				}

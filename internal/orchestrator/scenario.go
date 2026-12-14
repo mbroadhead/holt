@@ -133,6 +133,11 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 				warn("member %s: %s has commits no branch holds, so it stays where it is, not at %s: put them on a branch (git -C %s branch <name>) for holt up to move it", member, path, ref, path)
 				return path, nil
 			}
+			// Checkout would refuse local changes, failing every up, or carry them onto another commit.
+			if dirty, err := gitwt.Dirty(path); err != nil || dirty != "" {
+				warn("member %s: %s has local changes, so it stays where it is, not at %s: commit or discard them for holt up to move it", member, path, ref)
+				return path, nil
+			}
 			if err := gitIn(path, "checkout", "--quiet", "--detach", commit); err != nil {
 				return "", fmt.Errorf("member %s: moving to %s: %w", member, ref, err)
 			}

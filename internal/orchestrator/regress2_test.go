@@ -93,14 +93,14 @@ func TestDefaultProjectKeepsLegacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := defaultProject(id); p != "repo" {
+	if p, _ := defaultProject(id); p != "repo" {
 		t.Fatalf("new instance: %q", p)
 	}
 	registry.Update(func(r *registry.Registry) error {
 		r.Instances["myapp"] = &registry.Instance{Name: "myapp", Project: "myapp", Root: wt}
 		return nil
 	})
-	if p := defaultProject(id); p != "myapp" {
+	if p, _ := defaultProject(id); p != "myapp" {
 		t.Fatalf("existing instance under the old name: %q", p)
 	}
 	// Kept after its last instance goes, for its snapshots and approvals.
@@ -108,7 +108,7 @@ func TestDefaultProjectKeepsLegacy(t *testing.T) {
 		delete(r.Instances, "myapp")
 		return nil
 	})
-	if p := defaultProject(id); p != "myapp" {
+	if p, _ := defaultProject(id); p != "myapp" {
 		t.Fatalf("after the last instance: %q", p)
 	}
 }
@@ -559,5 +559,72 @@ func TestUnsavedSeesUntrackedWithShowUntrackedNo(t *testing.T) {
 	os.WriteFile(filepath.Join(path, "new.txt"), []byte("x"), 0o644)
 	if why := unsaved(path); why == "" {
 		t.Error("an untracked file counts as nothing unsaved under status.showUntrackedFiles=no")
+	}
+}
+
+// A ref worktree with local changes stays where it is: checkout would refuse
+// them, failing every up, or carry them onto origin's new commit.
+func TestRefCheckoutKeepsLocalChanges(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(origin, "app.txt"), []byte("1"), 0o644)
+	git(t, origin, "add", ".")
+	git(t, origin, "commit", "-q", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := headOf(t, path)
+	os.WriteFile(filepath.Join(path, "app.txt"), []byte("mine"), 0o644)
+	os.WriteFile(filepath.Join(origin, "app.txt"), []byte("2"), 0o644)
+	git(t, origin, "commit", "-q", "-am", "upstream")
+	if _, err := RefCheckout("shop", "web", repo, "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, path); got != was {
+		t.Errorf("ref worktree with local changes moved to %.8s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(path, "app.txt")); string(b) != "mine" {
+		t.Errorf("local change lost: %q", b)
+	}
+}
+
+// Two bare repos of one name, in different folders, would share a project,
+// and with it snapshots, approvals and database prefixes: the second is refused.
+func TestDefaultProjectRefusesAnotherRepoOfTheSameName(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	src := filepath.Join(base, "src")
+	os.MkdirAll(src, 0o755)
+	git(t, src, "init", "-q", "-b", "main")
+	git(t, src, "commit", "-q", "--allow-empty", "-m", "init")
+	var ids []gitwt.Identity
+	for _, dir := range []string{"work", "oss"} {
+		bare := filepath.Join(base, dir, "api.git")
+		git(t, base, "clone", "-q", "--bare", src, bare)
+		wt := filepath.Join(base, dir, "main")
+		git(t, bare, "worktree", "add", "-q", wt, "main")
+		id, err := gitwt.Identify(wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if p, err := defaultProject(ids[0]); p != "api" || err != nil {
+		t.Fatalf("first repo: %q %v", p, err)
+	}
+	registry.Update(func(r *registry.Registry) error {
+		r.Instances["api"] = &registry.Instance{Name: "api", Project: "api", Root: ids[0].Root}
+		return nil
+	})
+	if p, err := defaultProject(ids[0]); p != "api" || err != nil {
+		t.Fatalf("first repo, with its instance: %q %v", p, err)
+	}
+	if _, err := defaultProject(ids[1]); err == nil || !strings.Contains(err.Error(), "set project:") {
+		t.Fatalf("second repo of the same name: %v", err)
 	}
 }
