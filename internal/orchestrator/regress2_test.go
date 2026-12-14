@@ -505,3 +505,34 @@ func TestUnsavedSkipsIgnoredDirectories(t *testing.T) {
 		t.Error("an ignored .env.local counts as nothing unsaved")
 	}
 }
+
+// An ignored file in an untracked directory, which plain --ignored reports as
+// the directory alone, and a whole ignored data directory are the user's work.
+func TestUnsavedKeepsIgnoredFilesInDirectories(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "repo")
+	os.MkdirAll(repo, 0o755)
+	git(t, repo, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("*.sqlite3\npgdata/\ndist/\n"), 0o644)
+	git(t, repo, "add", ".gitignore")
+	git(t, repo, "commit", "-q", "-m", "init")
+	path, err := RefCheckout("shop", "web", repo, "main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(path, "web", "dist"), 0o755)
+	os.WriteFile(filepath.Join(path, "web", "dist", "app.js"), nil, 0o644)
+	if why := unsaved(path); why != "" {
+		t.Fatalf("build output in web/dist counts as unsaved: %s", why)
+	}
+	for _, f := range []string{"db/dev.sqlite3", "pgdata/base/1"} {
+		p := filepath.Join(path, f)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+		if why := unsaved(path); why == "" {
+			t.Errorf("%s counts as nothing unsaved", f)
+		}
+		os.RemoveAll(filepath.Join(path, strings.Split(f, "/")[0]))
+	}
+}
