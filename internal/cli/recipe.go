@@ -72,15 +72,24 @@ func pushCmd() *cobra.Command {
 	}
 }
 
-// pullRecipe pulls image and unpacks the recipe in its label; dir is the
-// folder holt up then runs it from.
-func pullRecipe(ctx context.Context, image string) (dir string, err error) {
+// pullRecipe unpacks the recipe in image's label; dir is the folder holt up
+// then runs it from. pull is docker run's --pull: missing pulls only an image
+// this machine lacks, always pulls first, never refuses to.
+func pullRecipe(ctx context.Context, image, pull string) (dir string, err error) {
 	if dir, err = recipe.Dir(image); err != nil {
 		return "", err
 	}
-	if err := docker(ctx, "pull", image); err != nil {
-		host, _, _ := strings.Cut(image, "/")
-		return "", fmt.Errorf("%w; a private image needs docker login %s first, and read access to it", err, host)
+	have := exec.CommandContext(ctx, "docker", "image", "inspect", image).Run() == nil
+	switch {
+	case pull != "missing" && pull != "always" && pull != "never":
+		return "", fmt.Errorf("--pull %q: use missing, always or never", pull)
+	case pull == "never" && !have:
+		return "", fmt.Errorf("%s is not on this machine, and --pull never", image)
+	case pull == "always" || pull == "missing" && !have:
+		if err := docker(ctx, "pull", image); err != nil {
+			host, _, _ := strings.Cut(image, "/")
+			return "", fmt.Errorf("%w; a private image needs docker login %s first, and read access to it", err, host)
+		}
 	}
 	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", `{{index .Config.Labels "`+recipe.Label+`"}}`, image).Output()
 	if err != nil {

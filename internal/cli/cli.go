@@ -346,18 +346,20 @@ func Root() *cobra.Command {
 	})
 
 	var runEvery bool
+	var runPull string
 	run := &cobra.Command{
 		Use:   "run [process | image]",
 		Short: "Run a preset process (default web) with this checkout's env, or a server someone pushed, from its image",
 		Long: "With a process name, or none, runs that process of this checkout.\n" +
 			"With an image name (it has a /, as ghcr.io/acme/api:1.4), pulls the image with your docker login,\n" +
 			"reads the recipe holt push put inside, and brings up an instance of it from any folder: its containers\n" +
-			"and the services its holt.yml asks for. Nothing of the recipe runs on the host. A later run of a newer\n" +
-			"tag updates the same instance; holt down, logs and destroy take it by --instance.",
+			"and the services its holt.yml asks for. Nothing of the recipe runs on the host. As docker run does, it\n" +
+			"pulls only an image this machine lacks: --pull always fetches a tag that moved. A run of another tag\n" +
+			"updates the same instance; holt down, logs and destroy take it by --instance.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 && strings.Contains(args[0], "/") {
-				dir, err := pullRecipe(cmd.Context(), args[0])
+				dir, err := pullRecipe(cmd.Context(), args[0], runPull)
 				if err != nil {
 					return err
 				}
@@ -437,6 +439,7 @@ func Root() *cobra.Command {
 		},
 	}
 	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the instance at once, output prefixed; with no process, run every process of every member")
+	run.Flags().StringVar(&runPull, "pull", "missing", "with an image, as docker run --pull: missing, always or never")
 	root.AddCommand(run)
 	root.AddCommand(pushCmd())
 
