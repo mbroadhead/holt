@@ -48,6 +48,18 @@ func Render(inst *registry.Instance, spec driver.Spec) ([]byte, error) {
 
 // render is Render with the compose files' services, as load read them.
 func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) ([]byte, error) {
+	doc, err := buildDoc(inst, spec, imported)
+	if err != nil {
+		return nil, err
+	}
+	if err := applySecrets(doc, spec.Secrets, nil, ""); err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(doc)
+}
+
+// buildDoc is the compose doc before holt's secrets join it.
+func buildDoc(inst *registry.Instance, spec driver.Spec, imported map[string]any) (map[string]any, error) {
 	svcs, apps := spec.Services, spec.Apps
 	labels := map[string]string{
 		"dev.holt.project":  inst.Project,
@@ -162,7 +174,7 @@ func render(inst *registry.Instance, spec driver.Spec, imported map[string]any) 
 			return nil, err
 		}
 	}
-	return yaml.Marshal(doc)
+	return doc, nil
 }
 
 func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) error {
@@ -179,11 +191,31 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 			return err
 		}
 	}
-	data, err := render(inst, spec, imported)
+	doc, err := buildDoc(inst, spec, imported)
 	if err != nil {
 		return err
 	}
 	if err = os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
+		return err
+	}
+	var wrap map[string][]string
+	var bin string
+	if slices.ContainsFunc(slices.Collect(maps.Values(spec.Secrets)), func(d driver.Delivery) bool { return d.Env }) {
+		// The images, which secrets_env needs, come from this file: built or pulled.
+		data, err := yaml.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(file(inst), data, 0o644); err != nil {
+			return err
+		}
+		wrap, bin = envWraps(ctx, inst, doc, spec.Secrets)
+	}
+	if err := applySecrets(doc, spec.Secrets, wrap, bin); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(doc)
+	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(file(inst), data, 0o644); err != nil {

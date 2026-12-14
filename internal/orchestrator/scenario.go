@@ -342,6 +342,7 @@ func (p *Plan) importScoped() error {
 		}
 		for _, n := range names {
 			p.Imported = append(p.Imported, name+"--"+n)
+			p.deliverTo(name+"--"+n, cs.Secrets, cs.SecretsEnv)
 		}
 		for _, v := range vols {
 			p.Volumes = append(p.Volumes, name+"--"+v)

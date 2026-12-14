@@ -35,6 +35,21 @@ type Spec struct {
 	// A scenario's components, each with its own compose files, whose
 	// services and volumes are named <component>--<name>.
 	Components []Component
+	// Secrets is what holt hands each container, by its name in the
+	// instance: a workspace member's app, or <component>--<service>.
+	Secrets map[string]Delivery
+}
+
+// SecretDir is where a container finds the secrets holt delivers to it.
+const SecretDir = "/run/holt/secrets"
+
+// Delivery is the secrets of one container: each a file holt wrote on the
+// host, mounted read-only at SecretDir/<NAME> and named in <NAME>_FILE.
+type Delivery struct {
+	Files map[string]string // secret name -> host file
+	// Env also sets each as an env var, through holt __env-exec as the
+	// container's entrypoint, for apps that read env vars only.
+	Env bool
 }
 
 // Component is one scenario component's compose files.

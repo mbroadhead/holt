@@ -644,7 +644,7 @@ A secret resolves from, in order: a literal in `holt.local.yml`; the kept copy,
 if younger than `max_age` or still the source's latest version; the source,
 whose value is then kept with its provenance; a stale copy, with a warning,
 when the source is unreachable. Values reach `holt exec`, `holt start`, hooks and
-bootstrap steps, resolved only when one runs, and never `.holt/env`.
+bootstrap steps, resolved only when one runs, and never `.holt/env`; containers get them as files.
 
 ```sh
 holt secret keygen                           # your age key (~/.config/holt/age.txt), or the one you have
@@ -658,7 +658,44 @@ holt secret rekey team                       # after recipients change; rotate w
 holt finds your age key as mise does: `$HOLT_AGE_KEY`, `~/.config/holt/age.txt`,
 `$MISE_AGE_KEY`, `~/.config/mise/age.txt`, then `~/.ssh/id_ed25519` (without
 a passphrase). A plugin key, such as `age-plugin-se`'s, works; with access
-control it prompts once per holt command. Container members do not get secrets yet.
+control it prompts once per holt command.
+
+### Secrets in containers
+
+A container of a workspace member's `compose:` app, or of a scenario
+component's compose files, gets the secrets of its own repo's `holt.yml` and
+`holt.local.yml` and of the workspace or scenario file, never another
+member's. Each is a read-only file at `/run/holt/secrets/<NAME>`, named in
+`<NAME>_FILE` (the convention images such as postgres's read). A
+`<NAME>_FILE` the compose file sets itself wins. holt resolves them on
+`holt up`, each logged with the containers it goes to, and writes them under
+the instance's state dir (`instances/<instance>/secrets`, mode 0700, the files
+0644 so a container user of any uid can read its own); `compose.yml` names
+only the path, so a value is in neither it nor `docker inspect`. `holt down`
+and `holt destroy` delete the files. Each secret delivered to each container
+is a grant, `secret NAME to <container>`, so a new container that would read
+one makes `holt up` ask for `holt approve`. A minted secret is minted on that
+`holt up`, and still revoked on `holt destroy`. Catalog services and
+`compose_files` services get no secrets.
+
+```yaml
+# holt.yml of a scenario component, or of a member with compose:
+secrets_env: true   # also as env vars, for an app that reads env only
+```
+
+With `secrets_env`, holt runs its own binary, mounted read-only at
+`/run/holt/holt`, as the container's entrypoint: `holt __env-exec` sets each
+file as an env var of its name, over one the container already has, and
+execs the entrypoint and command the container would have run, from the
+compose file or else the image (`holt up` builds or pulls it first to read
+them). The values are in that process's env, not in the container's config.
+A value changed since the container started reaches its file at once, its
+env at the next start. This needs holt's binary to run in the container: a
+statically linked Linux build (releases are; build your own with
+`CGO_ENABLED=0`) on a Linux host, and an image of the same architecture. On
+macOS, or for an image of another platform, `holt up` prints an error for
+that container and runs it with the files only. `secrets_env` where holt runs
+no such container, as in a checkout outside a workspace, is refused.
 
 ### Datasets
 
@@ -744,8 +781,9 @@ bootstrap:
 
 ### Approval and the audit log
 
-What a config grants (container egress, links between containers, and each
-secret's source; no `network:` section counts as `egress * open`) is approved
+What a config grants (container egress, links between containers, each
+secret's source and each container a secret goes to; no `network:` section
+counts as `egress * open`) is approved
 per workspace or project. Narrowing passes silently; widening makes `holt up`,
 `exec`, `start` and hooks refuse until a person runs `holt approve` in a terminal,
 or answers holt's prompt in one. Agents and CI have no terminal. This guards
@@ -754,7 +792,7 @@ same user and can fake a terminal (`script`) or edit the approval file.
 
 Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
 (rolls over past 10 MB): time, instance, secret, source, how it was served,
-what asked (`exec <cmd>`, `run <process>`, a hook or step) and the pid; never
+what asked (`exec <cmd>`, `run <process>`, a hook or step, `container <names>`) and the pid; never
 the value. `holt secret log [-n N] [--json]` shows the latest.
 
 Two more sources: `command:<shell>` takes a command's output, such as a vendor
@@ -811,7 +849,7 @@ credential nobody bound refuses `holt up` with the command to run, and a new
 binding is a new secret source, so `holt approve` asks. `holt capture report`
 names the integration each host belongs to, and which hosts none has. Discovery finds only what a convention makes findable: agree a tag or
 label such as `holt:<service>-<env>`. Credentials reach `exec`, `start` and
-hooks; container members do not get secrets yet.
+hooks, and containers as files (see Secrets in containers).
 
 ## Tests
 

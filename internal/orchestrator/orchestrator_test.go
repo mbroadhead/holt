@@ -26,6 +26,7 @@ type fakeDriver struct {
 	files     [][]string        // the last Up's compose file sets
 	env       map[string]string // and what they interpolate
 	comps     []driver.Component
+	secrets   map[string]driver.Delivery
 }
 
 func (*fakeDriver) LogsCommand(inst *registry.Instance, services []string, follow bool) ([]string, error) {
@@ -50,7 +51,7 @@ func (f *fakeDriver) CloneDatabases(_ context.Context, from, to *registry.Instan
 func (*fakeDriver) Name() string { return "fake" }
 func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, spec driver.Spec) error {
 	svcs, apps := spec.Services, spec.Apps
-	f.network, f.files, f.env, f.comps = spec.Network, spec.Files, spec.Env, spec.Components
+	f.network, f.files, f.env, f.comps, f.secrets = spec.Network, spec.Files, spec.Env, spec.Components, spec.Secrets
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {

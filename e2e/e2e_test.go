@@ -46,6 +46,8 @@ func setup(m *testing.M) (int, error) {
 	bin = filepath.Join(dir, "holt")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/holt")
 	build.Dir = ".."
+	// Static, as releases are, so secrets_env can run it inside containers.
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("go build: %v\n%s", err, out)
 	}
