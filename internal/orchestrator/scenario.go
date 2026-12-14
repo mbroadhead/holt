@@ -66,6 +66,12 @@ func refPath(instance, member string) string {
 	return filepath.Join(registry.StateDir(), "worktrees", instance, member)
 }
 
+// keptMark, while it exists, says the worktree at refPath(instance, member)
+// holds work holt bind left there: no longer holt's to move or remove.
+func keptMark(instance, member string) string {
+	return filepath.Join(registry.StateDir(), "kept", instance, member)
+}
+
 // RefCheckout is the worktree holt keeps for a member bound to a git ref,
 // under its state dir, made from the member's repo on first use. update
 // (holt up) moves one made before to the ref as it is now: the repo's own,
@@ -80,6 +86,12 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
 	}
 	_, statErr := os.Stat(path)
+	if _, err := os.Stat(keptMark(instance, member)); err == nil {
+		if statErr == nil {
+			return "", fmt.Errorf("member %s: %s holds work left there when holt bind moved the member away, so holt will not use it: git worktree remove --force %s once done with it", member, path, path)
+		}
+		os.Remove(keptMark(instance, member)) // removed by the user: the path is holt's again
+	}
 	if statErr == nil && !update {
 		return path, nil
 	}
@@ -223,6 +235,10 @@ func dropOwned(inst *registry.Instance) {
 	for _, name := range slices.Sorted(maps.Keys(inst.Members)) {
 		m := inst.Members[name]
 		if !m.Owned {
+			continue
+		}
+		if _, err := os.Stat(keptMark(inst.Name, name)); err == nil {
+			warn("%s holds work left there by holt bind; leaving it", m.Checkout)
 			continue
 		}
 		// Only ever a worktree holt made under its state dir, never the user's.

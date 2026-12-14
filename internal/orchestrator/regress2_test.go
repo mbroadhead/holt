@@ -321,8 +321,9 @@ func TestRefCheckoutOfflineFollowsLocalBack(t *testing.T) {
 	}
 }
 
-// Binding away from a ref leaves holt's ref worktree in place when work was
-// done in it: local changes, or commits on its detached HEAD.
+// Binding away from a ref leaves holt's ref worktree, with work in it, where
+// it is, even one git would not move (locked, or with submodules), and a later
+// destroy and up of the instance neither removes nor reuses it.
 func TestBindAwayFromARefKeepsWorkInIt(t *testing.T) {
 	platform, shopDir, _ := refMarket(t)
 	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
@@ -333,25 +334,54 @@ func TestBindAwayFromARefKeepsWorkInIt(t *testing.T) {
 	}
 	ref := refPath("market", "api")
 	os.WriteFile(filepath.Join(ref, "debug.txt"), []byte("uncommitted"), 0o644)
+	git(t, platform, "worktree", "lock", ref)
 	mine := platform + "-mine3"
 	git(t, platform, "worktree", "add", "-q", "-b", "mine3", mine)
 	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
 		t.Fatal(err)
 	}
-	// Moved out of the path a later up of market would reuse, and destroy remove.
-	if _, err := os.Stat(ref); err == nil {
-		t.Fatalf("worktree with work left at %s, which holt reuses", ref)
+	if _, err := o.Destroy(ctx, Target{Instance: "market"}); err != nil {
+		t.Fatal(err)
 	}
-	kept, _ := filepath.Glob(filepath.Join(registry.StateDir(), "kept", "market-api-*"))
-	if len(kept) != 1 {
-		t.Fatalf("kept worktrees: %v", kept)
+	if _, _, err := o.Up(ctx, shopDir); err == nil || !strings.Contains(err.Error(), "will not use it") {
+		t.Fatalf("up over a worktree with work holt bind left: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(kept[0], "debug.txt")); err != nil {
-		t.Fatalf("bind deleted uncommitted work: %v", err)
+	if _, err := os.Stat(filepath.Join(ref, "debug.txt")); err != nil {
+		t.Fatalf("uncommitted work lost: %v", err)
 	}
-	git(t, kept[0], "add", ".")
-	git(t, kept[0], "commit", "-qm", "wip")
-	if why := unsaved(kept[0]); why == "" {
+	git(t, ref, "add", ".")
+	git(t, ref, "commit", "-qm", "wip")
+	if why := unsaved(ref); why == "" {
 		t.Fatal("a commit on the detached HEAD counts as nothing unsaved")
+	}
+	// Once the user removes it, the path is holt's again.
+	git(t, platform, "worktree", "remove", "-f", "-f", ref)
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A ref worktree whose repo moved (its .git link dangles) is no reason to
+// refuse binding the member to the repo where it is now.
+func TestBindAwayFromABrokenRefWorktree(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	ref := refPath("market", "api")
+	os.WriteFile(filepath.Join(ref, ".git"), []byte("gitdir: /nonexistent/.git/worktrees/api\n"), 0o644)
+	mine := platform + "-mine4"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine4", mine)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Destroy(ctx, Target{Instance: "market"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ref, ".git")); err != nil {
+		t.Fatalf("files of the broken worktree removed: %v", err)
 	}
 }
