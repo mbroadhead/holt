@@ -487,11 +487,8 @@ func or(s, fallback string) string {
 	return s
 }
 
-// CheckoutVar is the variable compose files read a member's checkout from:
-// HOLT_CHECKOUT_ and the member's name, upper case, dashes as underscores.
-func CheckoutVar(member string) string {
-	return "HOLT_CHECKOUT_" + strings.ToUpper(strings.ReplaceAll(member, "-", "_"))
-}
+// CheckoutVar is the variable compose files read a member's checkout from.
+func CheckoutVar(member string) string { return workspace.CheckoutVar(member) }
 
 var checkoutRef = regexp.MustCompile(`\$\{?(HOLT_CHECKOUT_[A-Za-z0-9_]+)`)
 

@@ -63,7 +63,11 @@ members:
 }
 
 func TestComposeFilesAndMemberWebPort(t *testing.T) {
-	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	state := t.TempDir() // not resolved: on macOS under the /var symlink, as a member path is
+	t.Setenv("HOLT_STATE_DIR", filepath.Join(state, "holt"))
+	clone, other := filepath.Join(config.SourcesDir(), "other", "x"), filepath.Join(state, "holt-dev", "sources", "other", "y")
+	os.MkdirAll(clone, 0o755)
+	os.MkdirAll(other, 0o755)
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	gitInit(t, filepath.Join(dir, "web"))
 	os.MkdirAll(filepath.Join(dir, "env"), 0o755)
@@ -81,12 +85,21 @@ func TestComposeFilesAndMemberWebPort(t *testing.T) {
 	if ws.ComposeFiles[0] != filepath.Join(dir, "env", "compose.yml") || ws.Members["web"].WebPort != "app" {
 		t.Fatalf("%+v", ws)
 	}
-	for body, want := range map[string]string{
+	cases := map[string]string{
 		"members:\n  web: { path: web }\ncompose_files: [env/missing.yml]\n":               "compose_files",
 		"members:\n  web: { path: web, web_port: app, compose: { build: ., port: 80 } }\n": "drop one",
 		// compose reads a member's checkout unapproved, so it must not be a source's clone.
-		"members:\n  web: { path: " + filepath.Join(config.SourcesDir(), "other", "x") + " }\n": "inside holt's clones",
-	} {
+		"members:\n  web: { path: " + clone + " }\n": "holt's clones",
+		"members:\n  web: { path: " + other + " }\n": "holt's clones", // another setup's
+		"members:\n  web: { path: / }\n":             "holt's clones", // holds them
+	}
+	// A case-insensitive file system names the clone in other case too.
+	if upper := strings.ToUpper(clone); upper != clone {
+		if _, err := os.Stat(upper); err == nil {
+			cases["members:\n  web: { path: "+upper+" }\n"] = "holt's clones"
+		}
+	}
+	for body, want := range cases {
 		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", body, err, want)
 		}
