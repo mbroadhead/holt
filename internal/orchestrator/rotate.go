@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/secrets"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // Rotated is one dataset a key rotation encrypted again: the new file, the
@@ -48,6 +50,27 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no dataset in %s has key %s", p.Workspace.File, name)
+	}
+	// Another file's datasets may be encrypted to the same key in the same
+	// store; once the store holds only the new key, nothing opens them.
+	all, err := workspace.All()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var others []string
+	for _, ws := range all {
+		if ws.File == p.Workspace.File {
+			continue
+		}
+		for _, d := range ws.Datasets {
+			if d.Key == name {
+				others = append(others, ws.File)
+				break
+			}
+		}
+	}
+	if len(others) > 0 {
+		return nil, fmt.Errorf("datasets in %s use key %s too, and would be left encrypted to a key no store holds; give them a secret of their own first", strings.Join(others, ", "), name)
 	}
 	r := p.Resolver()
 	r.For = "dataset rotate " + name

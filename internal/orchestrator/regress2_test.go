@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
 )
@@ -53,26 +54,109 @@ func TestRefChangeMovesTheWorktree(t *testing.T) {
 	}
 }
 
-// A changed ref is approved before up moves the worktree: refused, the
-// worktree stays at the ref approved before.
-func TestRefChangeRefusedLeavesTheWorktree(t *testing.T) {
+// remoteRefMarket is refMarket with the workspace files in a remote source;
+// edit rewrites market.yml there, commits and pulls it.
+func remoteRefMarket(t *testing.T) (platform, shopDir string, edit func(old, new string)) {
 	platform, shopDir, ws := refMarket(t)
+	team := filepath.Join(t.TempDir(), "team")
+	files := map[string]string{}
+	for _, f := range []string{"market.yml", "repos.yml"} {
+		data, _ := os.ReadFile(filepath.Join(filepath.Dir(ws), f))
+		files[f] = string(data)
+		os.Remove(filepath.Join(filepath.Dir(ws), f))
+	}
+	repo(t, team, files)
+	os.WriteFile(filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "config.yml"), []byte("workspace_dirs:\n  - git: "+team+"\n"), 0o644)
+	pull := func() {
+		c, _ := config.Load()
+		if _, _, err := c.Sources()[0].Pull(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pull()
+	return platform, shopDir, func(old, new string) {
+		data, _ := os.ReadFile(filepath.Join(team, "market.yml"))
+		os.WriteFile(filepath.Join(team, "market.yml"), []byte(strings.ReplaceAll(string(data), old, new)), 0o644)
+		git(t, team, "commit", "-qam", "edit")
+		pull()
+	}
+}
+
+// A remote source's changed ref is approved before up moves the worktree:
+// refused, the worktree stays at the ref approved before.
+func TestRefChangeRefusedLeavesTheWorktree(t *testing.T) {
+	platform, shopDir, edit := remoteRefMarket(t)
 	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
 	inst, _, err := o.Up(context.Background(), shopDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	v1 := headOf(t, inst.Members["api"].Checkout)
-	src := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(src, []byte("tok"), 0o600)
-	data, _ := os.ReadFile(ws)
-	os.WriteFile(ws, []byte(strings.Replace(string(data), "ref: v1", "ref: v2", 1)+"secrets:\n  values:\n    T: { from: \"file:"+src+"\" }\n"), 0o644)
+	edit("ref: v1", "ref: v2")
 	Confirm = nil
 	if _, _, err := o.Up(context.Background(), shopDir); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("up: %v", err)
 	}
 	if got := headOf(t, inst.Members["api"].Checkout); got != v1 || got == headOf(t, platform) {
 		t.Errorf("refused up moved the worktree to %s", got[:8])
+	}
+}
+
+// A changed ref the stale worktree's holt.yml cannot resolve (a component
+// only the new ref has) is still approved before the worktree moves.
+func TestRefChangeTheStaleWorktreeCannotResolveIsApprovedFirst(t *testing.T) {
+	platform, shopDir, edit := remoteRefMarket(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
+	inst, _, err := o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := headOf(t, inst.Members["api"].Checkout)
+	data, _ := os.ReadFile(filepath.Join(platform, "holt.yml"))
+	os.WriteFile(filepath.Join(platform, "holt.yml"), []byte(strings.Replace(string(data), "  api:\n", "  worker:\n    processes: { web: \"serve --port $PORT\" }\n    provides:\n      http: { process: web }\n  api:\n", 1)), 0o644)
+	git(t, platform, "commit", "-qam", "worker")
+	git(t, platform, "tag", "v3")
+	edit("platform/api, ref: v1", "platform/worker, ref: v3")
+	Confirm = nil
+	if _, _, err := o.Up(context.Background(), shopDir); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("up: %v", err)
+	}
+	if got := headOf(t, inst.Members["api"].Checkout); got != v1 {
+		t.Errorf("refused up moved the worktree to %s", got[:8])
+	}
+}
+
+// Another instance's stale ref worktree asks for no grant only its old
+// holt.yml had: the up it runs needs nothing new once it moves.
+func TestStaleRefWorktreeAsksNothingAnotherUpNarrowed(t *testing.T) {
+	platform, shopDir, edit := remoteRefMarket(t)
+	src := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(src, []byte("tok"), 0o600)
+	data, _ := os.ReadFile(filepath.Join(platform, "holt.yml"))
+	os.WriteFile(filepath.Join(platform, "holt.yml"), []byte("secrets:\n  values:\n    T: { from: \"file:"+src+"\" }\n"+string(data)), 0o644)
+	git(t, platform, "commit", "-qam", "secret")
+	git(t, platform, "tag", "-f", "v1")
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+	feat, _, err := o.UpWith(context.Background(), shopDir, UpOptions{Label: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(platform, "holt.yml"), data, 0o644)
+	git(t, platform, "commit", "-qam", "no secret")
+	git(t, platform, "tag", "v3")
+	edit("ref: v1", "ref: v3")
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+	Confirm = nil
+	if _, _, err := o.UpWith(context.Background(), shopDir, UpOptions{Label: "feat"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, feat.Members["api"].Checkout); got != headOf(t, platform) {
+		t.Errorf("feat's api still runs %s", got[:8])
 	}
 }
 

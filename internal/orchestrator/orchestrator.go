@@ -658,20 +658,10 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		dir, opts.Label, opts.Scenario = inst.Root, inst.Label, inst.Workspace
 	}
-	// A changed ref's grants are checked before up moves its worktree there,
-	// from the plan as the worktrees are now; that plan may not resolve or may
-	// lack grants the moved worktrees need, so it only ever widens the
-	// approval and a failure to resolve it is left to the plan up runs.
-	labeled := opts.Label != "" || opts.Instance != ""
-	if pre, err := resolve(dir, opts.Label, labeled, opts.Scenario, false); err == nil {
-		if pre.Conflict != "" {
-			return nil, nil, errors.New(pre.Conflict)
-		}
-		if err := approveGrants(pre, false, true); err != nil {
-			return nil, nil, err
-		}
+	if err := approveTrust(dir, opts.Scenario); err != nil {
+		return nil, nil, err
 	}
-	plan, err := resolve(dir, opts.Label, labeled, opts.Scenario, true)
+	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, true)
 	if err != nil {
 		return nil, nil, err
 	}

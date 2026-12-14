@@ -57,6 +57,17 @@ datasets:
 	}
 
 	out := t.TempDir()
+	// A scenario whose dataset uses the same key: rotating it here would
+	// leave that file encrypted to a key the store no longer holds.
+	scenario := filepath.Join(wsDir, "staging.yml")
+	os.WriteFile(scenario, []byte(fmt.Sprintf("name: staging\nmembers:\n  web: { path: %s }\ndatasets:\n  db: { url: dump.sql.age, sha256: %s, key: DATA_KEY, run: cat }\n", web, sum)), 0o644)
+	if _, err := plan.RotateKey(context.Background(), "DATA_KEY", out); err == nil || !strings.Contains(err.Error(), "staging.yml") {
+		t.Fatalf("rotated a key another file's datasets use: %v", err)
+	}
+	if key, _ := plan.Resolver().Value(context.Background(), "DATA_KEY"); string(key) != old {
+		t.Fatal("the refused rotation replaced the key")
+	}
+	os.Remove(scenario)
 	done, err := plan.RotateKey(context.Background(), "DATA_KEY", out)
 	if err != nil {
 		t.Fatal(err)
