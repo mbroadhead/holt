@@ -47,7 +47,9 @@ The README also needs these updates:
 "the whole source", and any commit to holt-workspaces would have asked everyone to
 approve `ach` again. holt sets both variables in compose's process environment, which
 a `.env` cannot override. So `buildPaths` now resolves `HOLT_WORKSPACE_DIR` to the
-workspace folder and leaves `HOLT_CHECKOUT_<MEMBER>` paths out, since they hold the
-member's own code. Defaults, `..` and other variables stay dynamic. To keep that safe, a
-member path inside holt's clones of remote sources is refused.
-`ach` now grants only `ach/compose.yml`'s folder by tree.
+workspace folder and names a `HOLT_CHECKOUT_<MEMBER>` path by the member's path, not
+its contents, since it holds the member's own code. Only members of the workspace
+count: holt does not set the variable for any other name, so a `.env` can. Defaults,
+`..` and other variables stay dynamic. To keep that safe, a member path inside or
+holding any setup's clones of remote sources is refused.
+`ach` now grants `ach/compose.yml`'s folder by tree and the `achsite` checkout's path.

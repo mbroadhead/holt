@@ -23,6 +23,7 @@ import (
 	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/manifest"
+	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/secrets"
 )
 
@@ -258,6 +259,44 @@ func remoteOf(path string) *config.Source {
 	return nil
 }
 
+// CheckoutVar is the variable compose files read a member's checkout from:
+// HOLT_CHECKOUT_ and the member's name, upper case, dashes as underscores.
+func CheckoutVar(member string) string {
+	return "HOLT_CHECKOUT_" + strings.ToUpper(strings.ReplaceAll(member, "-", "_"))
+}
+
+// sourcesDirs is where holt clones remote sources: this setup's, and every
+// setup's beside it or in the default state folder.
+func sourcesDirs() []string {
+	home, _ := os.UserHomeDir()
+	dirs := []string{config.SourcesDir()}
+	for _, base := range []string{filepath.Dir(registry.StateDir()), filepath.Join(home, ".local", "state")} {
+		found, _ := filepath.Glob(filepath.Join(base, "holt*", "sources"))
+		dirs = append(dirs, found...)
+	}
+	return dirs
+}
+
+// within reports whether p is dir or inside it as the file system sees it,
+// through symlinks and case-insensitive names. A dir that does not exist
+// holds nothing.
+func within(p, dir string) bool {
+	d, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if s, err := os.Stat(p); err == nil && os.SameFile(s, d) {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
 // relative reports whether p is neither absolute nor ~/....
 func relative(p string) bool {
 	return !filepath.IsAbs(p) && p != "~" && !strings.HasPrefix(p, "~/")
@@ -310,6 +349,10 @@ func trust(ws *Workspace) ([]string, error) {
 		}
 		return rel, strings.TrimSpace(string(out)), nil
 	}
+	members := map[string]string{} // what holt sets each member's HOLT_CHECKOUT_ to
+	for name, m := range ws.Members {
+		members[CheckoutVar(name)] = m.Path
+	}
 	for _, f := range ws.ComposeFiles {
 		fdir := expand(filepath.Dir(f), "")
 		_, obj, err := object(fdir)
@@ -325,7 +368,7 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", name, obj))
 		// Code it builds from outside that folder: a pull changing it asks again too.
 		// The files are one -f set: compose resolves every one's paths from the first's folder.
-		paths, dynamic, err := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""), filepath.Dir(ws.File))
+		paths, dynamic, err := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""), filepath.Dir(ws.File), members)
 		if err != nil {
 			return nil, err
 		}
@@ -432,8 +475,10 @@ func (ws *Workspace) check() error {
 		}
 		m.Path = expand(m.Path, filepath.Dir(ws.File))
 		// A source's compose files read HOLT_CHECKOUT_<MEMBER> paths unapproved, as a member's own code.
-		if rel, err := filepath.Rel(config.SourcesDir(), m.Path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("member %s: path %s is inside holt's clones of remote sources; check the repo out elsewhere", name, m.Path)
+		for _, d := range sourcesDirs() {
+			if within(m.Path, d) || within(d, m.Path) {
+				return fmt.Errorf("member %s: path %s is inside or holds holt's clones of remote sources at %s; check the repo out elsewhere", name, m.Path, d)
+			}
 		}
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
