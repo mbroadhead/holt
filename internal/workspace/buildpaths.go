@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -12,8 +13,9 @@ import (
 // buildPaths is every file and folder a compose file makes docker read code
 // from, beyond its own folder: build contexts, dockerfiles, additional
 // contexts, the host side of bind mounts, and the compose files it includes
-// or extends, followed through those. dynamic reports a path compose would interpolate (${...}), which
-// holt cannot pin to one place. Remote contexts (a git or http URL) are
+// or extends, followed through those. dynamic reports a build or include path
+// compose would interpolate (${...}), which holt cannot pin to one place; a
+// bind mount's variable is put as its default, and one with none is left out. Remote contexts (a git or http URL) are
 // returned as they are written.
 func buildPaths(file string) (paths []string, dynamic bool, err error) {
 	seen := map[string]bool{}
@@ -36,12 +38,20 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				Extends yaml.Node   `yaml:"extends"` // a service of this file, or {service, file}
 				Volumes []yaml.Node `yaml:"volumes"` // src:dst[:mode], or {type, source, target}
 			} `yaml:"services"`
+			Volumes map[string]struct {
+				DriverOpts map[string]string `yaml:"driver_opts"` // {type: none, o: bind, device: path} is a bind mount
+			} `yaml:"volumes"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
 		}
 		dir := filepath.Dir(f)
-		var refs, files []string
+		var refs, files, binds []string
+		for _, v := range doc.Volumes {
+			if o := v.DriverOpts; strings.Contains(o["o"], "bind") && o["device"] != "" {
+				binds = append(binds, withDefaults(o["device"]))
+			}
+		}
 		for _, n := range doc.Include {
 			if n.Kind == yaml.ScalarNode {
 				files = append(files, n.Value)
@@ -72,11 +82,14 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 			}
 			// Bind mounts: code the service runs can live there too. Named volumes are not paths.
 			for _, v := range svc.Volumes {
+				if v.Kind == yaml.AliasNode {
+					v = *v.Alias
+				}
 				switch v.Kind {
 				case yaml.ScalarNode:
-					src, _, ok := strings.Cut(v.Value, ":")
+					src, _, ok := strings.Cut(withDefaults(v.Value), ":")
 					if ok && (strings.HasPrefix(src, ".") || strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.Contains(src, "$")) {
-						refs = append(refs, src)
+						binds = append(binds, src)
 					}
 				case yaml.MappingNode:
 					var m struct {
@@ -87,7 +100,7 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 						return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
 					}
 					if m.Type == "bind" && m.Source != "" {
-						refs = append(refs, m.Source)
+						binds = append(binds, withDefaults(m.Source))
 					}
 				}
 			}
@@ -134,6 +147,13 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				}
 			}
 		}
+		for _, b := range binds {
+			// shortcut: a source set by a variable with no default ($HOME, $PWD) is not pinned,
+			// as it names a place on this machine; pin it if sources start using one into the clone.
+			if !strings.Contains(b, "$") {
+				refs = append(refs, b)
+			}
+		}
 		for _, r := range append(refs, files...) {
 			switch {
 			case strings.Contains(r, "$"):
@@ -152,6 +172,12 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 	}
 	return paths, dynamic, nil
 }
+
+var defaultRE = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}`)
+
+// withDefaults puts each ${VAR:-default} or ${VAR-default} as its default,
+// where compose puts it when VAR is unset.
+func withDefaults(s string) string { return defaultRE.ReplaceAllString(s, "$1") }
 
 func remote(ref string) bool {
 	return strings.Contains(ref, "://") || strings.HasPrefix(ref, "git@") || strings.HasPrefix(ref, "github.com/")

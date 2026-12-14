@@ -67,8 +67,30 @@ func TestCheckoutLockHeldByOrphan(t *testing.T) {
 	}
 }
 
-// The terminal delivers Ctrl-C to the child itself; holt passes on only SIGTERM.
-func TestRunHoldingForwardsOnlyTerm(t *testing.T) {
+// A pid in the claim that a process got after the claim was written (after a
+// reboot, say) is no claim.
+func TestCheckoutLockReusedPid(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := checkoutLock(dir, "web", "a", 999999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordChild(lock, os.Getpid()) // alive, but started after the claim's time below
+	lock.Close()
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(dir, ".holt", "run", "web.pid"), old, old)
+	again, err := checkoutLock(dir, "web", "b", 2)
+	if err != nil {
+		t.Fatalf("a reused pid kept the claim: %v", err)
+	}
+	again.Close()
+}
+
+// A signal sent to holt alone, not by the terminal, reaches the child.
+func TestRunHoldingForwardsSignals(t *testing.T) {
+	if terminalSent(os.Getpid()) {
+		t.Skip("in a terminal's foreground group, which sends Ctrl-C to the child itself")
+	}
 	dir := t.TempDir()
 	lock, err := checkoutLock(dir, "web", "a", os.Getpid())
 	if err != nil {
@@ -90,7 +112,7 @@ func TestRunHoldingForwardsOnlyTerm(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(got); string(data) != "up\nterm\n" {
+	if data, _ := os.ReadFile(got); string(data) != "up\nint\nterm\n" {
 		t.Fatalf("the child got %q", data)
 	}
 	if again, err := checkoutLock(dir, "web", "b", 2); err != nil {
