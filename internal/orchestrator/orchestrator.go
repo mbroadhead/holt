@@ -658,21 +658,28 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		dir, opts.Label, opts.Scenario = inst.Root, inst.Label, inst.Workspace
 	}
-	// Approved twice: first as the ref worktrees are, so a changed ref is
-	// approved before up moves its worktree there, then as up moved them.
-	var plan Plan
-	var err error
-	for _, move := range []bool{false, true} {
-		plan, err = resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, move)
-		if err != nil {
+	// A changed ref's grants are checked before up moves its worktree there,
+	// from the plan as the worktrees are now; that plan may not resolve or may
+	// lack grants the moved worktrees need, so it only ever widens the
+	// approval and a failure to resolve it is left to the plan up runs.
+	labeled := opts.Label != "" || opts.Instance != ""
+	if pre, err := resolve(dir, opts.Label, labeled, opts.Scenario, false); err == nil {
+		if pre.Conflict != "" {
+			return nil, nil, errors.New(pre.Conflict)
+		}
+		if err := approveGrants(pre, false, true); err != nil {
 			return nil, nil, err
 		}
-		if plan.Conflict != "" {
-			return nil, nil, errors.New(plan.Conflict)
-		}
-		if err := approve(plan, false); err != nil {
-			return nil, nil, err
-		}
+	}
+	plan, err := resolve(dir, opts.Label, labeled, opts.Scenario, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	if plan.Conflict != "" {
+		return nil, nil, errors.New(plan.Conflict)
+	}
+	if err := approve(plan, false); err != nil {
+		return nil, nil, err
 	}
 	if opts.Capture {
 		// After approve: capture only narrows, and the config's grants stay recorded as they are.

@@ -195,7 +195,7 @@ var ErrNotApproved = errors.New("not approved")
 // source, such as holt secret pull: a command: source is shell from holt.yml.
 // It skips holt up's unbound check: these commands touch named secrets, not
 // every credential the workspace uses.
-func (p Plan) Approve() error { return approveGrants(p, false) }
+func (p Plan) Approve() error { return approveGrants(p, false, false) }
 
 // approve checks the plan against the approved grants. Narrowing is recorded
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
@@ -213,14 +213,20 @@ func approve(plan Plan, snapshot bool) error {
 			return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(unbound, ", "), config.BindingsPath())
 		}
 	}
-	return approveGrants(plan, snapshot)
+	return approveGrants(plan, snapshot, false)
 }
 
-// approveGrants is approve without the unbound check.
-func approveGrants(plan Plan, snapshot bool) error {
+// approveGrants is approve without the unbound check. widenOnly keeps every
+// grant approved before and writes nothing when none is pending: holt up's
+// check of a plan read from ref worktrees not yet moved, which may lack
+// grants the moved ones still need.
+func approveGrants(plan Plan, snapshot, widenOnly bool) error {
 	pend, record, a, err := pending(plan, snapshot)
-	if err != nil {
+	if err != nil || widenOnly && len(pend) == 0 {
 		return err
+	}
+	if widenOnly && a != nil {
+		record = slices.Compact(slices.Sorted(slices.Values(append(record, a.Grants...))))
 	}
 	var commit, moved string
 	if ws := plan.Workspace; ws != nil && ws.Source != nil {

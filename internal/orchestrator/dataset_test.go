@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/router"
 )
@@ -124,5 +125,33 @@ func TestPruneDownloads(t *testing.T) {
 	}
 	if want := []string{named, named + ".2.part"}; !slices.Equal(names, want) {
 		t.Fatalf("left %v, want %v", names, want)
+	}
+}
+
+// A remote source edited in its clone is skipped by workspace.All, and its
+// workspaces may still name downloads: none is listed.
+func TestPruneKeepsDownloadsOfAnEditedSource(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	named := strings.Repeat("a", 64)
+	team := filepath.Join(t.TempDir(), "team")
+	repo(t, team, map[string]string{"shop.yml": fmt.Sprintf(
+		"name: shop\nmembers:\n  web: { path: /tmp }\ndatasets:\n  db: { url: gs://b/x, sha256: %s, run: cat }\n", named)})
+	os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("workspace_dirs:\n  - git: "+team+"\n"), 0o644)
+	c, _ := config.Load()
+	src := c.Sources()[0]
+	if _, _, err := src.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(src.Dir(), "shop.yml"), []byte("edited\n"), 0o644)
+	os.MkdirAll(downloads(), 0o700)
+	os.WriteFile(filepath.Join(downloads(), named), nil, 0o600)
+	items, err := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}.Prune(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(downloads(), named)); err != nil || len(items) != 0 {
+		t.Fatalf("prune took %v: %v", items, err)
 	}
 }
