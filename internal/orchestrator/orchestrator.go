@@ -1930,7 +1930,8 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 	// Work done in holt's ref worktree is never deleted: it stays where it is,
 	// marked so a later up or destroy of this instance neither reuses nor removes it.
 	var why string
-	if old.Owned && old.Checkout != id.Root {
+	// Owned alone is not enough: an older holt bind left Owned set on the user's own checkout.
+	if old.Owned && old.Checkout == refPath(inst.Name, member) && old.Checkout != id.Root {
 		if why = unsaved(old.Checkout); why != "" {
 			mark := keptMark(inst.Name, member)
 			if err := os.MkdirAll(filepath.Dir(mark), 0o755); err != nil {

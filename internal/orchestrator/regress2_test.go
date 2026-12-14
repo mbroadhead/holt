@@ -385,3 +385,41 @@ func TestBindAwayFromABrokenRefWorktree(t *testing.T) {
 		t.Fatalf("files of the broken worktree removed: %v", err)
 	}
 }
+
+// A member holt bind pinned before Owned was cleared keeps Owned set on the
+// user's own checkout; binding it again leaves no mark and no advice to
+// remove that checkout, and the ref worktree stays holt's.
+func TestBindAwayFromALegacyOwnedCheckout(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	mine := platform + "-mine5"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine5", mine)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Update(func(r *registry.Registry) error {
+		m := r.Instances["market"].Members["api"]
+		m.Owned = true
+		r.Instances["market"].Members["api"] = m
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(mine, "debug.txt"), []byte("uncommitted"), 0o644)
+	other := platform + "-mine6"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine6", other)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keptMark("market", "api")); err == nil {
+		t.Fatal("the user's own checkout marked as holt's ref worktree kept by bind")
+	}
+	if _, err := os.Stat(filepath.Join(mine, "debug.txt")); err != nil {
+		t.Fatalf("user's checkout touched: %v", err)
+	}
+}
