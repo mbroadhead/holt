@@ -69,6 +69,13 @@ func TestPushThenRunFromTheImageAlone(t *testing.T) {
 		t.Fatalf("the recipe is not at %s: %v", dir, err)
 	}
 
+	// As docker run: an image already here is not pulled again, and --pull
+	// never refuses one that is not.
+	r.must(t.TempDir(), "run", "--pull", "never", image)
+	if _, err := r.run(t.TempDir(), "run", "--pull", "never", strings.TrimSuffix(image, ":1")+":absent"); err == nil || !strings.Contains(err.Error(), "not on this machine") {
+		t.Fatalf("run --pull never of an image not here: %v", err)
+	}
+
 	// An image nobody pushed with holt has no recipe to run.
 	if _, err := r.run(t.TempDir(), "run", "docker.io/library/alpine"); err == nil || !strings.Contains(err.Error(), "carries no recipe") {
 		t.Fatalf("run of a plain image: %v", err)

@@ -330,8 +330,10 @@ holt down --instance api          # it is an instance like any other
 ```
 
 Who can pull the image can run the server; the registry's permissions are
-the access control, and holt stores no token. A later `holt run` of a newer
-tag updates the same instance.
+the access control, and holt stores no token. As `docker run` does, `holt
+run` pulls only an image this machine lacks; `--pull always` fetches a tag
+that moved, and `--pull never` stays off the network. A run of another tag
+updates the same instance.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
 `services`, `env`, `compose_files`, `compose_profiles`, `web_port`,
