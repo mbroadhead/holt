@@ -113,7 +113,7 @@ func release(lock *os.File) {
 	lock.Close()
 }
 
-// runHolding runs the process holt run would exec, as holt's child, while
+// runHolding runs the process holt start would exec, as holt's child, while
 // holt holds the claim: the lock is close-on-exec, so nothing the process
 // starts (a daemon that outlives it, say) keeps it. Signals are passed on,
 // but for those the terminal sent the child already; holt exits with the
@@ -153,7 +153,7 @@ func runHolding(lock *os.File, path string, args, env []string) error {
 // terminalSent reports whether a Ctrl-C, hangup or quit holt got reached
 // the child too: the terminal sends them to its foreground process group,
 // and that is holt's and the child's. A child that moved to its own group,
-// or holt run with no terminal or in the background, gets it from holt.
+// or holt start with no terminal or in the background, gets it from holt.
 // shortcut: a kill -INT aimed at a foreground holt's pid alone is not passed
 // on; tell it from the terminal's by the sender (SA_SIGINFO) if that matters.
 func terminalSent(child int) bool {
