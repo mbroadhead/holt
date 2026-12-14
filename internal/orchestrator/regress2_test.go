@@ -132,3 +132,43 @@ func TestRefCheckoutOffline(t *testing.T) {
 		t.Fatalf("offline: %q %v", again, err)
 	}
 }
+
+// An image component bound to its own main checkout runs from it, not the image.
+func TestBindImageMemberToItsMainCheckout(t *testing.T) {
+	platform, shopDir := market(t, "")
+	ws := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "market.yml")
+	data, _ := os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "api: { from: platform/api }", "api: { from: platform/api, image: org/api:1 }", 1)), 0o644)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := o.Bind(ctx, Target{Instance: "market"}, "api", platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := inst.Members["api"]; m.Image != "" || m.Checkout != platform {
+		t.Fatalf("api after bind: %+v", m)
+	}
+}
+
+// Binding a ref member elsewhere leaves no ref worktree behind.
+func TestBindAwayFromARefMakesNoWorktree(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	mine := platform + "-mine2"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine2", mine)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(refPath("market", "api")); err == nil {
+		t.Fatal("ref worktree made again after bind moved api away")
+	}
+}

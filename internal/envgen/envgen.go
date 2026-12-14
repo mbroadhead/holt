@@ -275,7 +275,7 @@ func Format(vars []Var, format string) (string, error) {
 	switch format {
 	case "dotenv":
 		for _, v := range vars {
-			fmt.Fprintf(&b, "%s=%s\n", v.Key, quote(v.Value))
+			fmt.Fprintf(&b, "%s=%s\n", v.Key, dotenvQuote(v.Value))
 		}
 	case "sh":
 		for _, v := range vars {
@@ -300,6 +300,15 @@ var bare = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 // & ; | ( ) < > * ? and the like would run or glob under eval "$(holt env)".
 func quote(s string) string {
 	if bare.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// dotenvQuote quotes only what a dotenv parser would split: readers such as
+// docker run --env-file keep quotes in the value, so a URL's ? or & stays bare.
+func dotenvQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"$`\\#") {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

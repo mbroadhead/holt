@@ -33,3 +33,20 @@ func TestCheckoutLock(t *testing.T) {
 		t.Fatalf(".holt is not ignored: %q", data)
 	}
 }
+
+// What the process leaves running in the background does not keep the claim.
+func TestRunHoldingReleasesOnExit(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := checkoutLock(dir, "watch", "a", os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runHolding(lock, "/bin/sh", []string{"sh", "-c", "sleep 3 >/dev/null 2>&1 &"}, os.Environ()); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := checkoutLock(dir, "watch", "b", 2); err != nil {
+		t.Fatalf("a background child kept the claim: %v", err)
+	} else {
+		again.Close()
+	}
+}

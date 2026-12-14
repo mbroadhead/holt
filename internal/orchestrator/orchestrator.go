@@ -240,9 +240,10 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		if cur != nil {
 			var conflict bool
 			b.Checkout, b.Pinned, conflict = boundCheckout(cur, name, mem.Path, b.Checkout, entry[name])
-			// A recorded binding elsewhere keeps what it was; the default one
-			// takes the scenario's ref or image as it is now.
-			if rec := cur.Members[name]; rec.Checkout == b.Checkout && b.Checkout != def {
+			// A recorded binding elsewhere, or one holt bind pinned (even to the
+			// default checkout, as an image member's main checkout is), keeps
+			// what it was; the default one takes the scenario's ref or image as it is now.
+			if rec := cur.Members[name]; rec.Checkout == b.Checkout && (b.Checkout != def || rec.Pinned) {
 				b.Owned, b.Image, b.Ref = rec.Owned, rec.Image, rec.Ref
 			}
 			if conflict {
@@ -884,6 +885,25 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			return nil, nil, err
 		}
 	}
+	if err := o.ensureServers(ctx, &inst); err != nil {
+		return nil, nil, err
+	}
+	// Before any hook: a database before_up makes is this instance's, not another's.
+	if inst.State == "adopted" && !inst.Claimed {
+		if err := o.checkPrefixFree(ctx, &inst); err != nil {
+			return nil, nil, err
+		}
+		// Checked once: a retry after a failed first up finds its own databases.
+		if err := registry.Update(func(r *registry.Registry) error {
+			if cur := r.Instances[inst.Name]; cur != nil {
+				cur.Claimed = true
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+		inst.Claimed = true
+	}
 	if err := runEach(runs, "before_up"); err != nil {
 		return nil, nil, err
 	}
@@ -922,24 +942,6 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if len(r.Services) > 0 {
 			restore = &r
 		}
-	}
-	if err := o.ensureServers(ctx, &inst); err != nil {
-		return nil, nil, err
-	}
-	if inst.State == "adopted" && !inst.Claimed {
-		if err := o.checkPrefixFree(ctx, &inst); err != nil {
-			return nil, nil, err
-		}
-		// Checked once: a retry after a failed first up finds its own databases.
-		if err := registry.Update(func(r *registry.Registry) error {
-			if cur := r.Instances[inst.Name]; cur != nil {
-				cur.Claimed = true
-			}
-			return nil
-		}); err != nil {
-			return nil, nil, err
-		}
-		inst.Claimed = true
 	}
 	if plan.Network != nil {
 		for _, w := range inst.Wires {
@@ -1414,6 +1416,14 @@ func SecretEnv(ctx context.Context, t Target, purpose string) ([]envgen.Var, err
 	if err != nil {
 		return nil, err
 	}
+	if !ownPlan(plan, inst) {
+		// Another branch's mint would be kept under inst, and destroy could not revoke it.
+		for name, v := range plan.Secrets.Values {
+			if v.Mint != "" {
+				return nil, fmt.Errorf("%s is on branch %s now, not %s's; its secret %s would be minted under %s, which destroy could not revoke: switch back, or holt up for the branch", inst.Root, plan.ID.Branch, inst.Name, name, inst.Name)
+			}
+		}
+	}
 	plan.Instance = inst.Name
 	vars, err := envOf(inst, member)
 	if err != nil {
@@ -1642,7 +1652,33 @@ func defaultProject(id gitwt.Identity) string {
 			return old
 		}
 	}
+	legacyData(reg, p, old)
 	return p
+}
+
+// legacyData warns, until the repo has an instance under its new name, of
+// snapshots or approvals under its old one. They are not taken over by
+// themselves: the old name was shared by every bare repo in one folder, and
+// every submodule, so they may be another repo's.
+func legacyData(reg *registry.Registry, p, old string) {
+	for _, inst := range reg.Instances {
+		if inst.Project == p {
+			return
+		}
+	}
+	var found []string
+	for id := range reg.Snapshots {
+		if g, _ := SnapshotGroup(id); g == old {
+			found = append(found, "snapshot "+id)
+		}
+	}
+	if _, err := os.Stat(approvalPath(old)); err == nil {
+		found = append(found, "approvals")
+	}
+	if len(found) > 0 {
+		slices.Sort(found)
+		warn("this repo's project is now %s; %s under %s, its old name, stay there: if they are this repo's, set project: %s in holt.local.yml", p, strings.Join(found, ", "), old, old)
+	}
 }
 
 func setState(name, state string) error {

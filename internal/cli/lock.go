@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -13,7 +15,7 @@ import (
 // instance asks, one copy runs. The claim is a lock on the pid file, which
 // the kernel drops when its holder exits: a stale file is no claim, and two
 // claimants can never both win. The file is close-on-exec, so no child
-// inherits the claim; keepOnExec hands it to the process holt run execs.
+// inherits the claim: holt itself holds it while the process runs (runHolding).
 func checkoutLock(checkout, process, instance string, pid int) (*os.File, error) {
 	dir := filepath.Join(checkout, ".holt", "run")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -51,13 +53,37 @@ func checkoutLock(checkout, process, instance string, pid int) (*os.File, error)
 	return f, nil
 }
 
-// keepOnExec clears close-on-exec on the lock, right before syscall.Exec,
-// so the exec'd process holds the claim itself.
-func keepOnExec(f *os.File) error {
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_SETFD, 0); errno != 0 {
-		return errno
+// runHolding runs the process holt run would exec, as holt's child, while
+// holt holds the claim: the lock is close-on-exec, so nothing the process
+// starts (a daemon that outlives it, say) keeps it. Signals reach the child;
+// holt exits with its status once it is gone.
+func runHolding(lock *os.File, path string, args, env []string) error {
+	defer lock.Close()
+	cmd := exec.Command(path, args[1:]...)
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
+	sigs := make(chan os.Signal, 1)
+	// Ctrl-C reaches the child from the terminal itself; holt only waits.
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		return err
 	}
-	return nil
+	go func() {
+		for sig := range sigs {
+			cmd.Process.Signal(sig)
+		}
+	}()
+	err := cmd.Wait()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		lock.Close()
+		code := ee.ExitCode()
+		if code < 0 { // killed by a signal
+			code = 128 + int(ee.Sys().(syscall.WaitStatus).Signal())
+		}
+		os.Exit(code)
+	}
+	return err
 }
 
 func exists(path string) bool {

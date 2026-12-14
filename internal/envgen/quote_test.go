@@ -13,3 +13,10 @@ func TestQuoteSurvivesEval(t *testing.T) {
 		}
 	}
 }
+
+func TestDotenvKeepsURLsBare(t *testing.T) {
+	url := "postgres://u@h:5432/db?sslmode=disable&x=1"
+	if out, _ := Format([]Var{{Key: "DATABASE_URL", Value: url}}, "dotenv"); out != "DATABASE_URL="+url+"\n" {
+		t.Fatalf("%q", out)
+	}
+}
