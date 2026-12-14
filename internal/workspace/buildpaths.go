@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,13 +30,18 @@ import (
 // relative paths from the member's folder, which is wherever holt up runs the
 // member, known only then: a path inside it is the member's code, named by
 // its path at the member's path, and one out of it is dynamic.
-func buildPaths(file, base, wsDir string, members map[string]string) (paths []string, dynamic bool, err error) {
+//
+// A file holt cannot read or parse makes dynamic, not an error: one missing on
+// this machine must not fail every workspace's Load, and compose would refuse
+// it anyway.
+func buildPaths(file, base, wsDir string, members map[string]string) (paths []string, dynamic bool) {
 	type item struct {
 		file, base string
 		member     bool // base is a member's folder
 	}
 	seen := map[item]bool{}
 	queue := []item{{file, base, false}}
+files:
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
@@ -52,7 +56,8 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		}
 		data, err := os.ReadFile(f)
 		if err != nil {
-			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+			dynamic = true
+			continue
 		}
 		var doc struct {
 			Include  []yaml.Node `yaml:"include"`
@@ -73,7 +78,8 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			} `yaml:"secrets"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+			dynamic = true
+			continue files
 		}
 		var refs, files []string
 		var next []item // files read next, each with the base its paths resolve against
@@ -109,12 +115,12 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		}
 		// An include's files are interpolated from its env_file, else its project_directory's .env.
 		envFiles := func(n yaml.Node, base string) {
-			switch {
+			switch n := deref(&n); {
 			case n.Kind == yaml.ScalarNode:
 				refs = append(refs, n.Value)
 			case n.Kind == yaml.SequenceNode:
 				for _, e := range n.Content {
-					refs = append(refs, e.Value)
+					refs = append(refs, deref(e).Value)
 				}
 			case base != "":
 				refs = append(refs, filepath.Join(base, ".env"))
@@ -136,6 +142,7 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			}
 		}
 		for _, n := range doc.Include {
+			n := deref(&n)
 			if n.Kind == yaml.ScalarNode {
 				files = append(files, n.Value)
 				envFiles(yaml.Node{}, follow([]string{n.Value}, ""))
@@ -148,11 +155,12 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			}
 			n.Decode(&inc)
 			var set []string
-			if inc.Path.Kind == yaml.ScalarNode {
-				set = append(set, inc.Path.Value)
-			}
-			for _, p := range inc.Path.Content {
-				set = append(set, p.Value)
+			if path := deref(&inc.Path); path.Kind == yaml.ScalarNode {
+				set = append(set, path.Value)
+			} else {
+				for _, p := range path.Content {
+					set = append(set, deref(p).Value)
+				}
 			}
 			files = append(files, set...)
 			incBase := ""
@@ -164,12 +172,13 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			envFiles(inc.EnvFile, follow(set, incBase))
 		}
 		for _, svc := range doc.Services {
-			if svc.Extends.Kind == yaml.MappingNode {
+			if extends := deref(&svc.Extends); extends.Kind == yaml.MappingNode {
 				var e struct {
 					File string `yaml:"file"`
 				}
-				if err := svc.Extends.Decode(&e); err != nil {
-					return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+				if err := extends.Decode(&e); err != nil {
+					dynamic = true
+					continue files
 				}
 				if e.File != "" {
 					files = append(files, e.File)
@@ -183,9 +192,7 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			}
 			// Bind mounts: code the service runs can live there too. Named volumes are not paths.
 			for _, v := range svc.Volumes {
-				if v.Kind == yaml.AliasNode {
-					v = *v.Alias
-				}
+				v := deref(&v)
 				switch v.Kind {
 				case yaml.ScalarNode:
 					src, _, ok := strings.Cut(v.Value, ":")
@@ -198,24 +205,26 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 						Source string `yaml:"source"`
 					}
 					if err := v.Decode(&m); err != nil {
-						return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+						dynamic = true
+						continue files
 					}
 					if m.Type == "bind" && m.Source != "" {
 						refs = append(refs, m.Source)
 					}
 				}
 			}
-			switch svc.Build.Kind {
+			switch build := deref(&svc.Build); build.Kind {
 			case yaml.ScalarNode:
-				refs = append(refs, svc.Build.Value)
+				refs = append(refs, build.Value)
 			case yaml.MappingNode:
 				var b struct {
 					Context    string    `yaml:"context"`
 					Dockerfile string    `yaml:"dockerfile"`
 					Additional yaml.Node `yaml:"additional_contexts"` // {name: path} or [name=path]
 				}
-				if err := svc.Build.Decode(&b); err != nil {
-					return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+				if err := build.Decode(&b); err != nil {
+					dynamic = true
+					continue files
 				}
 				ctx := b.Context
 				if ctx == "" {
@@ -236,14 +245,14 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 					refs = append(refs, filepath.Join(ctx, b.Dockerfile))
 				}
 				var additional []string
-				switch b.Additional.Kind {
+				switch add := deref(&b.Additional); add.Kind {
 				case yaml.MappingNode:
-					for i := 1; i < len(b.Additional.Content); i += 2 {
-						additional = append(additional, b.Additional.Content[i].Value)
+					for i := 1; i < len(add.Content); i += 2 {
+						additional = append(additional, deref(add.Content[i]).Value)
 					}
 				case yaml.SequenceNode:
-					for _, n := range b.Additional.Content {
-						if _, path, ok := strings.Cut(n.Value, "="); ok {
+					for _, n := range add.Content {
+						if _, path, ok := strings.Cut(deref(n).Value, "="); ok {
 							additional = append(additional, path)
 						}
 					}
@@ -277,7 +286,15 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		}
 		queue = append(queue, next...)
 	}
-	return paths, dynamic, nil
+	return paths, dynamic
+}
+
+// deref is the node an alias (*name) stands for: a raw yaml.Node keeps the alias.
+func deref(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
 }
 
 // holtRef is a path that starts with one of holt's variables, as ${NAME} or $NAME.

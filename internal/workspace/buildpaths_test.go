@@ -27,9 +27,9 @@ func TestBuildPathsShortForms(t *testing.T) {
     extends: {service: web, file: other.yml}
 `), 0o644)
 	os.WriteFile(filepath.Join(dir, "other.yml"), []byte("services:\n  web:\n    build: ../other\n"), 0o644)
-	paths, dynamic, err := buildPaths(f, filepath.Dir(f), "", nil)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(f, filepath.Dir(f), "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	up := filepath.Dir(dir)
 	for _, want := range []string{filepath.Join(up, "web"), filepath.Join(up, "shared"), filepath.Join(up, "api"), filepath.Join(up, "lib"), filepath.Join(dir, "other.yml"), filepath.Join(up, "other"), "docker-image://alpine", "/abs/Dockerfile"} {
@@ -53,9 +53,9 @@ func TestBuildPathsBindMounts(t *testing.T) {
       - {type: bind, source: ../lib, target: /lib}
       - {type: volume, source: other, target: /other}
 `), 0o644)
-	paths, dynamic, err := buildPaths(f, filepath.Dir(f), "", nil)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(f, filepath.Dir(f), "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	up := filepath.Dir(dir)
 	if want := []string{filepath.Join(up, "scripts"), filepath.Join(up, "lib")}; !slices.Equal(paths, want) {
@@ -80,9 +80,9 @@ volumes:
     driver_opts: {type: none, o: bind, device: ../tools}
   pgdata:
 `), 0o644)
-	paths, dynamic, err := buildPaths(f, filepath.Dir(f), "", nil)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(f, filepath.Dir(f), "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	up := filepath.Dir(dir)
 	slices.Sort(paths)
@@ -104,8 +104,8 @@ func TestBuildPathsBindMountVariables(t *testing.T) {
 	} {
 		f := filepath.Join(t.TempDir(), "compose.yml")
 		os.WriteFile(f, []byte(vol+"\n"), 0o644)
-		if _, dynamic, err := buildPaths(f, filepath.Dir(f), "", nil); err != nil || !dynamic {
-			t.Errorf("%s: dynamic %v, err %v", vol, dynamic, err)
+		if _, dynamic := buildPaths(f, filepath.Dir(f), "", nil); !dynamic {
+			t.Errorf("%s: dynamic %v", vol, dynamic)
 		}
 	}
 }
@@ -134,9 +134,9 @@ include:
 	write("inc/i.yml", "services: {five: {build: ./c5}}\n")
 	write("inc2/j.yml", "services: {six: {build: ./c6}}\n")
 	write("inc/k.yml", "services: {seven: {build: ./c7}}\n")
-	paths, dynamic, err := buildPaths(filepath.Join(a, "overrides/dev.yml"), a, "", nil)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(filepath.Join(a, "overrides/dev.yml"), a, "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	for _, want := range []string{filepath.Join(root, "worker"), filepath.Join(a, "sub", "ctx"), filepath.Join(a, "inc", "c6"), filepath.Join(root, "b", "c7")} {
 		if !slices.Contains(paths, want) {
@@ -149,8 +149,8 @@ include:
 		}
 	}
 	write("overrides/dev.yml", "include: [{path: inc/i.yml, project_directory: \"${PD}\"}]\n")
-	if _, dynamic, err := buildPaths(filepath.Join(a, "overrides/dev.yml"), a, "", nil); err != nil || !dynamic {
-		t.Errorf("project_directory from a variable: dynamic %v, err %v", dynamic, err)
+	if _, dynamic := buildPaths(filepath.Join(a, "overrides/dev.yml"), a, "", nil); !dynamic {
+		t.Errorf("project_directory from a variable: dynamic %v", dynamic)
 	}
 }
 
@@ -169,9 +169,9 @@ func TestBuildPathsConfigsSecretsIncludeEnv(t *testing.T) {
 configs: {entry: {file: ../scripts/entry.sh}}
 secrets: {key: {file: ../secrets/key}, env: {environment: KEY}}
 `), 0o644)
-	paths, dynamic, err := buildPaths(f, a, "", nil)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(f, a, "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	for _, want := range []string{"scripts/entry.sh", "secrets/key", "shared/.env", "other.env"} {
 		if !slices.Contains(paths, filepath.Join(root, want)) {
@@ -196,9 +196,9 @@ func TestBuildPathsHoltVars(t *testing.T) {
       - $HOLT_WORKSPACE_DIR/seed:/seed:ro
 `), 0o644)
 	members := map[string]string{"HOLT_CHECKOUT_ACHSITE": "/src/achsite"}
-	paths, dynamic, err := buildPaths(f, dir, "/ws", members)
-	if err != nil || dynamic {
-		t.Fatal(err, dynamic)
+	paths, dynamic := buildPaths(f, dir, "/ws", members)
+	if dynamic {
+		t.Fatal(dynamic)
 	}
 	// A member's checkout is named by its path: a pull moving it asks again.
 	if want := []string{"/src/achsite", "/src/achsite/deploy", "/ws/ach/web/Dockerfile", "/ws/seed"}; !slices.Equal(slices.Compact(slices.Sorted(slices.Values(paths))), want) {
@@ -207,20 +207,20 @@ func TestBuildPathsHoltVars(t *testing.T) {
 	// HOLT_CHECKOUT_DATA names no member: a .env the source ships can set it.
 	for _, v := range []string{"${HOLT_CHECKOUT_ACHSITE:-./x}", "${HOLT_CHECKOUT_ACHSITE}/../x", "${HOLT_WORKSPACE_DIR}/ach/../../../home/u/.ssh", "${HOLT_CHECKOUT_DATA}", "${HOLT_OTHER}", "${HOLT_WORKSPACE_DIR}${X}", "$${HOLT_WORKSPACE_DIR}"} {
 		os.WriteFile(f, []byte("services:\n  app:\n    volumes: [\""+v+":/x\"]\n"), 0o644)
-		if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
-			t.Errorf("%s: dynamic %v, err %v", v, dynamic, err)
+		if _, dynamic := buildPaths(f, dir, "/ws", members); !dynamic {
+			t.Errorf("%s: dynamic %v", v, dynamic)
 		}
 	}
 	// A dockerfile's .. out of a member's context, which joining would clean away.
 	os.WriteFile(f, []byte("services:\n  app:\n    build: {context: \"${HOLT_CHECKOUT_ACHSITE}\", dockerfile: ../../x/Dockerfile}\n"), 0o644)
-	if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
-		t.Errorf("dockerfile out of a member: dynamic %v, err %v", dynamic, err)
+	if _, dynamic := buildPaths(f, dir, "/ws", members); !dynamic {
+		t.Errorf("dockerfile out of a member: dynamic %v", dynamic)
 	}
 	// A dockerfile's own variable followed by .., which joining a plain context would clean away.
 	for _, df := range []string{"${HOLT_WORKSPACE_DIR}/../other-repo/Dockerfile", "${HOLT_CHECKOUT_ACHSITE}/../../x"} {
 		os.WriteFile(f, []byte("services:\n  app:\n    build: {context: ., dockerfile: \""+df+"\"}\n"), 0o644)
-		if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
-			t.Errorf("%s: dynamic %v, err %v", df, dynamic, err)
+		if _, dynamic := buildPaths(f, dir, "/ws", members); !dynamic {
+			t.Errorf("%s: dynamic %v", df, dynamic)
 		}
 	}
 }
@@ -248,9 +248,9 @@ func TestBuildPathsMemberInclude(t *testing.T) {
 		`["${HOLT_CHECKOUT_WEB}/c.yml"]`:                           {mem + "/c.yml"},
 	} {
 		os.WriteFile(f, []byte("include: "+inc+"\n"), 0o644)
-		paths, dynamic, err := buildPaths(f, filepath.Dir(f), "/ws", members)
-		if err != nil || dynamic {
-			t.Fatal(inc, err, dynamic)
+		paths, dynamic := buildPaths(f, filepath.Dir(f), "/ws", members)
+		if dynamic {
+			t.Fatal(inc, dynamic)
 		}
 		if got := slices.Sorted(slices.Values(paths)); !slices.Equal(got, want) {
 			t.Errorf("%s: got %v, want %v", inc, got, want)
@@ -263,8 +263,8 @@ func TestBuildPathsMemberInclude(t *testing.T) {
 		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ./inc.yml]}]`,
 	} {
 		os.WriteFile(f, []byte("include: "+inc+"\n"), 0o644)
-		if _, dynamic, err := buildPaths(f, filepath.Dir(f), "/ws", members); err != nil || !dynamic {
-			t.Errorf("%s: dynamic %v, err %v", inc, dynamic, err)
+		if _, dynamic := buildPaths(f, filepath.Dir(f), "/ws", members); !dynamic {
+			t.Errorf("%s: dynamic %v", inc, dynamic)
 		}
 	}
 }
@@ -283,8 +283,8 @@ func TestBuildPathsMemberIncludeWithoutProjectDir(t *testing.T) {
 	os.WriteFile(filepath.Join(src, "over.yml"), []byte("include:\n  - path: \"${HOLT_WORKSPACE_DIR}/shared.yml\"\n"), 0o644)
 	os.WriteFile(filepath.Join(mem, "c.yml"), []byte("services: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(ws, "shared.yml"), []byte("services: {}\n"), 0o644)
-	if _, dynamic, err := buildPaths(f, src, ws, map[string]string{"HOLT_CHECKOUT_WEB": mem}); err != nil || dynamic {
-		t.Fatalf("dynamic %v, err %v", dynamic, err)
+	if _, dynamic := buildPaths(f, src, ws, map[string]string{"HOLT_CHECKOUT_WEB": mem}); dynamic {
+		t.Fatalf("dynamic %v", dynamic)
 	}
 }
 
@@ -299,8 +299,49 @@ func TestBuildPathsInterpolatedAdditionalContext(t *testing.T) {
       context: .
       additional_contexts: {lib: "${LIB:-../lib}"}
 `), 0o644)
-	_, dynamic, err := buildPaths(f, dir, "", nil)
-	if err != nil || !dynamic {
-		t.Fatal(err, dynamic)
+	_, dynamic := buildPaths(f, dir, "", nil)
+	if !dynamic {
+		t.Fatal(dynamic)
+	}
+}
+
+// A file holt cannot read or parse pins the whole source instead of failing
+// Load, which would fail every workspace's resolution.
+func TestBuildPathsUnreadable(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.WriteFile(filepath.Join(dir, "bad.yml"), []byte("services: [1]\n"), 0o644)
+	for _, inc := range []string{"/no/such/compose.yml", "bad.yml"} {
+		f := filepath.Join(dir, "compose.yml")
+		os.WriteFile(f, []byte("include: ["+inc+"]\n"), 0o644)
+		if _, dynamic := buildPaths(f, dir, "", nil); !dynamic {
+			t.Errorf("include %s: not dynamic", inc)
+		}
+	}
+}
+
+// An alias stands for what it names: build, extends and additional_contexts by alias are followed.
+func TestBuildPathsAliases(t *testing.T) {
+	up, _ := filepath.EvalSymlinks(t.TempDir())
+	dir := filepath.Join(up, "app")
+	os.Mkdir(dir, 0o755)
+	os.WriteFile(filepath.Join(up, "base.yml"), []byte("services: {x: {image: alpine}}\n"), 0o644)
+	f := filepath.Join(dir, "compose.yml")
+	os.WriteFile(f, []byte(`x-b: &b {context: ../lib, additional_contexts: &a {more: ../more}}
+x-e: &e {file: ../base.yml, service: x}
+x-p: &p ../extra
+services:
+  web: {build: *b}
+  api: {extends: *e}
+  job: {build: {context: ., additional_contexts: *a}}
+  cron: {build: {context: ., additional_contexts: {x: *p}}}
+`), 0o644)
+	paths, dynamic := buildPaths(f, dir, "", nil)
+	if dynamic {
+		t.Fatal("dynamic")
+	}
+	for _, want := range []string{filepath.Join(up, "lib"), filepath.Join(up, "more"), filepath.Join(up, "base.yml"), filepath.Join(up, "extra")} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("missing %s in %v", want, paths)
+		}
 	}
 }
