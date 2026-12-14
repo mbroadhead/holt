@@ -89,7 +89,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	var cmds []*exec.Cmd
 	var pipes sync.WaitGroup
 	for _, p := range procs {
-		sv, err := orchestrator.SecretEnv(ctx, orchestrator.Target{Instance: inst.Name, Member: p.member}, "run "+p.process)
+		sv, err := orchestrator.SecretEnv(ctx, orchestrator.Target{Instance: inst.Name, Member: p.member}, "start "+p.process)
 		if err != nil {
 			stopAll(cmds, syscall.SIGTERM)
 			return fmt.Errorf("%s: %w", p.name, err)

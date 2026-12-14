@@ -124,7 +124,8 @@ func TestDir(t *testing.T) {
 		"ghcr.io/acme/api":              "/state/recipes/ghcr.io/acme/api",
 		"ghcr.io/acme/api:1.4":          "/state/recipes/ghcr.io/acme/api",
 		"localhost:5000/api:1@sha256:a": "/state/recipes/localhost:5000/api",
-		"api":                           "",
+		"api":                           "/state/recipes/api",
+		"":                              "",
 		"../../etc/x":                   "",
 	} {
 		if got, _ := Dir(image); got != want {

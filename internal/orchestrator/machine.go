@@ -33,7 +33,7 @@ func Group(inst *registry.Instance) string {
 }
 
 // Idle is how long since holt last started, stopped or ran something in inst;
-// zero while a process holt exec or holt run started there still runs.
+// zero while a process holt exec or holt start started there still runs.
 func Idle(inst *registry.Instance, now time.Time) time.Duration {
 	for _, p := range inst.Procs {
 		if registry.Alive(p.Pid) {
@@ -91,7 +91,7 @@ func (o Orchestrator) meter() (driver.Meter, error) {
 }
 
 // Top is live memory and CPU per workspace, instance and service: containers,
-// and the process trees holt exec and holt run started on the host.
+// and the process trees holt exec and holt start started on the host.
 func (o Orchestrator) Top(ctx context.Context, s Scope) (Report, error) {
 	m, err := o.meter()
 	if err != nil {

@@ -88,7 +88,7 @@ func Dir(image string) (string, error) {
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		name = name[:i]
 	}
-	if !strings.Contains(name, "/") || !filepath.IsLocal(name) {
+	if !filepath.IsLocal(name) {
 		return "", fmt.Errorf("%q is not an image name such as ghcr.io/acme/api:1.4", image)
 	}
 	return filepath.Join(registry.StateDir(), "recipes", name), nil
