@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/registry"
 )
 
 func headOf(t *testing.T, dir string) string {
@@ -70,5 +73,54 @@ func TestBindAwayFromARefKeepsTheUsersWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(mine, "precious.txt")); err != nil {
 		t.Errorf("user's worktree %s deleted by destroy: %v", mine, err)
+	}
+}
+
+// A bare repo's instances made before it was named by its own folder keep
+// the old name, so their data is still found.
+func TestDefaultProjectKeepsLegacy(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	src := filepath.Join(base, "src")
+	os.MkdirAll(src, 0o755)
+	git(t, src, "init", "-q", "-b", "main")
+	git(t, src, "commit", "-q", "--allow-empty", "-m", "init")
+	bare := filepath.Join(base, "myapp", "repo.git")
+	git(t, base, "clone", "-q", "--bare", src, bare)
+	wt := filepath.Join(base, "myapp", "main")
+	git(t, bare, "worktree", "add", "-q", wt, "main")
+	id, err := gitwt.Identify(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := defaultProject(id); p != "repo" {
+		t.Fatalf("new instance: %q", p)
+	}
+	registry.Update(func(r *registry.Registry) error {
+		r.Instances["myapp"] = &registry.Instance{Name: "myapp", Project: "myapp", Root: wt}
+		return nil
+	})
+	if p := defaultProject(id); p != "myapp" {
+		t.Fatalf("existing instance under the old name: %q", p)
+	}
+}
+
+// A ref only the remote has keeps its worktree when the remote is out of reach.
+func TestRefCheckoutOffline(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	git(t, origin, "branch", "release-2")
+	path, err := RefCheckout("shop", "web", repo, "release-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(origin)
+	if again, err := RefCheckout("shop", "web", repo, "release-2"); err != nil || again != path {
+		t.Fatalf("offline: %q %v", again, err)
 	}
 }

@@ -306,9 +306,8 @@ func (o Orchestrator) dropTemplates(ctx context.Context, srv *registry.Server, n
 
 // dropShared drops inst's databases on every shared server it uses.
 func (o Orchestrator) dropShared(ctx context.Context, inst *registry.Instance) error {
-	// Never up: what matches its prefix may be another's (checkPrefixFree).
-	// shortcut: a first up that failed while restoring leaves its copies; drop them by hand.
-	if len(inst.Shared) == 0 || inst.State == "adopted" {
+	// Prefix never checked: what matches it may be another's (checkPrefixFree).
+	if len(inst.Shared) == 0 || (inst.State == "adopted" && !inst.Claimed) {
 		return nil
 	}
 	if err := o.ensureServers(ctx, inst); err != nil {

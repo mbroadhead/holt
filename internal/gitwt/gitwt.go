@@ -62,6 +62,13 @@ func (id Identity) DefaultProject() string {
 	if b := filepath.Base(id.CommonDir); !strings.HasPrefix(b, ".") {
 		return Slug(strings.TrimSuffix(b, ".git"))
 	}
+	return id.LegacyProject()
+}
+
+// LegacyProject is what DefaultProject was before bare repos and submodules
+// were named by their own folder: the folder around CommonDir. Instances
+// made under it keep it (orchestrator's defaultProject).
+func (id Identity) LegacyProject() string {
 	return projectName(filepath.Dir(id.CommonDir))
 }
 

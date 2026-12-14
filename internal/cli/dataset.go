@@ -62,6 +62,10 @@ func datasetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The key's source may run what holt.yml names, so a person approves it first.
+			if err := plan.Approve(); err != nil {
+				return err
+			}
 			r := plan.Resolver()
 			r.For = "dataset encrypt " + args[0]
 			k, err := r.Value(cmd.Context(), key)

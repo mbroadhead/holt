@@ -65,8 +65,9 @@ type Instance struct {
 	Ports    map[string]int    `json:"ports"`    // "web" and one per service
 	Services map[string]string `json:"services"` // name -> version
 	Preset   string            `json:"preset,omitempty"`
-	Env      map[string]string `json:"env,omitempty"` // holt.yml's env templates
-	SetUp    bool              `json:"set_up"`        // after_create hooks have succeeded
+	Env      map[string]string `json:"env,omitempty"`     // holt.yml's env templates
+	SetUp    bool              `json:"set_up"`            // after_create hooks have succeeded
+	Claimed  bool              `json:"claimed,omitempty"` // its database prefix was free on its shared servers before it made any database
 	// Set for a workspace instance.
 	Workspace string            `json:"workspace,omitempty"`
 	Label     string            `json:"label,omitempty"`  // the instance's name after "<workspace>-"; "" for the main one

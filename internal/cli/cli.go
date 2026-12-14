@@ -392,9 +392,10 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var lock *os.File
 			if p.Scope == "checkout" {
 				// The lock names this pid, which exec keeps; a stale one is taken over next time.
-				if _, err := checkoutLock(dir, name, inst.Name, os.Getpid()); err != nil {
+				if lock, err = checkoutLock(dir, name, inst.Name, os.Getpid()); err != nil {
 					return err
 				}
 			}
@@ -407,6 +408,11 @@ func Root() *cobra.Command {
 			}
 			vars = append(vars, sv...)
 			sh, _ := exec.LookPath("sh")
+			if lock != nil {
+				if err := keepOnExec(lock); err != nil {
+					return err
+				}
+			}
 			return syscall.Exec(sh, []string{"sh", "-c", "exec " + p.Cmd}, envgen.Environ(vars))
 		},
 	}

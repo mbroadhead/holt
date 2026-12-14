@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/gitwt"
 )
 
 func run(t *testing.T, dir string, args ...string) {
@@ -117,6 +118,22 @@ func TestRemoteSource(t *testing.T) {
 		t.Fatal("integrations read from an edited clone")
 	}
 	run(t, src.Dir(), "checkout", "--", "shop.yml")
+	// ...but a member of one of its workspaces must not come up without it.
+	web := filepath.Join(home, "src", "web")
+	gitInit(t, web)
+	other := filepath.Join(home, "src", "other")
+	gitInit(t, other)
+	os.WriteFile(filepath.Join(src.Dir(), ".stack", "compose.yml"), []byte("services: {x: {}}\n"), 0o644)
+	webID, _ := gitwt.Identify(web)
+	if _, _, err := For(webID.CommonDir, ""); err == nil || !strings.Contains(err.Error(), "local edits") {
+		t.Fatalf("a member came up without its edited workspace: %v", err)
+	}
+	if otherID, _ := gitwt.Identify(other); true {
+		if ws, _, err := For(otherID.CommonDir, ""); ws != nil || err != nil {
+			t.Fatalf("an edited source failed a repo it never names: %v %v", ws, err)
+		}
+	}
+	run(t, src.Dir(), "checkout", "--", ".stack/compose.yml")
 
 	// A local file of the same name wins.
 	os.MkdirAll(filepath.Join(cfg, "workspaces"), 0o755)
