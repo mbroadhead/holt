@@ -222,8 +222,8 @@ func gitIn(dir string, args ...string) error {
 }
 
 // unsaved says what in the checkout at path removing it would lose: local
-// changes, ignored files (a .env.local, a dev database) outside ignored
-// directories (holt's own .holt, build output), or commits on its HEAD no ref holds (unheld). Empty when nothing, or
+// changes, ignored files and directories (a .env.local, a dev database) other
+// than holt's own .holt and build output (regenerable), or commits on its HEAD no ref holds (unheld). Empty when nothing, or
 // path is no checkout.
 func unsaved(path string) string {
 	if _, err := os.Stat(path); err != nil {
@@ -232,14 +232,13 @@ func unsaved(path string) string {
 	if dirty, err := gitwt.Dirty(path); err != nil || dirty != "" {
 		return "has local changes"
 	}
-	out, err := gitOut(path, "status", "--porcelain", "-z", "--ignored")
+	// matching and -uall list each ignored file in an untracked directory, not the directory
+	out, err := gitOut(path, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all")
 	if err != nil {
 		return "has ignored files"
 	}
 	for _, e := range strings.Split(out, "\x00") {
-		// shortcut: an ignored directory (holt's .holt-<setup>, node_modules, dist) counts as
-		// regenerable, an ignored file as the user's; list user directories here if one is lost.
-		if strings.HasPrefix(e, "!! ") && !strings.HasSuffix(e, "/") {
+		if p, ok := strings.CutPrefix(e, "!! "); ok && !regenerable(p) {
 			return "has ignored files"
 		}
 	}
@@ -247,6 +246,25 @@ func unsaved(path string) string {
 		return "has commits no branch holds"
 	}
 	return ""
+}
+
+// regenerable: an ignored path p under holt's own .holt or .holt-<setup>, or an
+// ignored build output directory. Any other ignored path (a data/ or pgdata/
+// directory) is the user's.
+// shortcut: build output is a fixed list of names; add one here if bind keeps a worktree for it.
+func regenerable(p string) bool {
+	if top, _, _ := strings.Cut(p, "/"); top == ".holt" || strings.HasPrefix(top, ".holt-") {
+		return true
+	}
+	d, ok := strings.CutSuffix(p, "/")
+	if !ok {
+		return false
+	}
+	switch filepath.Base(d) {
+	case "node_modules", "dist", "build", "target":
+		return true
+	}
+	return false
 }
 
 // unheld: the checkout at path has commits on its HEAD no branch, tag or
