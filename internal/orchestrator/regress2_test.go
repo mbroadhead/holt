@@ -652,3 +652,63 @@ func TestDefaultProjectRefusesAnotherRepoOfTheSameName(t *testing.T) {
 		t.Fatalf("second repo of the same name: %v", err)
 	}
 }
+
+// A ref whose holt.yml the new workspace file needs is checked from the stale
+// worktree first: that one may not resolve, and up still moves it.
+func TestRefChangeToAComponentOnlyTheNewRefHas(t *testing.T) {
+	platform, shopDir, ws := refMarket(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
+	inst, _, err := o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(platform, "holt.yml"))
+	os.WriteFile(filepath.Join(platform, "holt.yml"), []byte(strings.Replace(string(data), "  api:\n", "  worker:\n    processes: { web: \"serve --port $PORT\" }\n    provides:\n      http: { process: web }\n  api:\n", 1)), 0o644)
+	git(t, platform, "commit", "-qam", "worker")
+	git(t, platform, "tag", "v3")
+	data, _ = os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "platform/api, ref: v1", "platform/worker, ref: v3", 1)), 0o644)
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, inst.Members["api"].Checkout); got != headOf(t, platform) {
+		t.Errorf("api still runs %s", got[:8])
+	}
+}
+
+// The plan read from a stale worktree never narrows the approval another
+// instance of the workspace relies on.
+func TestStaleRefWorktreeKeepsTheApproval(t *testing.T) {
+	platform, shopDir, ws := refMarket(t)
+	data, _ := os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "files: { from: platform/files }", "files: { from: platform/files, ref: v1 }", 1)), 0o644)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+	feat, _, err := o.UpWith(context.Background(), shopDir, UpOptions{Label: "feat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(src, []byte("tok"), 0o600)
+	data, _ = os.ReadFile(filepath.Join(platform, "holt.yml"))
+	os.WriteFile(filepath.Join(platform, "holt.yml"), []byte("secrets:\n  values:\n    T: { from: \"file:"+src+"\" }\n"+string(data)), 0o644)
+	git(t, platform, "commit", "-qam", "secret")
+	git(t, platform, "tag", "v3")
+	data, _ = os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.ReplaceAll(string(data), "ref: v1", "ref: v3")), 0o644)
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+	Confirm = nil
+	if _, _, err := o.UpWith(context.Background(), shopDir, UpOptions{Label: "feat"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, feat.Members["api"].Checkout); got != headOf(t, platform) {
+		t.Errorf("feat's api still runs %s", got[:8])
+	}
+	if _, _, err := o.Up(context.Background(), shopDir); err != nil {
+		t.Fatal(err)
+	}
+}

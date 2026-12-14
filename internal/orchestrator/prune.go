@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -206,6 +207,19 @@ func unusedDownloads() []PruneItem {
 		return nil
 	}
 	all, err := workspace.All()
+	if c, cerr := config.Load(); err == nil {
+		err = cerr
+		// All skips a remote source that is fetched but unusable (edited,
+		// say), whose workspaces may still name downloads.
+		for _, src := range c.Sources() {
+			if err != nil || !src.Remote() {
+				continue
+			}
+			if _, _, ferr := src.Fetched(); ferr != nil && !errors.Is(ferr, config.ErrNotFetched) {
+				err = ferr
+			}
+		}
+	}
 	if err != nil {
 		warn("dataset downloads not checked: %v", err)
 		return nil
