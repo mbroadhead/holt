@@ -47,19 +47,24 @@ type Value struct {
 	// LooksLike is a regexp every value must match, such as ^test_ for a
 	// sandbox key: a live key in its place is refused.
 	LooksLike string `yaml:"looks_like"`
+	// Guard is a uses: credential's looks_like, checked as well as
+	// LooksLike: no layer's own pattern replaces it.
+	Guard string `yaml:"-"`
 }
 
-// Check refuses a value that does not match looks_like.
+// Check refuses a value that does not match looks_like, or the guard.
 func (v Value) Check(val []byte) error {
-	if v.LooksLike == "" {
-		return nil
-	}
-	re, err := regexp.Compile(v.LooksLike)
-	if err != nil {
-		return fmt.Errorf("looks_like: %w", err)
-	}
-	if !re.Match(val) {
-		return fmt.Errorf("the value does not look like %s; refused", v.LooksLike)
+	for _, p := range []string{v.LooksLike, v.Guard} {
+		if p == "" {
+			continue
+		}
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return fmt.Errorf("looks_like: %w", err)
+		}
+		if !re.Match(val) {
+			return fmt.Errorf("the value does not look like %s; refused", p)
+		}
 	}
 	return nil
 }

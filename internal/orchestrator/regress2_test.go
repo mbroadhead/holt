@@ -115,12 +115,12 @@ func TestRefCheckoutOffline(t *testing.T) {
 	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
 	git(t, base, "clone", "-q", origin, repo)
 	git(t, origin, "branch", "release-2")
-	path, err := RefCheckout("shop", "web", repo, "release-2")
+	path, err := RefCheckout("shop", "web", repo, "release-2", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	os.RemoveAll(origin)
-	if again, err := RefCheckout("shop", "web", repo, "release-2"); err != nil || again != path {
+	if again, err := RefCheckout("shop", "web", repo, "release-2", true); err != nil || again != path {
 		t.Fatalf("offline: %q %v", again, err)
 	}
 }

@@ -192,6 +192,11 @@ func TestUnboundCredentialRefusesUp(t *testing.T) {
 	if _, err := plan.Resolver().Env(context.Background()); err == nil || !strings.Contains(err.Error(), "does not look like") {
 		t.Fatalf("a live key passed the integration's looks_like: %v", err)
 	}
+	// A layer's own looks_like is checked as well, never instead.
+	plan.Secrets.Values["BILLING_API_KEY"] = secrets.Value{Value: "live_1", LooksLike: ".*"}
+	if _, err := plan.Resolver().Env(context.Background()); err == nil || !strings.Contains(err.Error(), "does not look like ^test_") {
+		t.Fatalf("a member's looks_like switched off the integration's: %v", err)
+	}
 }
 
 // Where a secret's copy is written, a backend's settings, and a team file's

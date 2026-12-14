@@ -20,6 +20,9 @@ type Registry struct {
 	Instances map[string]*Instance `json:"instances"`
 	Snapshots map[string]*Snapshot `json:"snapshots,omitempty"` // by workspace or project
 	Servers   map[string]*Server   `json:"servers,omitempty"`   // shared servers, by name
+	// Claims says instances record Claimed; a registry from before had no
+	// such record, and its adopted instances count as claimed (see load).
+	Claims bool `json:"claims,omitempty"`
 }
 
 // Server is one service server that every instance of a workspace or project
@@ -242,7 +245,15 @@ func locked(how int, fn func(*Registry) (bool, error)) error {
 		if r.Servers == nil {
 			r.Servers = map[string]*Server{}
 		}
+		if !r.Claims {
+			// An instance adopted before Claimed existed may hold databases a
+			// failed first up made: trusted as its own, so up and destroy work.
+			for _, inst := range r.Instances {
+				inst.Claimed = true
+			}
+		}
 	}
+	r.Claims = true
 	save, err := fn(r)
 	if err != nil || !save {
 		return err

@@ -29,6 +29,10 @@ func datasetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The key goes to recipients holt.yml names, so a person approves them first.
+			if err := plan.Approve(); err != nil {
+				return err
+			}
 			r := plan.Resolver()
 			// A replaced key leaves every file encrypted to the old one unreadable.
 			if has, err := r.Has(args[0], to); err != nil {

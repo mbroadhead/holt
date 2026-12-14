@@ -42,8 +42,8 @@ func defaultBinding(ws *workspace.Workspace, instance, name string, id gitwt.Ide
 		}
 		return binding{Checkout: mem.Path, Image: mem.Image}, nil
 	case mem.Ref != "":
-		path, err := RefCheckout(instance, name, mem.Path, mem.Ref)
-		return binding{Checkout: path, Owned: true, Ref: mem.Ref}, err
+		// Made by resolve, once it knows the member runs from it.
+		return binding{Checkout: refPath(instance, name), Owned: true, Ref: mem.Ref}, nil
 	}
 	if err := present(name, mem); err != nil {
 		return binding{}, err
@@ -61,10 +61,16 @@ func present(name string, mem workspace.Member) error {
 	return fmt.Errorf("member %s: %s does not exist", name, mem.Path)
 }
 
+func refPath(instance, member string) string {
+	return filepath.Join(registry.StateDir(), "worktrees", instance, member)
+}
+
 // RefCheckout is the worktree holt keeps for a member bound to a git ref,
-// under its state dir, made from the member's repo on first use.
-func RefCheckout(instance, member, repo, ref string) (string, error) {
-	path := filepath.Join(registry.StateDir(), "worktrees", instance, member)
+// under its state dir, made from the member's repo on first use. update
+// (holt up) moves one made before to the ref as it is now, fetching it if
+// only the remote has it; otherwise one made before is left as it is.
+func RefCheckout(instance, member, repo, ref string, update bool) (string, error) {
+	path := refPath(instance, member)
 	if strings.HasPrefix(ref, "-") { // git would read it as an option
 		return "", fmt.Errorf("member %s: ref %q must not start with -", member, ref)
 	}
@@ -72,6 +78,9 @@ func RefCheckout(instance, member, repo, ref string) (string, error) {
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)
 	}
 	_, statErr := os.Stat(path)
+	if statErr == nil && !update {
+		return path, nil
+	}
 	commit, err := gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
 		// Not here yet: a tag or branch only the remote has.

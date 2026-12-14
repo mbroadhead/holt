@@ -146,3 +146,41 @@ secrets:
 		t.Fatalf("revoked %q after the branch was renamed", log)
 	}
 }
+
+// A worktree switched to another branch after up: that branch's config is
+// not the instance's, so destroy runs none of its revoke commands.
+func TestRevokeSkipsAnotherBranchesConfig(t *testing.T) {
+	main, _ := setup(t)
+	t.Setenv("HOME", t.TempDir())
+	if _, _, _, err := secrets.Keygen(config.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	wt := main + "-mintc"
+	git(t, main, "worktree", "add", "-q", "-b", "mintc", wt)
+	os.WriteFile(filepath.Join(wt, "holt.yml"), []byte(`services:
+  postgres: {}
+secrets:
+  values:
+    GH_TOKEN:
+      mint: "echo tok-$HOLT_INSTANCE"
+      revoke: "echo $GH_TOKEN >> `+filepath.Join(main, "revoked.log")+`"
+`), 0o644)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	ctx := context.Background()
+	inst, _, err := o.Up(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SecretEnv(ctx, Target{Instance: inst.Name}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	git(t, wt, "add", "holt.yml")
+	git(t, wt, "commit", "-qm", "mint")
+	git(t, wt, "switch", "-q", "-c", "other")
+	if _, err := o.Destroy(ctx, Target{Instance: inst.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(main, "revoked.log")); len(log) != 0 {
+		t.Fatalf("revoked with another branch's config: %q", log)
+	}
+}
