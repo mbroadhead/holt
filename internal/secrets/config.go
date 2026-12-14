@@ -34,6 +34,9 @@ type BackendConfig struct {
 	// Checkout is the checkout whose config declared this team file, set by
 	// InCheckout: a grant names the file relative to it.
 	Checkout string `yaml:"-"`
+	// Member is the workspace member whose checkout that is, set by the
+	// plan: two members' files of one relative path are not one grant.
+	Member string `yaml:"-"`
 }
 
 type Value struct {
@@ -242,6 +245,9 @@ func (c Config) Describe(name, spec string) string {
 		file := b.File
 		if rel, err := filepath.Rel(b.Checkout, file); b.Checkout != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			file = filepath.ToSlash(rel)
+		}
+		if b.Member != "" {
+			file += " of member " + b.Member
 		}
 		parts = append(parts, "file "+file, "to "+strings.Join(slices.Sorted(slices.Values(c.recipientsOf(b))), " "))
 	}

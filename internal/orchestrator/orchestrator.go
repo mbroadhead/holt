@@ -295,6 +295,12 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		}
 		layers = append(layers, mm.Services)
 		plan.Secrets = plan.Secrets.Merge(mm.Secrets)
+		for n, b := range mm.Secrets.Backends { // won the merge: last wins
+			if b.File != "" {
+				b.Member = name
+				plan.Secrets.Backends[n] = b
+			}
+		}
 		if ws.Scoped {
 			if mm.WebPort != "" {
 				return Plan{}, fmt.Errorf("member %s: web_port %s does not route a scenario component; use provides: { http: { service: ..., port: ... } }", name, mm.WebPort)

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	agelib "filippo.io/age"
 	"os"
 	"path/filepath"
 	"slices"
@@ -255,5 +256,26 @@ func TestTeamFileGrantSameInEveryWorktree(t *testing.T) {
 	}
 	if a, b := Grants(plan("/src/web", "/src/api")), Grants(plan("/src/web", "/wt/api-feature")); !slices.Equal(a, b) {
 		t.Fatalf("a member's team file: %q\n%q", a, b)
+	}
+}
+
+// Two members' team files of one relative path are two grants: another member
+// declaring the backend, and winning the merge, asks again.
+func TestTeamFileGrantNamesItsMember(t *testing.T) {
+	web, api := shop(t)
+	id, _ := agelib.GenerateX25519Identity()
+	team := "secrets:\n  recipients: [" + id.Recipient().String() + "]\n  backends:\n    team: { type: age, file: secrets.age }\n"
+	os.WriteFile(filepath.Join(api, "holt.yml"), []byte(team+"  values:\n    KEY: { from: \"team:KEY\" }\n"), 0o644)
+	grants := func() []string {
+		plan, err := Resolve(api)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Grants(plan)
+	}
+	before := grants()
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte(team), 0o644)
+	if after := grants(); slices.Equal(before, after) {
+		t.Fatalf("web's team file took api's grant: %q", after)
 	}
 }
