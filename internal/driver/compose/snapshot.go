@@ -115,15 +115,27 @@ func restore(ctx context.Context, inst *registry.Instance, r *driver.Restore) er
 		return err
 	}
 	for _, svc := range r.Services {
-		from := snapVolume(r.Name, svc)
-		if old := legacySnapVolume(r.Name, svc); from != old && exec.CommandContext(ctx, "docker", "volume", "inspect", from).Run() != nil && exec.CommandContext(ctx, "docker", "volume", "inspect", old).Run() == nil {
-			from = old
-		}
-		if err := copyVolume(ctx, from, volume(inst, svc)); err != nil {
+		if err := copyVolume(ctx, snapSource(ctx, r.Name, svc), volume(inst, svc)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// snapSource is the volume restore reads svc's snapshot name from: the
+// setup's own, else a legacy one this setup took. The default setup still
+// writes legacy volumes, so one whose state label is another setup's is not
+// this setup's snapshot.
+func snapSource(ctx context.Context, name, svc string) string {
+	from, old := snapVolume(name, svc), legacySnapVolume(name, svc)
+	if from == old || exec.CommandContext(ctx, "docker", "volume", "inspect", from).Run() == nil {
+		return from
+	}
+	out, err := exec.CommandContext(ctx, "docker", "volume", "inspect", "--format", `{{index .Labels "dev.holt.state"}}`, old).Output()
+	if err == nil && strings.TrimSpace(string(out)) == registry.StateDir() {
+		return old
+	}
+	return from
 }
 
 func copyVolume(ctx context.Context, from, to string) error {
