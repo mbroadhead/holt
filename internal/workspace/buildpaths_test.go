@@ -216,6 +216,13 @@ func TestBuildPathsHoltVars(t *testing.T) {
 	if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
 		t.Errorf("dockerfile out of a member: dynamic %v, err %v", dynamic, err)
 	}
+	// A dockerfile's own variable followed by .., which joining a plain context would clean away.
+	for _, df := range []string{"${HOLT_WORKSPACE_DIR}/../other-repo/Dockerfile", "${HOLT_CHECKOUT_ACHSITE}/../../x"} {
+		os.WriteFile(f, []byte("services:\n  app:\n    build: {context: ., dockerfile: \""+df+"\"}\n"), 0o644)
+		if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
+			t.Errorf("%s: dynamic %v, err %v", df, dynamic, err)
+		}
+	}
 }
 
 // An include list starting with a member's file resolves the rest from the

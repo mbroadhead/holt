@@ -50,6 +50,6 @@ a `.env` cannot override. So `buildPaths` now resolves `HOLT_WORKSPACE_DIR` to t
 workspace folder and names a `HOLT_CHECKOUT_<MEMBER>` path by the member's path, not
 its contents, since it holds the member's own code. Only members of the workspace
 count: holt does not set the variable for any other name, so a `.env` can. Defaults,
-`..` and other variables stay dynamic. To keep that safe, a member path inside or
-holding any setup's clones of remote sources is refused.
+`..` and other variables stay dynamic, including a `..` in a dockerfile. To keep that safe, a remote
+workspace member path inside or holding any setup's clones of remote sources is refused.
 `ach` now grants `ach/compose.yml`'s folder by tree and the `achsite` checkout's path.

@@ -72,11 +72,18 @@ func TestComposeFilesAndMemberWebPort(t *testing.T) {
 	gitInit(t, filepath.Join(dir, "web"))
 	os.MkdirAll(filepath.Join(dir, "env"), 0o755)
 	os.WriteFile(filepath.Join(dir, "env", "compose.yml"), []byte("services: {}\n"), 0o644)
-	load := func(body string) (*Workspace, error) {
+	loadIn := func(dir, body string) (*Workspace, error) {
 		file := filepath.Join(dir, "shop.yml")
 		os.WriteFile(file, []byte("name: shop\n"+body), 0o644)
 		return Load(file)
 	}
+	load := func(body string) (*Workspace, error) { return loadIn(dir, body) }
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("workspace_dirs:\n  - git: https://example.com/acme/team.git\n"), 0o644)
+	c, _ := config.Load()
+	team := c.Sources()[0].Dir()
+	os.MkdirAll(team, 0o755)
 
 	ws, err := load("members:\n  web: { path: web, web_port: app }\ncompose_files: [env/compose.yml]\n")
 	if err != nil {
@@ -88,20 +95,28 @@ func TestComposeFilesAndMemberWebPort(t *testing.T) {
 	cases := map[string]string{
 		"members:\n  web: { path: web }\ncompose_files: [env/missing.yml]\n":               "compose_files",
 		"members:\n  web: { path: web, web_port: app, compose: { build: ., port: 80 } }\n": "drop one",
-		// compose reads a member's checkout unapproved, so it must not be a source's clone.
-		"members:\n  web: { path: " + clone + " }\n": "holt's clones",
-		"members:\n  web: { path: " + other + " }\n": "holt's clones", // another setup's
-		"members:\n  web: { path: / }\n":             "holt's clones", // holds them
-	}
-	// A case-insensitive file system names the clone in other case too.
-	if upper := strings.ToUpper(clone); upper != clone {
-		if _, err := os.Stat(upper); err == nil {
-			cases["members:\n  web: { path: "+upper+" }\n"] = "holt's clones"
-		}
 	}
 	for body, want := range cases {
 		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+	// A source's compose files read a member's checkout unapproved, so it must
+	// not be a source's clone. A local file's compose files are the person's own.
+	clones := []string{clone, other /* another setup's */, "/" /* holds them */}
+	// A case-insensitive file system names the clone in other case too.
+	if upper := strings.ToUpper(clone); upper != clone {
+		if _, err := os.Stat(upper); err == nil {
+			clones = append(clones, upper)
+		}
+	}
+	for _, p := range clones {
+		body := "members:\n  web: { path: " + p + " }\n"
+		if _, err := loadIn(team, body); err == nil || !strings.Contains(err.Error(), "holt's clones") {
+			t.Errorf("source %q: got %v, want holt's clones", body, err)
+		}
+		if _, err := load(body); err != nil {
+			t.Errorf("local %q: %v", body, err)
 		}
 	}
 }

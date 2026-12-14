@@ -445,6 +445,7 @@ func (ws *Workspace) check() error {
 		return errors.New("no members")
 	}
 	var repos map[string]Repo // read once, if a member names one
+	inSource := remoteOf(ws.File) != nil
 	for name, m := range ws.Members {
 		if !nameRE.MatchString(name) || strings.HasPrefix(name, "gw-") || strings.HasPrefix(name, "proxy-") || strings.HasPrefix(name, "holt-") {
 			return fmt.Errorf("member %q: use lowercase letters, digits and dashes, not starting gw-, proxy- or holt-", name)
@@ -470,13 +471,14 @@ func (ws *Workspace) check() error {
 			m.Path, m.URL = r.Path, r.URL
 		case m.Path == "":
 			return fmt.Errorf("member %s: path or repo is required", name)
-		case relative(m.Path) && remoteOf(ws.File) != nil:
+		case relative(m.Path) && inSource:
 			return fmt.Errorf("member %s: path %q would be inside holt's clone of the source; use repo: with a repos.yml entry, ~/... or an absolute path", name, m.Path)
 		}
 		m.Path = expand(m.Path, filepath.Dir(ws.File))
 		// A source's compose files read HOLT_CHECKOUT_<MEMBER> paths unapproved, as a member's own code.
+		// A local file's compose files are the person's own, so its members may be anywhere.
 		for _, d := range sourcesDirs() {
-			if within(m.Path, d) || within(d, m.Path) {
+			if inSource && (within(m.Path, d) || within(d, m.Path)) {
 				return fmt.Errorf("member %s: path %s is inside or holds holt's clones of remote sources at %s; check the repo out elsewhere", name, m.Path, d)
 			}
 		}
