@@ -169,3 +169,51 @@ func TestRotateKeyRefusesAStoreInASourceClone(t *testing.T) {
 		t.Fatal("the store in the clone changed")
 	}
 }
+
+// Another file's datasets count as sharing the key only when they read the
+// same entry of the same store, whatever the secret is called there.
+func TestRotateKeySharingByStoreAndEntry(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	_, pub, _ := dataset.Keygen()
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	web := filepath.Join(base, "web")
+	repo(t, web, map[string]string{"README": "web"})
+	wsDir := filepath.Join(cfg, "workspaces")
+	os.MkdirAll(wsDir, 0o755)
+	write := func(name, secretsYAML, key string) {
+		os.WriteFile(filepath.Join(wsDir, name+".yml"), []byte(fmt.Sprintf("name: %s\nmembers:\n  web: { path: %s }\nsecrets:\n  recipients: [%s]\n%s\ndatasets:\n  db: { url: d.age, sha256: %s, key: %s, run: cat }\n", name, web, pub, secretsYAML, strings.Repeat("a", 64), key)), 0o644)
+	}
+	write("acme", "  backends:\n    team: { type: age, file: team.age }\n  values:\n    DATA_KEY: { from: team }", "DATA_KEY")
+	real, _ := filepath.EvalSymlinks(wsDir) // macOS: /var is /private/var, as the loader names files
+	acme, store := filepath.Join(real, "acme.yml"), filepath.Join(real, "team.age")
+
+	// Same name, each in its own personal store: not shared.
+	write("beta", "  values:\n    DATA_KEY: { from: age }", "DATA_KEY")
+	if got, err := sharingKey(acme, store, "DATA_KEY"); err != nil || len(got) != 0 {
+		t.Fatalf("a personal store of its own counted as shared: %v %v", got, err)
+	}
+	// Another name reading the same entry of the same file: shared.
+	write("beta", "  backends:\n    acme-team: { type: age, file: team.age }\n  values:\n    DS_KEY: { from: \"acme-team:DATA_KEY\" }", "DS_KEY")
+	if got, err := sharingKey(acme, store, "DATA_KEY"); err != nil || len(got) != 1 {
+		t.Fatalf("the same entry under another name was missed: %v %v", got, err)
+	}
+}
+
+// Rotation writes entry name: a from: reading another entry, or a kept copy
+// that would keep serving the old key, is refused before anything is written.
+func TestRotateKeyRefusesRefAndKeep(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	t.Setenv("HOLT_CONFIG_DIR", t.TempDir())
+	ws := &workspace.Workspace{File: "/x/shop.yml", Datasets: map[string]dataset.Dataset{"db": {URL: "d.age", Key: "DATA_KEY", Run: "cat"}}}
+	for v, want := range map[secrets.Value]string{
+		{From: "team:dumps_key"}:    "reads entry dumps_key",
+		{From: "team", Keep: "age"}: "keeps a copy",
+	} {
+		plan := Plan{Group: "shop", Workspace: ws, Secrets: secrets.Config{Values: map[string]secrets.Value{"DATA_KEY": v}}}
+		if _, err := plan.RotateKey(context.Background(), "DATA_KEY", t.TempDir()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v", v, err)
+		}
+	}
+}

@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/dataset"
+	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
@@ -51,37 +53,37 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no dataset in %s has key %s", p.Workspace.File, name)
 	}
-	// Another file's datasets may be encrypted to the same key in the same
-	// store; once the store holds only the new key, nothing opens them.
-	all, err := workspace.All()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	var others []string
-	for _, ws := range all {
-		if ws.File == p.Workspace.File {
-			continue
-		}
-		for _, d := range ws.Datasets {
-			if d.Key == name {
-				others = append(others, ws.File)
-				break
-			}
-		}
-	}
-	if len(others) > 0 {
-		return nil, fmt.Errorf("datasets in %s use key %s too, and would be left encrypted to a key no store holds; give them a secret of their own first", strings.Join(others, ", "), name)
-	}
+	v := p.Secrets.Values[name]
 	r := p.Resolver()
 	r.For = "dataset rotate " + name
+	// Set writes entry name, so only a from: that reads entry name (no ref of
+	// its own) and no kept copy elsewhere (which would keep serving the old
+	// key) take the new key where it is read.
+	if _, ref, _ := strings.Cut(v.From, ":"); ref != "" && ref != name {
+		return nil, fmt.Errorf("secret %s reads entry %s of its store, but rotation writes entry %s; rotate it by hand", name, ref, name)
+	}
+	if v.Keep != "" {
+		return nil, fmt.Errorf("secret %s keeps a copy in %s, which would keep serving the old key; rotate it by hand", name, v.Keep)
+	}
 	// Only an age store holt may write can take the new key: check before any
 	// file is written.
-	if _, err := r.Has(name, p.Secrets.Values[name].From); err != nil {
+	if _, err := r.Has(name, v.From); err != nil {
 		return nil, fmt.Errorf("secret %s: %w; rotate a key holt does not keep by hand", name, err)
 	}
-	if path, err := r.StorePath(name, p.Secrets.Values[name].From); err != nil {
+	store, err := r.StorePath(name, v.From)
+	if err != nil {
 		return nil, err
-	} else if err := secrets.Writable(path); err != nil {
+	}
+	// Another file's datasets may be encrypted to the same entry of the same
+	// store; once it holds only the new key, nothing opens them.
+	others, err := sharingKey(p.Workspace.File, store, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(others) > 0 {
+		return nil, fmt.Errorf("datasets in %s use entry %s of %s too, and would be left encrypted to a key no store holds; give them a secret of their own first", strings.Join(others, ", "), name, store)
+	}
+	if err := secrets.Writable(store); err != nil {
 		return nil, fmt.Errorf("secret %s: %w", name, err)
 	}
 	old, err := r.Value(ctx, name)
@@ -115,7 +117,40 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 		}
 		out = append(out, Rotated{n, file, url, sum})
 	}
-	return out, r.Set(name, p.Secrets.Values[name].From, []byte(key))
+	return out, r.Set(name, v.From, []byte(key))
+}
+
+// sharingKey names the workspace files other than file whose datasets read
+// entry ref of the age store at store. A key a member's holt.yml defines is
+// not in its workspace file, so where it reads is unknown: counted as shared.
+func sharingKey(file, store, ref string) ([]string, error) {
+	all, err := workspace.All()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var out []string
+	for _, ws := range all {
+		if ws.File == file {
+			continue
+		}
+		r := &secrets.Resolver{Config: ws.Secrets, Group: ws.Name, StateDir: registry.StateDir(), ConfigDir: config.Dir()}
+		for _, d := range ws.Datasets {
+			v, ok := ws.Secrets.Values[d.Key]
+			if !ok {
+				out = append(out, ws.File)
+				break
+			}
+			_, theirs, _ := strings.Cut(v.From, ":")
+			if theirs == "" {
+				theirs = d.Key
+			}
+			if path, err := r.StorePath(d.Key, v.From); err == nil && path == store && theirs == ref {
+				out = append(out, ws.File)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // RotateNextSteps is what a person must do after RotateKey replaced the key
