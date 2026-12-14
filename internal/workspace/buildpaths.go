@@ -67,19 +67,30 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		}
 		var refs, files []string
 		var next []item // files read next, each with the base its paths resolve against
+		// follow returns the folder an include's .env is read from: none for a member's own.
 		follow := func(set []string, base string) string {
+			env := base
 			for i, p := range set {
 				p, member := holtVars(p, wsDir, members)
-				if member || strings.Contains(p, "$") || remote(p) {
+				if member {
+					if i == 0 && base == "" {
+						base = filepath.Dir(p) // compose resolves the rest of the list from the member's folder
+					} else if base != filepath.Dir(p) {
+						dynamic = true // its relative paths resolve into the source, from a file holt does not read
+					}
+					continue
+				}
+				if strings.Contains(p, "$") || remote(p) {
 					continue
 				}
 				p = expand(p, dir)
 				if i == 0 && base == "" {
 					base = filepath.Dir(p)
+					env = base
 				}
 				next = append(next, item{p, base})
 			}
-			return base
+			return env
 		}
 		// An include's files are interpolated from its env_file, else its project_directory's .env.
 		envFiles := func(n yaml.Node, base string) {
