@@ -494,10 +494,17 @@ name one of them.
 
 **Bindings.** A component runs from a checkout of its repo, as a workspace
 member does: the one `holt up` ran in, else a worktree on the same branch, else
-the main checkout. `ref:` runs it from a git ref instead, in a worktree that
-holt keeps under its state dir. `image:` runs a prebuilt image in place of the
-one compose service that builds, and the component's definition is still read
-from its main checkout. A component has one or the other.
+the main checkout. `ref:` runs it from a git ref (a branch, tag or commit)
+instead, in a worktree that holt keeps under its state dir. Each `holt up`
+fetches the ref from origin, which never prompts and gives up after a minute,
+and moves the worktree to it. The repo's own ref wins when it is ahead of
+origin's. When the fetch fails, as offline, holt warns and keeps the commit the
+worktree already has. `image:` runs a prebuilt image in place of the one
+compose service that builds, and the component's definition is still read
+from its main checkout. A component has one or the other. `holt bind` clears
+either one and pins the component to the checkout you name. It removes holt's
+ref worktree, unless it has local changes or commits on no branch, which
+holt leaves in place and stops using until you remove it.
 
 ```yaml
 components:
