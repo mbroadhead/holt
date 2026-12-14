@@ -423,3 +423,56 @@ func TestBindAwayFromALegacyOwnedCheckout(t *testing.T) {
 		t.Fatalf("user's checkout touched: %v", err)
 	}
 }
+
+// holt up does not move a ref worktree off commits made on its detached HEAD,
+// which only its reflog would hold, and which a later bind or destroy deletes.
+func TestRefCheckoutKeepsDetachedCommits(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, path, "commit", "-q", "--allow-empty", "-m", "fix on the detached HEAD")
+	mine := headOf(t, path)
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "upstream")
+	if _, err := RefCheckout("shop", "web", repo, "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, path); got != mine {
+		t.Errorf("ref worktree moved to %.8s off the user's commit %.8s", got, mine)
+	}
+	if why := unsaved(path); why == "" {
+		t.Error("the user's commit counts as nothing unsaved")
+	}
+}
+
+// Binding away from a ref keeps holt's ref worktree when it holds ignored
+// files, such as a .env.local, which git status does not list.
+func TestBindAwayFromARefKeepsIgnoredFiles(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	ref := refPath("market", "api")
+	exclude := filepath.Join(platform, ".git", "info", "exclude")
+	data, _ := os.ReadFile(exclude)
+	os.WriteFile(exclude, append(data, "\n.env.local\n"...), 0o644)
+	os.WriteFile(filepath.Join(ref, ".env.local"), []byte("TOKEN=x"), 0o644)
+	mine := platform + "-mine4"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine4", mine)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ref, ".env.local")); err != nil {
+		t.Fatalf("ignored file lost: %v", err)
+	}
+}
