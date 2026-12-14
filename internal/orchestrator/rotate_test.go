@@ -83,7 +83,8 @@ datasets:
 	}
 	// What to do next names the store, the workspace file, and each step.
 	steps := plan.RotateNextSteps("DATA_KEY", done)
-	for _, want := range []string{filepath.Join(wsDir, "team.age"), "no instance on this machine can load", "1. in " + filepath.Join(wsDir, "shop.yml"), "2. commit"} {
+	real, _ := filepath.EvalSymlinks(wsDir) // macOS: /var is /private/var
+	for _, want := range []string{filepath.Join(real, "team.age"), "no instance on this machine can load", "1. in " + filepath.Join(real, "shop.yml"), "2. commit"} {
 		if !strings.Contains(steps, want) {
 			t.Errorf("next steps lack %q:\n%s", want, steps)
 		}
