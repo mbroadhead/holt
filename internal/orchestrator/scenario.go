@@ -128,6 +128,11 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	if statErr == nil {
 		// Made before: move it to the ref as it is now, which may have changed.
 		if head, _ := gitOut(path, "rev-parse", "HEAD"); head != commit {
+			// Commits made on its detached HEAD would be left to its reflog alone, which a later remove deletes.
+			if gitIn(path, "merge-base", "--is-ancestor", "HEAD", commit) != nil && unheld(path) {
+				warn("member %s: %s has commits no branch holds, so it stays where it is, not at %s: put them on a branch (git -C %s branch <name>) for holt up to move it", member, path, ref, path)
+				return path, nil
+			}
 			if err := gitIn(path, "checkout", "--quiet", "--detach", commit); err != nil {
 				return "", fmt.Errorf("member %s: moving to %s: %w", member, ref, err)
 			}
@@ -155,6 +160,11 @@ func originFile(path string) string {
 	return filepath.Join(dir, "holt-origin")
 }
 
+// headFile, beside originFile, records the commit holt last moved the worktree to.
+func headFile(origin string) string {
+	return filepath.Join(filepath.Dir(origin), "holt-head")
+}
+
 func readOrigin(path string) string {
 	f := originFile(path)
 	if f == "" {
@@ -169,6 +179,8 @@ func writeOrigin(path, ref, commit string, fromOrigin bool) {
 	if f == "" {
 		return
 	}
+	// The commit holt put there, wherever from: no work of the user's (unheld).
+	os.WriteFile(headFile(f), []byte(commit+"\n"), 0o644)
 	if !fromOrigin {
 		os.Remove(f)
 		return
@@ -210,9 +222,9 @@ func gitIn(dir string, args ...string) error {
 }
 
 // unsaved says what in the checkout at path removing it would lose: local
-// changes, or commits on its HEAD no branch, tag or remote ref holds, nor
-// origin's commit holt put there. Empty
-// when nothing, or path is no checkout.
+// changes, ignored files (a .env.local, a dev database) other than holt's own
+// .holt, or commits on its HEAD no ref holds (unheld). Empty when nothing, or
+// path is no checkout.
 func unsaved(path string) string {
 	if _, err := os.Stat(path); err != nil {
 		return ""
@@ -220,14 +232,29 @@ func unsaved(path string) string {
 	if dirty, err := gitwt.Dirty(path); err != nil || dirty != "" {
 		return "has local changes"
 	}
+	if out, err := gitOut(path, "status", "--porcelain", "--ignored", "--", ".", ":(exclude).holt"); err != nil || out != "" {
+		return "has ignored files"
+	}
+	if unheld(path) {
+		return "has commits no branch holds"
+	}
+	return ""
+}
+
+// unheld: the checkout at path has commits on its HEAD no branch, tag or
+// remote ref holds, nor the commit holt last put there.
+func unheld(path string) bool {
 	args := []string{"rev-list", "-n1", "HEAD", "--not", "--branches", "--tags", "--remotes"}
 	if c, _, ok := strings.Cut(readOrigin(path), " "); ok {
 		args = append(args, c) // origin's commit holt checked out, held by no ref of the repo
 	}
-	if out, err := gitOut(path, args...); err != nil || out != "" {
-		return "has commits no branch holds"
+	if f := originFile(path); f != "" {
+		if b, err := os.ReadFile(headFile(f)); err == nil {
+			args = append(args, strings.TrimSpace(string(b)))
+		}
 	}
-	return ""
+	out, err := gitOut(path, args...)
+	return err != nil || out != ""
 }
 
 // dropOwned removes the worktrees holt made for an instance's ref bindings.
