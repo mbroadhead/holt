@@ -236,6 +236,24 @@ func TestCommandSourceAndLooksLike(t *testing.T) {
 	}
 }
 
+// A refused value never replaces the copy kept of a good one.
+func TestRefusedValueIsNotKept(t *testing.T) {
+	cfgDir, stateDir := env(t)
+	src := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(src, []byte("test_1"), 0o600)
+	r := &Resolver{Config: Config{Values: map[string]Value{"KEY": {From: "file:" + src, Keep: "age", LooksLike: "^test_"}}}, Group: "shop", StateDir: stateDir, ConfigDir: cfgDir}
+	if _, err := r.Pull(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(src, []byte("live_1"), 0o600)
+	if _, err := r.Pull(context.Background(), nil); err == nil {
+		t.Fatal("a live key was pulled")
+	}
+	if e, _, _ := r.personal().Entry("KEY"); string(e.Value) != "test_1" {
+		t.Fatalf("the kept copy is now %q", e.Value)
+	}
+}
+
 // A team store inside holt's clone of a remote source is never written: set
 // and rekey are refused with what to do instead, and a kept copy there is
 // skipped, with a warning, rather than failing the value.

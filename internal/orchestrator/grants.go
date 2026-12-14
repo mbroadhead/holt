@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
 
@@ -190,12 +191,25 @@ func Pending(plan Plan) ([]string, error) {
 // ErrNotApproved is returned when a config widened and no person approved it.
 var ErrNotApproved = errors.New("not approved")
 
+// Approve is approve for a command outside holt up that reaches a secret's
+// source, such as holt secret pull: a command: source is shell from holt.yml.
+func (p Plan) Approve() error { return approve(p, false) }
+
 // approve checks the plan against the approved grants. Narrowing is recorded
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
 // With snapshot it also needs the plan's snapshot grants.
 func approve(plan Plan, snapshot bool) error {
-	if ws := plan.Workspace; ws != nil && len(ws.Unbound) > 0 {
-		return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(ws.Unbound, ", "), config.BindingsPath())
+	if ws := plan.Workspace; ws != nil {
+		// Unbound by the workspace, but a member's holt.yml or holt.local.yml may supply it.
+		var unbound []string
+		for _, u := range ws.Unbound {
+			if f := strings.Fields(u); len(f) == 0 || plan.Secrets.Values[f[len(f)-1]] == (secrets.Value{}) {
+				unbound = append(unbound, u)
+			}
+		}
+		if len(unbound) > 0 {
+			return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(unbound, ", "), config.BindingsPath())
+		}
 	}
 	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {

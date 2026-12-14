@@ -252,6 +252,10 @@ func (r *Resolver) fetch(ctx context.Context, name string, force bool) ([]byte, 
 		}
 		return nil, fmt.Errorf("secret %s from %s: %w", name, v.From, err)
 	}
+	// Checked before it is kept: a refused value must not replace a good copy.
+	if err := v.Check(val); err != nil {
+		return nil, fmt.Errorf("secret %s from %s: %w", name, v.From, err)
+	}
 	if keep != nil {
 		if err := keep.Put(map[string]Entry{name: {Value: val, Source: bc.Type + ":" + ref, Version: ver, Fetched: r.now()}}); err != nil {
 			return nil, fmt.Errorf("secret %s: keeping it: %w", name, err)

@@ -88,10 +88,15 @@ func secretCmd() *cobra.Command {
 		Use:   "pull [NAME...]",
 		Short: "Fetch secrets from their sources into their stores now",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := resolver()
+			plan, err := orchestrator.Resolve(cwd())
 			if err != nil {
 				return err
 			}
+			// Sources run what holt.yml names, so as for holt up a person approves them first.
+			if err := plan.Approve(); err != nil {
+				return err
+			}
+			r := plan.Resolver()
 			pulled, err := r.Pull(cmd.Context(), args)
 			if len(pulled) > 0 {
 				fmt.Printf("pulled %s\n", strings.Join(pulled, ", "))

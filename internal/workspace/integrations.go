@@ -209,6 +209,12 @@ func (ws *Workspace) applyUses() error {
 		}
 		for _, cname := range slices.Sorted(maps.Keys(e.Credentials)) {
 			c := e.Credentials[cname]
+			if c.LooksLike != "" {
+				if ws.LooksLike == nil {
+					ws.LooksLike = map[string]string{}
+				}
+				ws.LooksLike[cname] = c.LooksLike
+			}
 			if _, own := ws.Secrets.Values[cname]; own {
 				continue // the workspace's own secrets: entry wins
 			}
