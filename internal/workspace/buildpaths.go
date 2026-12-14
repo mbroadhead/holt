@@ -212,8 +212,8 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 				switch {
 				case filepath.IsAbs(b.Dockerfile): // read where it is, whatever the context
 					refs = append(refs, b.Dockerfile)
-				case b.Dockerfile != "" && strings.Contains(ctx, "$"):
-					// Not cleaned: a .. would cancel the variable and hide it.
+				case b.Dockerfile != "" && (strings.Contains(ctx, "$") || strings.Contains(b.Dockerfile, "$") && !remote(ctx)):
+					// Not cleaned: a .. would cancel a variable in either and hide it.
 					refs = append(refs, ctx+"/"+b.Dockerfile)
 				case b.Dockerfile != "" && !remote(ctx):
 					refs = append(refs, filepath.Join(ctx, b.Dockerfile))
