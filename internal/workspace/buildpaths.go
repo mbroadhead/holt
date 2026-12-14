@@ -12,9 +12,9 @@ import (
 
 // buildPaths is every file and folder a compose file makes docker read code
 // from, beyond its own folder: build contexts, dockerfiles, additional
-// contexts, the host side of bind mounts, config and secret files, the
-// compose files it includes or extends, followed through those, and the env
-// files an include interpolates its files with. dynamic reports a path compose would
+// contexts, the host side of bind mounts, config and secret files, services'
+// env and label files, the compose files it includes or extends, followed
+// through those, and the env files an include interpolates its files with. dynamic reports a path compose would
 // interpolate (${...}), which holt cannot pin to one place: the value, or one
 // overriding a default, can come from a .env the source ships. holt's own
 // variables are the exception, as holt sets them in compose's environment,
@@ -65,6 +65,9 @@ files:
 				Build   yaml.Node   `yaml:"build"`
 				Extends yaml.Node   `yaml:"extends"` // a service of this file, or {service, file}
 				Volumes []yaml.Node `yaml:"volumes"` // src:dst[:mode], or {type, source, target}
+				// The container's environment and labels: path, [path], or [{path}].
+				EnvFile   yaml.Node `yaml:"env_file"`
+				LabelFile yaml.Node `yaml:"label_file"`
 			} `yaml:"services"`
 			Volumes map[string]struct {
 				DriverOpts map[string]string `yaml:"driver_opts"` // {type: none, o: bind, device: path} is a bind mount
@@ -172,6 +175,28 @@ files:
 			envFiles(inc.EnvFile, follow(set, incBase))
 		}
 		for _, svc := range doc.Services {
+			for _, n := range []*yaml.Node{deref(&svc.EnvFile), deref(&svc.LabelFile)} {
+				items := []*yaml.Node{n}
+				if n.Kind == yaml.SequenceNode {
+					items = n.Content
+				}
+				for _, e := range items {
+					if e = deref(e); e.Kind == yaml.MappingNode {
+						var f struct {
+							Path string `yaml:"path"`
+						}
+						if err := e.Decode(&f); err != nil {
+							dynamic = true
+							continue files
+						}
+						if f.Path != "" {
+							refs = append(refs, f.Path)
+						}
+					} else if e.Kind == yaml.ScalarNode && e.Value != "" {
+						refs = append(refs, e.Value)
+					}
+				}
+			}
 			if extends := deref(&svc.Extends); extends.Kind == yaml.MappingNode {
 				var e struct {
 					File string `yaml:"file"`

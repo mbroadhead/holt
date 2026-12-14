@@ -658,15 +658,21 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		dir, opts.Label, opts.Scenario = inst.Root, inst.Label, inst.Workspace
 	}
-	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	if plan.Conflict != "" {
-		return nil, nil, errors.New(plan.Conflict)
-	}
-	if err := approve(plan, false); err != nil {
-		return nil, nil, err
+	// Approved twice: first as the ref worktrees are, so a changed ref is
+	// approved before up moves its worktree there, then as up moved them.
+	var plan Plan
+	var err error
+	for _, move := range []bool{false, true} {
+		plan, err = resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, move)
+		if err != nil {
+			return nil, nil, err
+		}
+		if plan.Conflict != "" {
+			return nil, nil, errors.New(plan.Conflict)
+		}
+		if err := approve(plan, false); err != nil {
+			return nil, nil, err
+		}
 	}
 	if opts.Capture {
 		// After approve: capture only narrows, and the config's grants stay recorded as they are.
@@ -1343,8 +1349,10 @@ func runHook(inst *registry.Instance, name string) error {
 	if err != nil {
 		return err
 	}
-	// A grant waiting for a person, or a credential no longer bound, must not keep services from stopping.
-	if err := runEach(runs, name); errors.Is(err, ErrNotApproved) || errors.Is(err, workspace.ErrUnbound) {
+	// A grant waiting for a person, or a credential no longer bound, must not
+	// keep services from stopping. Destroy deletes data its hook may back up
+	// first, so there it stops destroy.
+	if err := runEach(runs, name); name == "before_down" && (errors.Is(err, ErrNotApproved) || errors.Is(err, workspace.ErrUnbound)) {
 		warn("%s of %s skipped: %v", name, inst.Name, err)
 	} else if err != nil {
 		return err

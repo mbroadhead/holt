@@ -279,3 +279,28 @@ func TestTeamFileGrantNamesItsMember(t *testing.T) {
 		t.Fatalf("web's team file took api's grant: %q", after)
 	}
 }
+
+// A before_destroy hook whose secrets wait for a person stops destroy before
+// any data goes; a before_down hook in the same state is skipped.
+func TestDestroyHookWaitingForApprovalKeepsData(t *testing.T) {
+	main, _ := setup(t)
+	f := &fakeDriver{ups: map[string][]string{}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, main); err != nil {
+		t.Fatal(err)
+	}
+	Confirm = nil
+	src := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(src, []byte("tok"), 0o600)
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services:\n  postgres: {}\nhooks:\n  before_down: [\"echo down >> down.log\"]\n  before_destroy: [\"echo backup >> backup.log\"]\nsecrets:\n  values:\n    API_TOKEN: { from: \"file:"+src+"\" }\n"), 0o644)
+	if _, err := o.Down(ctx, Target{Dir: main}); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if _, err := o.Destroy(ctx, Target{Dir: main}); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("destroy: %v", err)
+	}
+	if len(f.destroyed) != 0 {
+		t.Fatalf("data destroyed without the hook: %v", f.destroyed)
+	}
+}
