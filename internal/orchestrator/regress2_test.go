@@ -536,3 +536,28 @@ func TestUnsavedKeepsIgnoredFilesInDirectories(t *testing.T) {
 		os.RemoveAll(filepath.Join(path, strings.Split(f, "/")[0]))
 	}
 }
+
+// An untracked file counts as unsaved even where the repo hides untracked
+// files from a plain git status.
+func TestUnsavedSeesUntrackedWithShowUntrackedNo(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "repo")
+	os.MkdirAll(repo, 0o755)
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "config", "status.showUntrackedFiles", "no")
+	os.WriteFile(filepath.Join(repo, "README"), nil, 0o644)
+	git(t, repo, "add", "README")
+	git(t, repo, "commit", "-q", "-m", "init")
+	path, err := RefCheckout("shop", "web", repo, "main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := unsaved(path); why != "" {
+		t.Fatalf("a clean ref worktree counts as unsaved: %s", why)
+	}
+	os.WriteFile(filepath.Join(path, "new.txt"), []byte("x"), 0o644)
+	if why := unsaved(path); why == "" {
+		t.Error("an untracked file counts as nothing unsaved under status.showUntrackedFiles=no")
+	}
+}
