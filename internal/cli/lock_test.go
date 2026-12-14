@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestCheckoutLock(t *testing.T) {
@@ -46,6 +47,54 @@ func TestRunHoldingReleasesOnExit(t *testing.T) {
 	}
 	if again, err := checkoutLock(dir, "watch", "b", 2); err != nil {
 		t.Fatalf("a background child kept the claim: %v", err)
+	} else {
+		again.Close()
+	}
+}
+
+// holt killed while its process runs: the process still has the claim.
+func TestCheckoutLockHeldByOrphan(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := checkoutLock(dir, "web", "a", 999999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordChild(lock, os.Getpid()) // alive, as an orphaned child would be
+	lock.Close()                   // holt is gone; the kernel drops its flock
+	if again, err := checkoutLock(dir, "web", "b", 2); err == nil {
+		again.Close()
+		t.Fatal("a second copy started while the first process still runs")
+	}
+}
+
+// The terminal delivers Ctrl-C to the child itself; holt passes on only SIGTERM.
+func TestRunHoldingForwardsOnlyTerm(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := checkoutLock(dir, "web", "a", os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := filepath.Join(dir, "got")
+	script := `trap 'echo int >> ` + got + `' INT; trap 'echo term >> ` + got + `; exit 0' TERM; echo up >> ` + got + `; while :; do sleep 0.05; done`
+	done := make(chan error)
+	go func() { done <- runHolding(lock, "/bin/sh", []string{"sh", "-c", script}, os.Environ()) }()
+	for i := 0; i < 100; i++ {
+		if data, _ := os.ReadFile(got); len(data) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGINT) // to holt alone, as kill -INT would
+	time.Sleep(200 * time.Millisecond)
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(got); string(data) != "up\nterm\n" {
+		t.Fatalf("the child got %q", data)
+	}
+	if again, err := checkoutLock(dir, "web", "b", 2); err != nil {
+		t.Fatalf("the claim outlived its process: %v", err)
 	} else {
 		again.Close()
 	}

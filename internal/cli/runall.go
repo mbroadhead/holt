@@ -94,14 +94,14 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			stopAll(cmds, syscall.SIGTERM)
 			return fmt.Errorf("%s: %w", p.name, err)
 		}
+		var lock *os.File
 		if p.perCheckout {
 			// holt holds it for as long as it runs the process.
-			lock, err := checkoutLock(p.dir, p.process, inst.Name, os.Getpid())
-			if err != nil {
+			if lock, err = checkoutLock(p.dir, p.process, inst.Name, os.Getpid()); err != nil {
 				stopAll(cmds, syscall.SIGTERM)
 				return err
 			}
-			defer lock.Close()
+			defer release(lock)
 		}
 		cmd := exec.Command("sh", "-c", "exec "+p.line)
 		cmd.Dir, cmd.Env = p.dir, envgen.Environ(append(p.vars, sv...))
@@ -116,6 +116,9 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			return fmt.Errorf("%s: %w", p.name, err)
 		}
 		cmds = append(cmds, cmd)
+		if lock != nil {
+			recordChild(lock, cmd.Process.Pid)
+		}
 		if err := orchestrator.Attach(inst.Name, strings.SplitN(p.name, "/", 2)[0], cmd.Process.Pid, p.line); err != nil {
 			fmt.Fprintf(os.Stderr, "holt: %s: %v\n", p.name, err)
 		}

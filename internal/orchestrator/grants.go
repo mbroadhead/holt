@@ -74,9 +74,9 @@ func Grants(plan Plan) []string {
 		default:
 			// Where it comes from and where a copy is written, settings and
 			// recipients included: a changed project or added recipient asks again.
-			g = append(g, "secret "+name+" from "+v.From+plan.Secrets.Describe(name, v.From, plan.ID.Root))
+			g = append(g, "secret "+name+" from "+v.From+plan.Secrets.Describe(name, v.From))
 			if v.Keep != "" {
-				g = append(g, "secret "+name+" keep "+v.Keep+plan.Secrets.Describe(name, v.Keep, plan.ID.Root))
+				g = append(g, "secret "+name+" keep "+v.Keep+plan.Secrets.Describe(name, v.Keep))
 			}
 		}
 	}
