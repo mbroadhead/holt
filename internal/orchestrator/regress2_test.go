@@ -259,3 +259,28 @@ func TestRefCheckoutIgnoresOtherFetches(t *testing.T) {
 		t.Errorf("ref worktree on %.8s, origin's main is %.8s", got, want)
 	}
 }
+
+// Origin out of reach on a later holt up does not move a ref worktree back
+// from origin's branch to the repo's own, older one.
+func TestRefCheckoutOfflineKeepsOrigins(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "fix")
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := headOf(t, origin)
+	os.RemoveAll(origin)
+	if _, err := RefCheckout("shop", "web", repo, "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, path); got != want {
+		t.Errorf("offline: ref worktree moved to %.8s from origin's %.8s", got, want)
+	}
+}
