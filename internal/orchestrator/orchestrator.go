@@ -93,13 +93,13 @@ type ComposeSet struct {
 	SecretsEnv      bool
 }
 
-func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "") }
+func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "", false) }
 
 // ResolveInstance is the plan of a recorded instance: from its own checkout
 // and, in a workspace, its own label ("" for the main one), wherever the
 // command runs.
 func ResolveInstance(inst *registry.Instance) (Plan, error) {
-	return resolve(inst.Root, inst.Label, inst.Workspace != "", inst.Workspace)
+	return resolve(inst.Root, inst.Label, inst.Workspace != "", inst.Workspace, false)
 }
 
 // ResolveAs is Resolve for a workspace instance with a label of its own
@@ -107,12 +107,13 @@ func ResolveInstance(inst *registry.Instance) (Plan, error) {
 // instance-wide from the checkout it starts in: the project is the
 // workspace, the services are every member's, and an instance that exists
 // keeps the checkouts its members are bound to.
-func ResolveAs(dir, label string) (Plan, error) { return resolve(dir, label, label != "", "") }
+func ResolveAs(dir, label string) (Plan, error) { return resolve(dir, label, label != "", "", false) }
 
 // resolve is ResolveAs; labeled says label is the instance's, even "" (the
 // main one), rather than left to the checkout's branch. scenario names the
-// workspace or scenario when the repo is in several.
-func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
+// workspace or scenario when the repo is in several. up says holt up asks:
+// only then does a ref binding's worktree move to the ref as it is now.
+func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, error) {
 	id, err := gitwt.Identify(dir)
 	if err != nil {
 		return Plan{}, err
@@ -235,9 +236,9 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
+		def := b.Checkout
 		if cur != nil {
 			var conflict bool
-			def := b.Checkout
 			b.Checkout, b.Pinned, conflict = boundCheckout(cur, name, mem.Path, b.Checkout, entry[name])
 			// A recorded binding elsewhere keeps what it was; the default one
 			// takes the scenario's ref or image as it is now.
@@ -247,6 +248,12 @@ func resolve(dir, label string, labeled bool, scenario string) (Plan, error) {
 			if conflict {
 				plan.Conflict = fmt.Sprintf("member %s of %s runs from %s; holt bind %s=%s --instance %s moves it here",
 					name, cur.Name, cur.Members[name].Checkout, name, id.Root, cur.Name)
+			}
+		}
+		// The ref's worktree only when the member runs from it: one bound elsewhere gets none.
+		if mem.Ref != "" && !entry[name] && b.Checkout == def {
+			if _, err := RefCheckout(plan.Instance, name, mem.Path, mem.Ref, up); err != nil {
+				return Plan{}, err
 			}
 		}
 		checkout, pinned := b.Checkout, b.Pinned
@@ -644,7 +651,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		dir, opts.Label, opts.Scenario = inst.Root, inst.Label, inst.Workspace
 	}
-	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario)
+	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1313,7 +1320,7 @@ func Processes(inst *registry.Instance, member string) ([]string, error) {
 // stopped, so a failed resolve skips the hook.
 func runHook(inst *registry.Instance, name string) error {
 	plan, err := ResolveInstance(inst)
-	if err != nil {
+	if err != nil || !ownPlan(plan, inst) {
 		return nil
 	}
 	plan.Instance = inst.Name // its own, even after its branch was renamed
@@ -1361,8 +1368,8 @@ func (p Plan) Resolver() *secrets.Resolver {
 	if ws := p.Workspace; ws != nil && len(ws.LooksLike) > 0 {
 		cfg.Values = maps.Clone(cfg.Values)
 		for n, re := range ws.LooksLike {
-			if v, ok := cfg.Values[n]; ok && v.LooksLike == "" {
-				v.LooksLike = re
+			if v, ok := cfg.Values[n]; ok && v.LooksLike != re {
+				v.Guard = re // as well as a layer's own looks_like, never instead
 				cfg.Values[n] = v
 			}
 		}
@@ -1436,6 +1443,10 @@ func revoke(ctx context.Context, inst *registry.Instance) error {
 		minted = minted || v.Mint != ""
 	}
 	if !minted {
+		return nil
+	}
+	if !ownPlan(plan, inst) {
+		warn("minted secrets of %s, if any, were not revoked: %s is on another branch now, whose config may not say how", inst.Name, inst.Root)
 		return nil
 	}
 	plan.Instance = inst.Name // minted under it, whatever the branch is called now
@@ -1584,6 +1595,21 @@ func (o Orchestrator) unroute(ctx context.Context, inst *registry.Instance) {
 
 func warn(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "holt: warning: "+format+"\n", args...)
+}
+
+// ownPlan says plan, resolved from inst's checkout, is inst's own config:
+// its name matches, or the branch inst was made on is gone, so the checkout
+// was renamed rather than switched to another branch, whose hooks and
+// secrets are not inst's.
+func ownPlan(plan Plan, inst *registry.Instance) bool {
+	if plan.Instance == inst.Name {
+		return true
+	}
+	if inst.Branch == "" {
+		return false
+	}
+	_, err := gitOut(inst.Root, "rev-parse", "--verify", "--quiet", "--end-of-options", inst.Branch+"^{commit}")
+	return err != nil
 }
 
 // defaultProject is id's DefaultProject, unless the repo's instances were

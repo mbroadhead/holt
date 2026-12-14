@@ -143,6 +143,18 @@ func TestRemoteSource(t *testing.T) {
 	if err != nil || len(all) != 1 || all[0].Source != nil {
 		t.Fatalf("local did not win: %v %v", all, err)
 	}
+	// An edited remote shop.yml the local one shadows anyway fails nothing...
+	os.WriteFile(filepath.Join(src.Dir(), ".stack", "compose.yml"), []byte("services: {x: {}}\n"), 0o644)
+	if ws, _, err := For(webID.CommonDir, ""); err != nil || ws == nil || ws.Source != nil {
+		t.Fatalf("a shadowed broken file failed the local one: %v %v", ws, err)
+	}
+	// ...but one that would win is not replaced by a later source's: here a
+	// second, local-free name taken by the broken source.
+	os.Remove(filepath.Join(cfg, "workspaces", "shop.yml"))
+	os.WriteFile(filepath.Join(cfg, "workspaces", "mall.yml"), []byte("name: mall\nmembers:\n  web: { path: ~/src/web }\n"), 0o644)
+	if _, _, err := For(webID.CommonDir, ""); err == nil || !strings.Contains(err.Error(), "local edits") {
+		t.Fatalf("a member of a broken source came up from another workspace: %v", err)
+	}
 }
 
 // Code a compose file builds from outside its folder, a step's member, and

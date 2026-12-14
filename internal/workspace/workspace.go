@@ -159,27 +159,32 @@ func usable(src config.Source) bool {
 // brokenFor is the error of a remote source that is fetched but not usable
 // (edited, say) and names the repo at commonDir as a member: that repo must
 // not come up without its workspace. Its files are only read, never run.
-func brokenFor(commonDir string) error {
+func brokenFor(commonDir, name string) error {
 	c, err := config.Load()
 	if err != nil {
 		return err
 	}
-	for _, src := range c.Sources() {
-		if !src.Remote() {
-			continue
-		}
-		_, _, ferr := src.Fetched()
-		if ferr == nil || errors.Is(ferr, config.ErrNotFetched) {
-			continue
-		}
+	taken := map[string]bool{} // file names an earlier source wins, as in Files
+	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources()) {
 		files, _ := filepath.Glob(filepath.Join(expand(src.Dir(), ""), "*.yml"))
+		var ferr error
+		if src.Remote() {
+			if _, _, ferr = src.Fetched(); errors.Is(ferr, config.ErrNotFetched) {
+				continue
+			}
+		}
 		for _, f := range files {
-			if filepath.Base(f) == "repos.yml" {
+			base := filepath.Base(f)
+			if base == "repos.yml" || taken[base] {
+				continue
+			}
+			if ferr == nil {
+				taken[base] = true
 				continue
 			}
 			ws, err := parse(f)
-			if err != nil {
-				continue // edited past reading: nothing says this repo is in it
+			if err != nil || name != "" && ws.Name != name {
+				continue // edited past reading, nothing says this repo is in it; or not the workspace asked for
 			}
 			if len(membersFor(ws, commonDir)) > 0 {
 				return fmt.Errorf("workspace %s, which this repo is in: %w", ws.Name, ferr)
@@ -534,10 +539,9 @@ func For(commonDir, name string) (*Workspace, []string, error) {
 			members[ws] = m
 		}
 	}
-	if len(found) == 0 {
-		if err := brokenFor(commonDir); err != nil {
-			return nil, nil, err
-		}
+	// Even when another source's file was found: it may be one the broken source's shadowed.
+	if err := brokenFor(commonDir, name); err != nil {
+		return nil, nil, err
 	}
 	switch {
 	case len(found) == 1:

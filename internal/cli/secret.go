@@ -25,10 +25,17 @@ func secretCmd() *cobra.Command {
 			"an age store that keeps a copy. Values reach holt exec, holt run, hooks and bootstrap\n" +
 			"steps, never .holt/env.",
 	}
-	resolver := func() (*secrets.Resolver, error) {
+	// approved: a command that reads a source or writes to recipients holt.yml
+	// names asks a person first, as holt up does; ls only lists.
+	resolver := func(approved bool) (*secrets.Resolver, error) {
 		plan, err := orchestrator.Resolve(cwd())
 		if err != nil {
 			return nil, err
+		}
+		if approved {
+			if err := plan.Approve(); err != nil {
+				return nil, err
+			}
 		}
 		return plan.Resolver(), nil
 	}
@@ -58,7 +65,7 @@ func secretCmd() *cobra.Command {
 		Short: "Each secret's source, store, version and freshness; never values",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := resolver()
+			r, err := resolver(false)
 			if err != nil {
 				return err
 			}
@@ -113,7 +120,7 @@ func secretCmd() *cobra.Command {
 		Short: "Put a value, from a hidden prompt or stdin, into an age store",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := resolver()
+			r, err := resolver(true)
 			if err != nil {
 				return err
 			}
@@ -140,7 +147,7 @@ func secretCmd() *cobra.Command {
 			"bypasses the source's own access control and audit log: do it deliberately.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := resolver()
+			r, err := resolver(true)
 			if err != nil {
 				return err
 			}
@@ -163,7 +170,7 @@ func secretCmd() *cobra.Command {
 		Long:  "Run after secrets.recipients changes. A removed recipient keeps what it already read: rotate those secrets too.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, err := resolver()
+			r, err := resolver(true)
 			if err != nil {
 				return err
 			}
