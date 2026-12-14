@@ -222,8 +222,8 @@ func gitIn(dir string, args ...string) error {
 }
 
 // unsaved says what in the checkout at path removing it would lose: local
-// changes, ignored files (a .env.local, a dev database) other than holt's own
-// .holt, or commits on its HEAD no ref holds (unheld). Empty when nothing, or
+// changes, ignored files (a .env.local, a dev database) outside ignored
+// directories (holt's own .holt, build output), or commits on its HEAD no ref holds (unheld). Empty when nothing, or
 // path is no checkout.
 func unsaved(path string) string {
 	if _, err := os.Stat(path); err != nil {
@@ -232,8 +232,16 @@ func unsaved(path string) string {
 	if dirty, err := gitwt.Dirty(path); err != nil || dirty != "" {
 		return "has local changes"
 	}
-	if out, err := gitOut(path, "status", "--porcelain", "--ignored", "--", ".", ":(exclude).holt"); err != nil || out != "" {
+	out, err := gitOut(path, "status", "--porcelain", "-z", "--ignored")
+	if err != nil {
 		return "has ignored files"
+	}
+	for _, e := range strings.Split(out, "\x00") {
+		// shortcut: an ignored directory (holt's .holt-<setup>, node_modules, dist) counts as
+		// regenerable, an ignored file as the user's; list user directories here if one is lost.
+		if strings.HasPrefix(e, "!! ") && !strings.HasSuffix(e, "/") {
+			return "has ignored files"
+		}
 	}
 	if unheld(path) {
 		return "has commits no branch holds"
