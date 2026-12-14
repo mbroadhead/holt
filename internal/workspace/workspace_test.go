@@ -121,3 +121,21 @@ func TestTrustNamesMemberAndKey(t *testing.T) {
 		}
 	}
 }
+
+// A dataset's file is what its approved command is fed: a new sha256 asks again.
+func TestTrustNamesDatasetSum(t *testing.T) {
+	line := func(sum string) string {
+		got, err := trust(&Workspace{
+			Source:   &config.Source{Path: t.TempDir()},
+			Datasets: map[string]dataset.Dataset{"db": {URL: "gs://b/db.sql.gz", SHA256: sum, Run: "psql", Service: "postgres"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
+	}
+	a, b := line(strings.Repeat("a", 64)), line(strings.Repeat("b", 64))
+	if a == b || !strings.Contains(a, strings.Repeat("a", 64)) {
+		t.Fatalf("sha256 not part of the trust: %q, %q", a, b)
+	}
+}

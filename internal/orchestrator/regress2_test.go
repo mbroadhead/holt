@@ -153,6 +153,11 @@ func TestRefCheckoutFollowsOrigin(t *testing.T) {
 	if got, want := headOf(t, path), headOf(t, origin); got != want {
 		t.Errorf("ref worktree on %.8s, origin's main is %.8s", got, want)
 	}
+	// Origin's commit, held by no ref of the repo, is not work of the user's.
+	git(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
+	if why := unsaved(path); why != "" {
+		t.Errorf("worktree at origin's commit: %s", why)
+	}
 }
 
 // An image component bound to its own main checkout runs from it, not the image.
@@ -282,5 +287,63 @@ func TestRefCheckoutOfflineKeepsOrigins(t *testing.T) {
 	}
 	if got := headOf(t, path); got != want {
 		t.Errorf("offline: ref worktree moved to %.8s from origin's %.8s", got, want)
+	}
+}
+
+// Offline, a ref worktree still follows the repo's own ref back, and to a
+// different, older ref the scenario now names: only origin's commit for the
+// same ref is kept.
+func TestRefCheckoutOfflineFollowsLocalBack(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "c1")
+	c1 := headOf(t, repo)
+	git(t, repo, "tag", "v1.0")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "c2")
+	path, err := RefCheckout("shop", "api", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RefCheckout("shop", "api", repo, "v1.0", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, path); got != c1 {
+		t.Errorf("ref changed to v1.0: worktree on %.8s, want %.8s", got, c1)
+	}
+	RefCheckout("shop", "api", repo, "main", true)
+	git(t, repo, "reset", "-q", "--hard", "HEAD~1")
+	if _, err := RefCheckout("shop", "api", repo, "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, path); got != c1 {
+		t.Errorf("main reset back: worktree on %.8s, want %.8s", got, c1)
+	}
+}
+
+// Binding away from a ref leaves holt's ref worktree in place when work was
+// done in it: local changes, or commits on its detached HEAD.
+func TestBindAwayFromARefKeepsWorkInIt(t *testing.T) {
+	platform, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	ref := refPath("market", "api")
+	os.WriteFile(filepath.Join(ref, "debug.txt"), []byte("uncommitted"), 0o644)
+	mine := platform + "-mine3"
+	git(t, platform, "worktree", "add", "-q", "-b", "mine3", mine)
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ref, "debug.txt")); err != nil {
+		t.Fatalf("bind deleted uncommitted work in %s: %v", ref, err)
+	}
+	git(t, ref, "add", ".")
+	git(t, ref, "commit", "-qm", "wip")
+	if why := unsaved(ref); why == "" {
+		t.Fatal("a commit on the detached HEAD counts as nothing unsaved")
 	}
 }

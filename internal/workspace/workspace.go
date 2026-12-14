@@ -284,6 +284,9 @@ func trust(ws *Workspace) ([]string, error) {
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
 		d := ws.Datasets[name]
 		line := fmt.Sprintf("dataset %s from %s runs %s in service %q", name, d.URL, d.Run, d.Service) + inMember(d.In)
+		if d.SHA256 != "" { // what the command is fed
+			line += ", file sha256 " + d.SHA256
+		}
 		if d.Key != "" {
 			line += ", decrypted with " + d.Key
 		}
