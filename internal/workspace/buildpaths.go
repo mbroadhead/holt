@@ -27,11 +27,17 @@ import (
 // Relative paths resolve against base, as compose resolves them: the first
 // file's folder for every file of a -f set, an include's project_directory
 // (else its first file's folder) for what it includes, and its own folder for
-// a file extends names.
+// a file extends names. A file in a list after a member's resolves its
+// relative paths from the member's folder, which is wherever holt up runs the
+// member, known only then: a path inside it is the member's code, named by
+// its path at the member's path, and one out of it is dynamic.
 func buildPaths(file, base, wsDir string, members map[string]string) (paths []string, dynamic bool, err error) {
-	type item struct{ file, base string }
+	type item struct {
+		file, base string
+		member     bool // base is a member's folder
+	}
 	seen := map[item]bool{}
-	queue := []item{{file, base}}
+	queue := []item{{file, base, false}}
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
@@ -40,6 +46,10 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		}
 		seen[it] = true
 		f, dir := it.file, it.base
+		// local is a relative path of a file whose base is a member's folder.
+		local := func(p string) bool {
+			return it.member && p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p)
+		}
 		data, err := os.ReadFile(f)
 		if err != nil {
 			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
@@ -69,12 +79,13 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 		var next []item // files read next, each with the base its paths resolve against
 		// follow returns the folder an include's .env is read from: none for a member's own.
 		follow := func(set []string, base string) string {
-			env := base
+			env, fromMember := base, false
 			for i, p := range set {
 				p, member := holtVars(p, wsDir, members)
 				if member {
 					if i == 0 && base == "" {
 						base = filepath.Dir(p) // compose resolves the rest of the list from the member's folder
+						fromMember = true
 					} else if base != filepath.Dir(p) {
 						dynamic = true // its relative paths resolve into the source, from a file holt does not read
 					}
@@ -83,12 +94,16 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 				if strings.Contains(p, "$") || remote(p) {
 					continue
 				}
+				if local(p) {
+					dynamic = true // its paths resolve from a folder known only at run time
+					continue
+				}
 				p = expand(p, dir)
 				if i == 0 && base == "" {
 					base = filepath.Dir(p)
 					env = base
 				}
-				next = append(next, item{p, base})
+				next = append(next, item{p, base, fromMember})
 			}
 			return env
 		}
@@ -141,7 +156,7 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			}
 			files = append(files, set...)
 			incBase := ""
-			if strings.Contains(inc.ProjectDir, "$") {
+			if strings.Contains(inc.ProjectDir, "$") || local(inc.ProjectDir) {
 				dynamic = true
 			} else if inc.ProjectDir != "" {
 				incBase = expand(inc.ProjectDir, dir)
@@ -158,9 +173,11 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 				}
 				if e.File != "" {
 					files = append(files, e.File)
-					if p, member := holtVars(e.File, wsDir, members); !member && !strings.Contains(p, "$") && !remote(p) {
+					if p, member := holtVars(e.File, wsDir, members); local(p) {
+						dynamic = true
+					} else if !member && !strings.Contains(p, "$") && !remote(p) {
 						p = expand(p, dir)
-						next = append(next, item{p, filepath.Dir(p)})
+						next = append(next, item{p, filepath.Dir(p), false})
 					}
 				}
 			}
@@ -247,6 +264,12 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 				dynamic = true
 			case remote(r):
 				paths = append(paths, r)
+			case local(r):
+				if c := filepath.Clean(r); c == ".." || strings.HasPrefix(c, "../") {
+					dynamic = true
+				} else {
+					paths = append(paths, filepath.Join(dir, c))
+				}
 			default:
 				paths = append(paths, expand(r, dir))
 			}

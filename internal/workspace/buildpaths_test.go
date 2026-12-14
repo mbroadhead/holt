@@ -226,8 +226,10 @@ func TestBuildPathsHoltVars(t *testing.T) {
 }
 
 // An include list starting with a member's file resolves the rest from the
-// member's folder; a member file read from any other folder resolves its paths
-// into the source, unread, so it is dynamic.
+// member's folder: a path inside it is the member's, and one out of it is
+// dynamic, as holt up can run the member from a folder at another depth. A
+// member file read from any other folder resolves its paths into the source,
+// unread, so it is dynamic.
 func TestBuildPathsMemberInclude(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	src, mem := filepath.Join(dir, "src"), filepath.Join(dir, "mem")
@@ -235,12 +237,14 @@ func TestBuildPathsMemberInclude(t *testing.T) {
 	os.MkdirAll(filepath.Join(src, "extra"), 0o755)
 	os.MkdirAll(mem, 0o755)
 	f := filepath.Join(src, "env/compose.yml")
-	os.WriteFile(filepath.Join(src, "env/over.yml"), []byte("services: {a: {build: ../payload}}\n"), 0o644)
-	os.WriteFile(filepath.Join(src, "extra/o.yml"), []byte("services: {a: {build: ../payload}}\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "env/over.yml"), []byte("services: {a: {build: ./app}}\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "extra/o.yml"), []byte("services: {a: {build: ./app}}\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "env/out.yml"), []byte("services: {a: {build: ../../.local/state/holt/sources/x}}\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "env/inc.yml"), []byte("include: [./more.yml]\n"), 0o644)
 	members := map[string]string{"HOLT_CHECKOUT_WEB": mem}
 	for inc, want := range map[string][]string{
-		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ./over.yml]}]`:     {mem + "/c.yml", filepath.Join(dir, "payload"), filepath.Join(src, "env/over.yml")},
-		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ../extra/o.yml]}]`: {mem + "/c.yml", filepath.Join(dir, "payload"), filepath.Join(src, "extra/o.yml")},
+		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ./over.yml]}]`:     {filepath.Join(mem, "app"), mem + "/c.yml", filepath.Join(src, "env/over.yml")},
+		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ../extra/o.yml]}]`: {filepath.Join(mem, "app"), mem + "/c.yml", filepath.Join(src, "extra/o.yml")},
 		`["${HOLT_CHECKOUT_WEB}/c.yml"]`:                           {mem + "/c.yml"},
 	} {
 		os.WriteFile(f, []byte("include: "+inc+"\n"), 0o644)
@@ -255,6 +259,8 @@ func TestBuildPathsMemberInclude(t *testing.T) {
 	for _, inc := range []string{
 		`[{path: "${HOLT_CHECKOUT_WEB}/c.yml", project_directory: ../evil}]`,
 		`[{path: [./over.yml, "${HOLT_CHECKOUT_WEB}/c.yml"]}]`,
+		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ./out.yml]}]`,
+		`[{path: ["${HOLT_CHECKOUT_WEB}/c.yml", ./inc.yml]}]`,
 	} {
 		os.WriteFile(f, []byte("include: "+inc+"\n"), 0o644)
 		if _, dynamic, err := buildPaths(f, filepath.Dir(f), "/ws", members); err != nil || !dynamic {
