@@ -1927,6 +1927,23 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 	if err == nil && was.CommonDir != id.CommonDir {
 		return nil, fmt.Errorf("%s is not a checkout of member %s's repo (%s)", id.Root, member, was.MainRoot())
 	}
+	// Work done in holt's ref worktree is never deleted, and it is moved out of
+	// the path a later up or destroy of this instance would reuse or remove.
+	var kept, why string
+	if old.Owned && old.Checkout != id.Root {
+		if why = unsaved(old.Checkout); why != "" {
+			if was.Root == "" {
+				return nil, fmt.Errorf("%s, holt's worktree member %s ran from, %s, and is no worktree holt can move: %v", old.Checkout, member, why, err)
+			}
+			kept = filepath.Join(registry.StateDir(), "kept", fmt.Sprintf("%s-%s-%d", inst.Name, member, time.Now().UnixNano()))
+			if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+				return nil, err
+			}
+			if err := gitIn(was.CommonDir, "worktree", "move", old.Checkout, kept); err != nil {
+				return nil, fmt.Errorf("%s, holt's worktree member %s ran from, %s; moving it aside: %w", old.Checkout, member, why, err)
+			}
+		}
+	}
 	if err := registry.Update(func(r *registry.Registry) error {
 		cur := r.Instances[inst.Name]
 		if cur == nil {
@@ -1944,13 +1961,15 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 		return nil, err
 	}
 	if old.Checkout != id.Root {
-		if err := envgen.Unwrite(old.Checkout, inst.Name); err != nil {
-			warn("%s: %v", old.Checkout, err)
-		}
-		// Never delete work done in holt's ref worktree: only destroy does that.
-		if why := unsaved(old.Checkout); old.Owned && why != "" {
-			warn("%s, holt's worktree member %s ran from, %s, so it stays: git worktree remove --force %s once done with it", old.Checkout, member, why, old.Checkout)
+		if kept != "" {
+			if err := envgen.Unwrite(kept, inst.Name); err != nil {
+				warn("%s: %v", kept, err)
+			}
+			warn("%s, holt's worktree member %s ran from, %s, so it moved to %s: git worktree remove --force %s once done with it", old.Checkout, member, why, kept, kept)
 		} else {
+			if err := envgen.Unwrite(old.Checkout, inst.Name); err != nil {
+				warn("%s: %v", old.Checkout, err)
+			}
 			dropOwned(&registry.Instance{Name: inst.Name, Members: map[string]registry.Member{member: old}})
 		}
 	}
