@@ -210,3 +210,52 @@ func TestBindToTheRefWorktreeRefused(t *testing.T) {
 		t.Fatalf("bind to holt's ref worktree: %v", err)
 	}
 }
+
+// A local branch ahead of origin's is the developer's work: holt up keeps it.
+func TestRefCheckoutKeepsLocalCommits(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "not pushed")
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := headOf(t, path), headOf(t, repo); got != want {
+		t.Errorf("ref worktree on %.8s, the repo's own main is %.8s", got, want)
+	}
+}
+
+// Another fetch in the repo while holt fetches the ref, which rewrites
+// FETCH_HEAD, does not move the ref worktree to that other ref.
+func TestRefCheckoutIgnoresOtherFetches(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, origin, "branch", "release")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "two")
+	git(t, base, "clone", "-q", origin, repo)
+	git(t, repo, "reset", "-q", "--hard", "HEAD~1") // behind origin: holt fetches origin's
+	// A git that, after each fetch, fetches release too, as another holt up or the user would.
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n\""+real+"\" \"$@\" || exit $?\ncase \"$*\" in *\" fetch \"*) [ -z \"$INNER\" ] && INNER=1 \""+real+"\" -C \""+repo+"\" fetch -q origin release ;; esac\nexit 0\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := headOf(t, path), headOf(t, origin); got != want {
+		t.Errorf("ref worktree on %.8s, origin's main is %.8s", got, want)
+	}
+}
