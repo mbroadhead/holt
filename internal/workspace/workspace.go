@@ -325,7 +325,7 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", name, obj))
 		// Code it builds from outside that folder: a pull changing it asks again too.
 		// The files are one -f set: compose resolves every one's paths from the first's folder.
-		paths, dynamic, err := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""))
+		paths, dynamic, err := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""), filepath.Dir(ws.File))
 		if err != nil {
 			return nil, err
 		}
@@ -431,6 +431,10 @@ func (ws *Workspace) check() error {
 			return fmt.Errorf("member %s: path %q would be inside holt's clone of the source; use repo: with a repos.yml entry, ~/... or an absolute path", name, m.Path)
 		}
 		m.Path = expand(m.Path, filepath.Dir(ws.File))
+		// A source's compose files read HOLT_CHECKOUT_<MEMBER> paths unapproved, as a member's own code.
+		if rel, err := filepath.Rel(config.SourcesDir(), m.Path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("member %s: path %s is inside holt's clones of remote sources; check the repo out elsewhere", name, m.Path)
+		}
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
 			return fmt.Errorf("member %s: compose.port is required", name)

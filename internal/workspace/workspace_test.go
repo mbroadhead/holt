@@ -63,6 +63,7 @@ members:
 }
 
 func TestComposeFilesAndMemberWebPort(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	gitInit(t, filepath.Join(dir, "web"))
 	os.MkdirAll(filepath.Join(dir, "env"), 0o755)
@@ -83,6 +84,8 @@ func TestComposeFilesAndMemberWebPort(t *testing.T) {
 	for body, want := range map[string]string{
 		"members:\n  web: { path: web }\ncompose_files: [env/missing.yml]\n":               "compose_files",
 		"members:\n  web: { path: web, web_port: app, compose: { build: ., port: 80 } }\n": "drop one",
+		// compose reads a member's checkout unapproved, so it must not be a source's clone.
+		"members:\n  web: { path: " + filepath.Join(config.SourcesDir(), "other", "x") + " }\n": "inside holt's clones",
 	} {
 		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", body, err, want)
