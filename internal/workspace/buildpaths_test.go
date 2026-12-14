@@ -63,9 +63,7 @@ func TestBuildPathsBindMounts(t *testing.T) {
 	}
 }
 
-// A bind mount's variable is put as its default; one with none ($HOME) is a
-// place on this machine, not pinned and not the whole source. Aliased items
-// and named volumes that bind a host folder count as bind mounts.
+// Aliased items and named volumes that bind a host folder count as bind mounts.
 func TestBuildPathsBindMountForms(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	f := filepath.Join(dir, "compose.yml")
@@ -74,9 +72,6 @@ services:
   web:
     image: alpine
     volumes:
-      - ${HOME}/.aws:/root/.aws:ro
-      - ${DATA_DIR:-../data}:/var/lib/data
-      - {type: bind, source: "${LIB-../lib}", target: /lib}
       - *src
       - tools:/tools
 volumes:
@@ -91,8 +86,26 @@ volumes:
 	}
 	up := filepath.Dir(dir)
 	slices.Sort(paths)
-	want := []string{filepath.Join(up, "app"), filepath.Join(up, "data"), filepath.Join(up, "lib"), filepath.Join(up, "tools")}
+	want := []string{filepath.Join(up, "app"), filepath.Join(up, "tools")}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("got %v, want %v", paths, want)
+	}
+}
+
+// A bind mount set by a variable, default or not, is dynamic: the source's own
+// .env can set it to any path in the clone.
+func TestBuildPathsBindMountVariables(t *testing.T) {
+	for _, vol := range []string{
+		"services: {web: {image: alpine, volumes: [\"${APP_SRC}:/app\"]}}",
+		"services: {web: {image: alpine, volumes: [\"${APP_SRC:-./app}:/app\"]}}",
+		"services: {web: {image: alpine, volumes: [\"$HOME/.aws:/root/.aws\"]}}",
+		"services: {web: {image: alpine, volumes: [{type: bind, source: \"${LIB-../lib}\", target: /lib}]}}",
+		"volumes: {tools: {driver_opts: {type: none, o: bind, device: \"${TOOLS:-../tools}\"}}}",
+	} {
+		f := filepath.Join(t.TempDir(), "compose.yml")
+		os.WriteFile(f, []byte(vol+"\n"), 0o644)
+		if _, dynamic, err := buildPaths(f); err != nil || !dynamic {
+			t.Errorf("%s: dynamic %v, err %v", vol, dynamic, err)
+		}
 	}
 }
