@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,29 @@ func TestRefChangeMovesTheWorktree(t *testing.T) {
 
 	if got != v2 {
 		t.Errorf("ref changed to v2, api still runs %s", got[:8])
+	}
+}
+
+// A changed ref is approved before up moves the worktree: refused, the
+// worktree stays at the ref approved before.
+func TestRefChangeRefusedLeavesTheWorktree(t *testing.T) {
+	platform, shopDir, ws := refMarket(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}}
+	inst, _, err := o.Up(context.Background(), shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := headOf(t, inst.Members["api"].Checkout)
+	src := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(src, []byte("tok"), 0o600)
+	data, _ := os.ReadFile(ws)
+	os.WriteFile(ws, []byte(strings.Replace(string(data), "ref: v1", "ref: v2", 1)+"secrets:\n  values:\n    T: { from: \"file:"+src+"\" }\n"), 0o644)
+	Confirm = nil
+	if _, _, err := o.Up(context.Background(), shopDir); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("up: %v", err)
+	}
+	if got := headOf(t, inst.Members["api"].Checkout); got != v1 || got == headOf(t, platform) {
+		t.Errorf("refused up moved the worktree to %s", got[:8])
 	}
 }
 

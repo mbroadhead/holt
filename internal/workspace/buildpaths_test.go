@@ -345,3 +345,25 @@ services:
 		}
 	}
 }
+
+// A service's env and label files, in each form, are read from outside the
+// compose file's folder too: they set the container's environment.
+func TestBuildPathsServiceEnvFiles(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	a := filepath.Join(root, "infra")
+	os.MkdirAll(a, 0o755)
+	f := filepath.Join(a, "compose.yml")
+	os.WriteFile(f, []byte(`services:
+  api: {image: node:20, env_file: ../shared.env, label_file: ../labels}
+  web: {image: node:20, env_file: [../web.env, {path: ../opt.env, required: false}]}
+`), 0o644)
+	paths, dynamic := buildPaths(f, a, "", nil)
+	if dynamic {
+		t.Fatal(dynamic)
+	}
+	for _, want := range []string{"shared.env", "labels", "web.env", "opt.env"} {
+		if !slices.Contains(paths, filepath.Join(root, want)) {
+			t.Errorf("missing %s in %v", want, paths)
+		}
+	}
+}
