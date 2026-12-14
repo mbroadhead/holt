@@ -133,6 +133,28 @@ func TestRefCheckoutOffline(t *testing.T) {
 	}
 }
 
+// holt up moves a ref worktree to origin's branch, not the repo's own, older one.
+func TestRefCheckoutFollowsOrigin(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	origin, repo := filepath.Join(base, "origin"), filepath.Join(base, "repo")
+	os.MkdirAll(origin, 0o755)
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, base, "clone", "-q", origin, repo)
+	path, err := RefCheckout("shop", "web", repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "fix")
+	if _, err := RefCheckout("shop", "web", repo, "main", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := headOf(t, path), headOf(t, origin); got != want {
+		t.Errorf("ref worktree on %.8s, origin's main is %.8s", got, want)
+	}
+}
+
 // An image component bound to its own main checkout runs from it, not the image.
 func TestBindImageMemberToItsMainCheckout(t *testing.T) {
 	platform, shopDir := market(t, "")
@@ -170,5 +192,21 @@ func TestBindAwayFromARefMakesNoWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(refPath("market", "api")); err == nil {
 		t.Fatal("ref worktree made again after bind moved api away")
+	}
+}
+
+// The worktree holt keeps at a ref is not the user's to bind: up moves it
+// back to the ref, and nothing would remove it.
+func TestBindToTheRefWorktreeRefused(t *testing.T) {
+	_, shopDir, _ := refMarket(t)
+	f := &fakeDriver{ups: map[string][]string{}, published: map[string][]int{"sftp": nil, "db": {5432}}}
+	o := Orchestrator{Driver: f}
+	ctx := context.Background()
+	inst, _, err := o.Up(ctx, shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", inst.Members["api"].Checkout); err == nil || !strings.Contains(err.Error(), "scenario ref") {
+		t.Fatalf("bind to holt's ref worktree: %v", err)
 	}
 }

@@ -16,16 +16,23 @@ import (
 // interpolate (${...}), which holt cannot pin to one place: the value, or one
 // overriding a default, can come from a .env the source ships. Remote contexts
 // (a git or http URL) are returned as they are written.
-func buildPaths(file string) (paths []string, dynamic bool, err error) {
-	seen := map[string]bool{}
-	queue := []string{file}
+//
+// Relative paths resolve against base, as compose resolves them: the first
+// file's folder for every file of a -f set, an include's project_directory
+// (else its first file's folder) for what it includes, and its own folder for
+// a file extends names.
+func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
+	type item struct{ file, base string }
+	seen := map[item]bool{}
+	queue := []item{{file, base}}
 	for len(queue) > 0 {
-		f := queue[0]
+		it := queue[0]
 		queue = queue[1:]
-		if seen[f] {
+		if seen[it] {
 			continue
 		}
-		seen[f] = true
+		seen[it] = true
+		f, dir := it.file, it.base
 		data, err := os.ReadFile(f)
 		if err != nil {
 			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
@@ -44,8 +51,20 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
 		}
-		dir := filepath.Dir(f)
 		var refs, files []string
+		var next []item // files read next, each with the base its paths resolve against
+		follow := func(set []string, base string) {
+			for i, p := range set {
+				if strings.Contains(p, "$") || remote(p) {
+					continue
+				}
+				p = expand(p, dir)
+				if i == 0 && base == "" {
+					base = filepath.Dir(p)
+				}
+				next = append(next, item{p, base})
+			}
+		}
 		for _, v := range doc.Volumes {
 			if o := v.DriverOpts; strings.Contains(o["o"], "bind") && o["device"] != "" {
 				refs = append(refs, o["device"])
@@ -54,18 +73,29 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 		for _, n := range doc.Include {
 			if n.Kind == yaml.ScalarNode {
 				files = append(files, n.Value)
+				follow([]string{n.Value}, "")
 				continue
 			}
 			var inc struct {
-				Path yaml.Node `yaml:"path"`
+				Path       yaml.Node `yaml:"path"`
+				ProjectDir string    `yaml:"project_directory"`
 			}
 			n.Decode(&inc)
+			var set []string
 			if inc.Path.Kind == yaml.ScalarNode {
-				files = append(files, inc.Path.Value)
+				set = append(set, inc.Path.Value)
 			}
 			for _, p := range inc.Path.Content {
-				files = append(files, p.Value)
+				set = append(set, p.Value)
 			}
+			files = append(files, set...)
+			incBase := ""
+			if strings.Contains(inc.ProjectDir, "$") {
+				dynamic = true
+			} else if inc.ProjectDir != "" {
+				incBase = expand(inc.ProjectDir, dir)
+			}
+			follow(set, incBase)
 		}
 		for _, svc := range doc.Services {
 			if svc.Extends.Kind == yaml.MappingNode {
@@ -77,6 +107,10 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				}
 				if e.File != "" {
 					files = append(files, e.File)
+					if !strings.Contains(e.File, "$") && !remote(e.File) {
+						p := expand(e.File, dir)
+						next = append(next, item{p, filepath.Dir(p)})
+					}
 				}
 			}
 			// Bind mounts: code the service runs can live there too. Named volumes are not paths.
@@ -156,11 +190,7 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				paths = append(paths, expand(r, dir))
 			}
 		}
-		for _, r := range files {
-			if !strings.Contains(r, "$") && !remote(r) {
-				queue = append(queue, expand(r, dir))
-			}
-		}
+		queue = append(queue, next...)
 	}
 	return paths, dynamic, nil
 }

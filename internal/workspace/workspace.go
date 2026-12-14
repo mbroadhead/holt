@@ -321,7 +321,8 @@ func trust(ws *Workspace) ([]string, error) {
 		name = filepath.ToSlash(name)
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", name, obj))
 		// Code it builds from outside that folder: a pull changing it asks again too.
-		paths, dynamic, err := buildPaths(f)
+		// The files are one -f set: compose resolves every one's paths from the first's folder.
+		paths, dynamic, err := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""))
 		if err != nil {
 			return nil, err
 		}

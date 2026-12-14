@@ -74,7 +74,8 @@ type Instance struct {
 	Preset   string            `json:"preset,omitempty"`
 	Env      map[string]string `json:"env,omitempty"`     // holt.yml's env templates
 	SetUp    bool              `json:"set_up"`            // after_create hooks have succeeded
-	Claimed  bool              `json:"claimed,omitempty"` // its database prefix was free on its shared servers before it made any database
+	Claimed  bool              `json:"claimed,omitempty"` // from a registry before Checked: every shared server's databases of its prefix are its own
+	Checked  []string          `json:"checked,omitempty"` // shared servers its database prefix was free on before it made any database there
 	// Set for a workspace instance.
 	Workspace string            `json:"workspace,omitempty"`
 	Label     string            `json:"label,omitempty"`  // the instance's name after "<workspace>-"; "" for the main one
