@@ -238,6 +238,10 @@ func unsaved(path string) string {
 		return "has ignored files"
 	}
 	for _, e := range strings.Split(out, "\x00") {
+		// Dirty misses untracked files under status.showUntrackedFiles=no; -uall here does not
+		if strings.HasPrefix(e, "?? ") {
+			return "has local changes"
+		}
 		if p, ok := strings.CutPrefix(e, "!! "); ok && !regenerable(p) {
 			return "has ignored files"
 		}
