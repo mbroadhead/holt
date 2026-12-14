@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1618,8 +1619,21 @@ func ownPlan(plan Plan, inst *registry.Instance) bool {
 	if inst.Branch == "" || plan.ID.Branch == "" {
 		return false
 	}
-	log, err := gitOut(inst.Root, "reflog", "show", "--format=%gs", "--end-of-options", "refs/heads/"+plan.ID.Branch)
-	return err == nil && strings.Contains(log, "renamed refs/heads/"+inst.Branch+" to ")
+	log, err := gitOut(inst.Root, "reflog", "show", "--date=unix", "--format=%gd %gs", "--end-of-options", "refs/heads/"+plan.ID.Branch)
+	if err != nil {
+		return false
+	}
+	// Only a rename since inst was made: an older one was of another branch
+	// that happened to share the name.
+	for _, line := range strings.Split(log, "\n") {
+		sel, subject, _ := strings.Cut(line, " ")
+		_, at, _ := strings.Cut(sel, "@{")
+		when, err := strconv.ParseInt(strings.TrimSuffix(at, "}"), 10, 64)
+		if err == nil && when >= inst.Created.Unix() && strings.Contains(subject, "renamed refs/heads/"+inst.Branch+" to ") {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultProject is id's DefaultProject, unless the repo's instances were

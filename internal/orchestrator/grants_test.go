@@ -240,16 +240,20 @@ func TestPlanApproveGatesSecretSources(t *testing.T) {
 	}
 }
 
-// A team file in the checkout grants the same from every worktree of the repo.
+// A team file in the checkout grants the same from every worktree of the
+// repo, a workspace member's too, whichever checkout holt up ran in.
 func TestTeamFileGrantSameInEveryWorktree(t *testing.T) {
-	plan := func(root string) Plan {
-		return Plan{Group: "shop", ID: gitwt.Identity{Root: root}, Secrets: secrets.Config{
+	plan := func(entry, member string) Plan {
+		return Plan{Group: "shop", ID: gitwt.Identity{Root: entry}, Secrets: secrets.Config{
 			Recipients: []string{"age1a"},
-			Backends:   map[string]secrets.BackendConfig{"team": {Type: "age", File: root + "/secrets.age"}},
+			Backends:   map[string]secrets.BackendConfig{"team": {Type: "age", File: "secrets.age"}},
 			Values:     map[string]secrets.Value{"KEY": {From: "team:KEY"}},
-		}}
+		}.InCheckout(member)}
 	}
-	if a, b := Grants(plan("/src/a")), Grants(plan("/src/b")); !slices.Equal(a, b) {
+	if a, b := Grants(plan("/src/a", "/src/a")), Grants(plan("/src/b", "/src/b")); !slices.Equal(a, b) {
 		t.Fatalf("%q\n%q", a, b)
+	}
+	if a, b := Grants(plan("/src/web", "/src/api")), Grants(plan("/src/web", "/wt/api-feature")); !slices.Equal(a, b) {
+		t.Fatalf("a member's team file: %q\n%q", a, b)
 	}
 }

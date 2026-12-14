@@ -11,8 +11,8 @@ import (
 
 // buildPaths is every file and folder a compose file makes docker read code
 // from, beyond its own folder: build contexts, dockerfiles, additional
-// contexts, and the compose files it includes or extends, followed through
-// those. dynamic reports a path compose would interpolate (${...}), which
+// contexts, the host side of bind mounts, and the compose files it includes
+// or extends, followed through those. dynamic reports a path compose would interpolate (${...}), which
 // holt cannot pin to one place. Remote contexts (a git or http URL) are
 // returned as they are written.
 func buildPaths(file string) (paths []string, dynamic bool, err error) {
@@ -32,8 +32,9 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 		var doc struct {
 			Include  []yaml.Node `yaml:"include"`
 			Services map[string]struct {
-				Build   yaml.Node `yaml:"build"`
-				Extends yaml.Node `yaml:"extends"` // a service of this file, or {service, file}
+				Build   yaml.Node   `yaml:"build"`
+				Extends yaml.Node   `yaml:"extends"` // a service of this file, or {service, file}
+				Volumes []yaml.Node `yaml:"volumes"` // src:dst[:mode], or {type, source, target}
 			} `yaml:"services"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -67,6 +68,27 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 				}
 				if e.File != "" {
 					files = append(files, e.File)
+				}
+			}
+			// Bind mounts: code the service runs can live there too. Named volumes are not paths.
+			for _, v := range svc.Volumes {
+				switch v.Kind {
+				case yaml.ScalarNode:
+					src, _, ok := strings.Cut(v.Value, ":")
+					if ok && (strings.HasPrefix(src, ".") || strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.Contains(src, "$")) {
+						refs = append(refs, src)
+					}
+				case yaml.MappingNode:
+					var m struct {
+						Type   string `yaml:"type"`
+						Source string `yaml:"source"`
+					}
+					if err := v.Decode(&m); err != nil {
+						return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
+					}
+					if m.Type == "bind" && m.Source != "" {
+						refs = append(refs, m.Source)
+					}
 				}
 			}
 			switch svc.Build.Kind {

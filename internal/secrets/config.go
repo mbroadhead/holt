@@ -31,6 +31,9 @@ type BackendConfig struct {
 	// Recipients are those of the config that declared this team file, set
 	// by Absolute: a merged config's recipients belong to its other files.
 	Recipients []string `yaml:"-"`
+	// Checkout is the checkout whose config declared this team file, set by
+	// InCheckout: a grant names the file relative to it.
+	Checkout string `yaml:"-"`
 }
 
 type Value struct {
@@ -107,6 +110,19 @@ func (c Config) Absolute(dir string) Config {
 			b.Recipients = c.Recipients
 		}
 		out.Backends[n] = b
+	}
+	return out
+}
+
+// InCheckout is Absolute against a checkout's root, the files remembering
+// it, so every worktree or variant of the repo grants them the same.
+func (c Config) InCheckout(root string) Config {
+	out := c.Absolute(root)
+	for n, b := range out.Backends {
+		if b.File != "" {
+			b.Checkout = root
+			out.Backends[n] = b
+		}
 	}
 	return out
 }
@@ -214,7 +230,7 @@ func (c Config) Check() error {
 // Describe is what a backend spec names beyond its name, for a grant: its
 // type and settings, and for a team file who it is encrypted to, so a change
 // to any of them asks holt approve again. Empty for a builtin used as is.
-func (c Config) Describe(name, spec, root string) string {
+func (c Config) Describe(name, spec string) string {
 	bname, _, _ := strings.Cut(spec, ":")
 	b, ok := c.Backends[bname]
 	if !ok {
@@ -222,9 +238,9 @@ func (c Config) Describe(name, spec, root string) string {
 	}
 	parts := []string{"type " + b.Type}
 	if b.File != "" {
-		// Relative to the checkout, so every worktree of a repo grants the same.
+		// Relative to its checkout, so every worktree of a repo grants the same.
 		file := b.File
-		if rel, err := filepath.Rel(root, file); root != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(b.Checkout, file); b.Checkout != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			file = filepath.ToSlash(rel)
 		}
 		parts = append(parts, "file "+file, "to "+strings.Join(slices.Sorted(slices.Values(c.recipientsOf(b))), " "))

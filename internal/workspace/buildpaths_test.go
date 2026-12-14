@@ -38,3 +38,27 @@ func TestBuildPathsShortForms(t *testing.T) {
 		}
 	}
 }
+
+// Bind mounts bring code in as builds do; named volumes are not paths.
+func TestBuildPathsBindMounts(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	f := filepath.Join(dir, "compose.yml")
+	os.WriteFile(f, []byte(`services:
+  web:
+    image: alpine
+    volumes:
+      - ../scripts:/scripts:ro
+      - pgdata:/var/lib/postgresql
+      - /cache
+      - {type: bind, source: ../lib, target: /lib}
+      - {type: volume, source: other, target: /other}
+`), 0o644)
+	paths, dynamic, err := buildPaths(f)
+	if err != nil || dynamic {
+		t.Fatal(err, dynamic)
+	}
+	up := filepath.Dir(dir)
+	if want := []string{filepath.Join(up, "scripts"), filepath.Join(up, "lib")}; !slices.Equal(paths, want) {
+		t.Fatalf("got %v, want %v", paths, want)
+	}
+}
