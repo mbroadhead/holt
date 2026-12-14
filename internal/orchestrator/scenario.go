@@ -96,6 +96,14 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 		commit = remote
 	case localErr == nil:
 		commit = local
+		if fetchErr != nil && statErr == nil {
+			// Origin's ref, taken before, may be ahead of the repo's own: never move back to it.
+			if head, _ := gitOut(path, "rev-parse", "HEAD"); gitIn(repo, "merge-base", "--is-ancestor", local, head) == nil {
+				warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
+				return path, nil
+			}
+			warn("member %s: could not fetch %s, so %s moves to the repo's own: %v", member, ref, path, fetchErr)
+		}
 	case statErr == nil: // offline, say: the checkout made before still runs
 		warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
 		return path, nil
