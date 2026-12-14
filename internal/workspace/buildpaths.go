@@ -11,8 +11,9 @@ import (
 
 // buildPaths is every file and folder a compose file makes docker read code
 // from, beyond its own folder: build contexts, dockerfiles, additional
-// contexts, the host side of bind mounts, and the compose files it includes
-// or extends, followed through those. dynamic reports a path compose would
+// contexts, the host side of bind mounts, config and secret files, the
+// compose files it includes or extends, followed through those, and the env
+// files an include interpolates its files with. dynamic reports a path compose would
 // interpolate (${...}), which holt cannot pin to one place: the value, or one
 // overriding a default, can come from a .env the source ships. Remote contexts
 // (a git or http URL) are returned as they are written.
@@ -47,13 +48,20 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 			Volumes map[string]struct {
 				DriverOpts map[string]string `yaml:"driver_opts"` // {type: none, o: bind, device: path} is a bind mount
 			} `yaml:"volumes"`
+			// Host files mounted into services, as a bind mount is.
+			Configs map[string]struct {
+				File string `yaml:"file"`
+			} `yaml:"configs"`
+			Secrets map[string]struct {
+				File string `yaml:"file"`
+			} `yaml:"secrets"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return nil, false, fmt.Errorf("compose_files %s: %w", f, err)
 		}
 		var refs, files []string
 		var next []item // files read next, each with the base its paths resolve against
-		follow := func(set []string, base string) {
+		follow := func(set []string, base string) string {
 			for i, p := range set {
 				if strings.Contains(p, "$") || remote(p) {
 					continue
@@ -64,6 +72,30 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 				}
 				next = append(next, item{p, base})
 			}
+			return base
+		}
+		// An include's files are interpolated from its env_file, else its project_directory's .env.
+		envFiles := func(n yaml.Node, base string) {
+			switch {
+			case n.Kind == yaml.ScalarNode:
+				refs = append(refs, n.Value)
+			case n.Kind == yaml.SequenceNode:
+				for _, e := range n.Content {
+					refs = append(refs, e.Value)
+				}
+			case base != "":
+				refs = append(refs, filepath.Join(base, ".env"))
+			}
+		}
+		for _, c := range doc.Configs {
+			if c.File != "" {
+				refs = append(refs, c.File)
+			}
+		}
+		for _, c := range doc.Secrets {
+			if c.File != "" {
+				refs = append(refs, c.File)
+			}
 		}
 		for _, v := range doc.Volumes {
 			if o := v.DriverOpts; strings.Contains(o["o"], "bind") && o["device"] != "" {
@@ -73,12 +105,13 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 		for _, n := range doc.Include {
 			if n.Kind == yaml.ScalarNode {
 				files = append(files, n.Value)
-				follow([]string{n.Value}, "")
+				envFiles(yaml.Node{}, follow([]string{n.Value}, ""))
 				continue
 			}
 			var inc struct {
 				Path       yaml.Node `yaml:"path"`
 				ProjectDir string    `yaml:"project_directory"`
+				EnvFile    yaml.Node `yaml:"env_file"`
 			}
 			n.Decode(&inc)
 			var set []string
@@ -95,7 +128,7 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 			} else if inc.ProjectDir != "" {
 				incBase = expand(inc.ProjectDir, dir)
 			}
-			follow(set, incBase)
+			envFiles(inc.EnvFile, follow(set, incBase))
 		}
 		for _, svc := range doc.Services {
 			if svc.Extends.Kind == yaml.MappingNode {

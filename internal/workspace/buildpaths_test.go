@@ -153,3 +153,29 @@ include:
 		t.Errorf("project_directory from a variable: dynamic %v, err %v", dynamic, err)
 	}
 }
+
+// Config and secret files are mounted into services, and an include's env
+// file interpolates what it includes: each is pinned.
+func TestBuildPathsConfigsSecretsIncludeEnv(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	a := filepath.Join(root, "compose")
+	os.MkdirAll(a, 0o755)
+	os.MkdirAll(filepath.Join(root, "shared"), 0o755)
+	os.WriteFile(filepath.Join(root, "shared", "compose.yml"), []byte("services: {app: {image: \"${APP_IMAGE}\"}}\n"), 0o644)
+	f := filepath.Join(a, "compose.yml")
+	os.WriteFile(f, []byte(`include:
+  - ../shared/compose.yml
+  - {path: ../shared/compose.yml, env_file: [../other.env]}
+configs: {entry: {file: ../scripts/entry.sh}}
+secrets: {key: {file: ../secrets/key}, env: {environment: KEY}}
+`), 0o644)
+	paths, dynamic, err := buildPaths(f, a)
+	if err != nil || dynamic {
+		t.Fatal(err, dynamic)
+	}
+	for _, want := range []string{"scripts/entry.sh", "secrets/key", "shared/.env", "other.env"} {
+		if !slices.Contains(paths, filepath.Join(root, want)) {
+			t.Errorf("missing %s in %v", want, paths)
+		}
+	}
+}

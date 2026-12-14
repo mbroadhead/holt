@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
@@ -67,8 +68,8 @@ func refPath(instance, member string) string {
 
 // RefCheckout is the worktree holt keeps for a member bound to a git ref,
 // under its state dir, made from the member's repo on first use. update
-// (holt up) moves one made before to the ref as origin has it now, else as
-// the repo has it when origin is out of reach; otherwise one made before is
+// (holt up) moves one made before to the ref as it is now: the repo's own,
+// or origin's when the repo's is only behind it; otherwise one made before is
 // left as it is.
 func RefCheckout(instance, member, repo, ref string, update bool) (string, error) {
 	path := refPath(instance, member)
@@ -82,29 +83,23 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	if statErr == nil && !update {
 		return path, nil
 	}
-	// holt up takes the ref as origin has it now: the repo's own branch may be behind.
+	local, localErr := gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	var remote string
 	var fetchErr error
-	if update {
-		fetchErr = gitIn(repo, "fetch", "--quiet", "origin", ref)
+	if update || localErr != nil {
+		remote, fetchErr = fetchRef(repo, ref)
 	}
 	var commit string
-	var err error
-	if update && fetchErr == nil {
-		commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}")
-	} else if commit, err = gitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil && !update {
-		// Not here yet: a tag or branch only the remote has.
-		if fetchErr = gitIn(repo, "fetch", "--quiet", "origin", ref); fetchErr == nil {
-			commit, err = gitOut(repo, "rev-parse", "FETCH_HEAD^{commit}")
-		}
-	}
-	if err != nil {
-		if fetchErr == nil {
-			return "", err
-		}
-		if statErr == nil { // offline, say: the checkout made before still runs
-			warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
-			return path, nil
-		}
+	switch {
+	// Origin's when the repo has no such ref, or only an older one: local commits on it win.
+	case fetchErr == nil && (localErr != nil || gitIn(repo, "merge-base", "--is-ancestor", local, remote) == nil):
+		commit = remote
+	case localErr == nil:
+		commit = local
+	case statErr == nil: // offline, say: the checkout made before still runs
+		warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
+		return path, nil
+	default:
 		return "", fmt.Errorf("member %s: no ref %q in %s, nor on its origin", member, ref, repo)
 	}
 	if statErr == nil {
@@ -124,6 +119,25 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	}
 	return path, nil
 }
+
+// fetchRef is the commit ref names on the repo's origin. It is fetched into a
+// ref of this process's own, not FETCH_HEAD, which any other fetch in the repo
+// rewrites; never prompting, and given up on after fetchTimeout.
+func fetchRef(repo, ref string) (string, error) {
+	dst := fmt.Sprintf("refs/holt/fetch/%d", os.Getpid())
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "fetch", "--quiet", "origin", "+"+ref+":"+dst)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = time.Second // ssh, left behind, keeps the output open
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git fetch origin %s: %v: %s", ref, err, strings.TrimSpace(string(out)))
+	}
+	defer gitIn(repo, "update-ref", "-d", dst)
+	return gitOut(repo, "rev-parse", dst+"^{commit}")
+}
+
+var fetchTimeout = time.Minute
 
 func gitOut(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
