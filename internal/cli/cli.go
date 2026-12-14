@@ -394,7 +394,7 @@ func Root() *cobra.Command {
 			}
 			var lock *os.File
 			if p.Scope == "checkout" {
-				// The lock names this pid, which exec keeps; a stale one is taken over next time.
+				// The lock names this pid: holt waits on the process while it holds it.
 				if lock, err = checkoutLock(dir, name, inst.Name, os.Getpid()); err != nil {
 					return err
 				}
@@ -408,12 +408,11 @@ func Root() *cobra.Command {
 			}
 			vars = append(vars, sv...)
 			sh, _ := exec.LookPath("sh")
+			argv, env := []string{"sh", "-c", "exec " + p.Cmd}, envgen.Environ(vars)
 			if lock != nil {
-				if err := keepOnExec(lock); err != nil {
-					return err
-				}
+				return runHolding(lock, sh, argv, env)
 			}
-			return syscall.Exec(sh, []string{"sh", "-c", "exec " + p.Cmd}, envgen.Environ(vars))
+			return syscall.Exec(sh, argv, env)
 		},
 	}
 	run.Flags().BoolVar(&runEvery, "all", false, "run it in every host member of the instance at once, output prefixed; with no process, run every process of every member")
