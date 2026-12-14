@@ -437,6 +437,7 @@ holt secret set SMTP_PASSWORD --to team   <span class="c"># hidden prompt, or st
 holt secret import API_TOKEN --from gcp:dev-api-token --to team
 holt secret rekey team                    <span class="c"># after recipients change</span>
 holt secret log                           <span class="c"># who read what, when; never values</span></code></pre>
+  <p>Containers of a member's <code>compose:</code> app or a scenario component's compose files get the secrets of their own repo's <code>holt.yml</code> and of the workspace file, never another member's: each a read-only file at <code>/run/holt/secrets/&lt;NAME&gt;</code>, named in <code>&lt;NAME&gt;_FILE</code>, deleted on <code>holt down</code>. Each secret to each container is a grant, <code>secret NAME to &lt;container&gt;</code>. <code>secrets_env: true</code> in that <code>holt.yml</code> also sets them as env vars, through holt's own binary as the entrypoint; that needs a static Linux build of holt and an image of its architecture, and elsewhere the container gets the files only, with an error.</p>
   <h3>Integrations</h3>
 <pre><code><span class="c"># integrations/billing.yml, beside a source's workspace files or in ~/.config/holt/integrations</span>
 name: billing

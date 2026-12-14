@@ -27,8 +27,8 @@ var Confirm func(prompt string) bool
 const defaultGrant = "egress * open"
 
 // Grants is what a plan allows that a person must approve before it widens:
-// container egress, links between containers, intercepted hosts, and each
-// secret's source.
+// container egress, links between containers, intercepted hosts, each
+// secret's source, and each container a secret is delivered to.
 func Grants(plan Plan) []string {
 	var g []string
 	if nw := plan.Network; nw == nil {
@@ -80,6 +80,12 @@ func Grants(plan Plan) []string {
 			if v.Keep != "" {
 				g = append(g, "secret "+name+" keep "+v.Keep+plan.Secrets.Describe(name, v.Keep))
 			}
+		}
+	}
+	for c, d := range plan.Deliver {
+		for _, name := range d.Names {
+			// A new container reading it, which may reach what the others cannot.
+			g = append(g, "secret "+name+" to "+c)
 		}
 	}
 	if plan.Workspace != nil {

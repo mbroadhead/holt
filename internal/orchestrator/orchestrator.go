@@ -62,6 +62,9 @@ type Plan struct {
 
 	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
 	Group   string         // the workspace, else the project: names the personal secret store
+	// Deliver is the secrets each container gets, by its name in the
+	// instance: a member's compose: app, or <component>--<service>.
+	Deliver map[string]Delivery
 
 	ComposeFiles    []string          // absolute; every member's in a workspace, and the workspace file's
 	ComposeSets     [][]string        // ComposeFiles by source: each member's, then the workspace's, each loaded on its own
@@ -90,9 +93,11 @@ type Plan struct {
 	Wires         []registry.Wire
 }
 
-// ComposeSet is one component's compose files.
+// ComposeSet is one component's compose files, and the secrets their
+// containers get.
 type ComposeSet struct {
 	Files, Profiles []string
+	Secrets         []string
 	SecretsEnv      bool
 }
 
@@ -199,6 +204,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	}
 
 	if ws == nil {
+		if m.SecretsEnv {
+			return Plan{}, errSecretsEnv("")
+		}
 		if label != "" && labeled {
 			return Plan{}, fmt.Errorf("a label names one of several instances of a workspace, and %s is in none", id.Root)
 		}
@@ -308,11 +316,20 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 				plan.Secrets.Backends[n] = b
 			}
 		}
+		// Its containers get its own secrets and the workspace's.
+		own := slices.Sorted(maps.Keys(ws.Secrets.Merge(mm.Secrets).Values))
+		switch {
+		case mem.Compose != nil:
+			plan.deliverTo(name, own, mm.SecretsEnv)
+		case ws.Scoped && len(mm.ComposeFiles) > 0: // per service, once importScoped names them
+		case mm.SecretsEnv:
+			return Plan{}, errSecretsEnv("member " + name + ": ")
+		}
 		if ws.Scoped {
 			if mm.WebPort != "" {
 				return Plan{}, fmt.Errorf("member %s: web_port %s does not route a scenario component; use provides: { http: { service: ..., port: ... } }", name, mm.WebPort)
 			}
-			plan.MemberCompose[name] = ComposeSet{Files: mm.ComposeFiles, Profiles: mm.ComposeProfiles, SecretsEnv: mm.SecretsEnv}
+			plan.MemberCompose[name] = ComposeSet{Files: mm.ComposeFiles, Profiles: mm.ComposeProfiles, Secrets: own, SecretsEnv: mm.SecretsEnv}
 		} else {
 			plan.ComposeFiles = append(plan.ComposeFiles, mm.ComposeFiles...)
 			if len(mm.ComposeFiles) > 0 {
@@ -980,8 +997,12 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 	}
 	comps := plan.components(&inst)
+	deliver, err := plan.deliverSecrets(ctx, &inst, vars)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 || len(comps) > 0 {
-		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeSets, Profiles: plan.ComposeProfiles, Env: plan.ComposeEnv, Components: comps}); err != nil {
+		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeSets, Profiles: plan.ComposeProfiles, Env: plan.ComposeEnv, Components: comps, Secrets: deliver}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1176,6 +1197,9 @@ func (o Orchestrator) Down(ctx context.Context, t Target) (*registry.Instance, e
 		return nil, err
 	}
 	if err := o.Driver.Down(ctx, inst); err != nil {
+		return nil, err
+	}
+	if err := dropSecretFiles(inst); err != nil {
 		return nil, err
 	}
 	o.unroute(ctx, inst)
