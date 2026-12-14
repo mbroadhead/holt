@@ -250,17 +250,19 @@ var holtRef = regexp.MustCompile(`^\$(?:\{(HOLT_[A-Z0-9_]+)\}|(HOLT_[A-Z0-9_]+))
 
 // holtVars puts wsDir in for a leading HOLT_WORKSPACE_DIR, and a member's
 // path for its variable in members, reporting member. Any other form, such as
-// a default (${HOLT_CHECKOUT_WEB:-..}), a .. out of the checkout or a
+// a default (${HOLT_CHECKOUT_WEB:-..}), a .. in the path or a
 // HOLT_CHECKOUT_ of no member, which a .env can set, is returned as it is.
 func holtVars(p, wsDir string, members map[string]string) (_ string, member bool) {
 	m := holtRef.FindStringSubmatch(p)
-	if m == nil || strings.Contains(m[3], "$") {
+	// A .. stays dynamic: a path that does not exist is not cleaned by expand, so
+	// a prefix check would take ${HOLT_WORKSPACE_DIR}/ach/../../x as inside ach.
+	if m == nil || strings.Contains(m[3], "$") || slices.Contains(strings.Split(m[3], "/"), "..") {
 		return p, false
 	}
 	switch name := m[1] + m[2]; {
 	case name == "HOLT_WORKSPACE_DIR":
 		return wsDir + m[3], false
-	case members[name] != "" && !slices.Contains(strings.Split(m[3], "/"), ".."):
+	case members[name] != "":
 		return filepath.Clean(members[name] + m[3]), true
 	}
 	return p, false

@@ -205,7 +205,7 @@ func TestBuildPathsHoltVars(t *testing.T) {
 		t.Errorf("got %v, want %v", paths, want)
 	}
 	// HOLT_CHECKOUT_DATA names no member: a .env the source ships can set it.
-	for _, v := range []string{"${HOLT_CHECKOUT_ACHSITE:-./x}", "${HOLT_CHECKOUT_ACHSITE}/../x", "${HOLT_CHECKOUT_DATA}", "${HOLT_OTHER}", "${HOLT_WORKSPACE_DIR}${X}", "$${HOLT_WORKSPACE_DIR}"} {
+	for _, v := range []string{"${HOLT_CHECKOUT_ACHSITE:-./x}", "${HOLT_CHECKOUT_ACHSITE}/../x", "${HOLT_WORKSPACE_DIR}/ach/../../../home/u/.ssh", "${HOLT_CHECKOUT_DATA}", "${HOLT_OTHER}", "${HOLT_WORKSPACE_DIR}${X}", "$${HOLT_WORKSPACE_DIR}"} {
 		os.WriteFile(f, []byte("services:\n  app:\n    volumes: [\""+v+":/x\"]\n"), 0o644)
 		if _, dynamic, err := buildPaths(f, dir, "/ws", members); err != nil || !dynamic {
 			t.Errorf("%s: dynamic %v, err %v", v, dynamic, err)
