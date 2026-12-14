@@ -156,7 +156,7 @@ func buildPaths(file, base, wsDir string, members map[string]string) (paths []st
 			}
 			files = append(files, set...)
 			incBase := ""
-			if strings.Contains(inc.ProjectDir, "$") || local(inc.ProjectDir) {
+			if strings.Contains(inc.ProjectDir, "$") || inc.ProjectDir != "" && local(inc.ProjectDir) {
 				dynamic = true
 			} else if inc.ProjectDir != "" {
 				incBase = expand(inc.ProjectDir, dir)

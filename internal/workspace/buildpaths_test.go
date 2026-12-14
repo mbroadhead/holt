@@ -268,3 +268,22 @@ func TestBuildPathsMemberInclude(t *testing.T) {
 		}
 	}
 }
+
+// A mapping-form include with no project_directory, in a file read from a
+// member's folder, pins only its paths: an empty project_directory is not a
+// relative one.
+func TestBuildPathsMemberIncludeWithoutProjectDir(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	src, mem, ws := filepath.Join(dir, "src"), filepath.Join(dir, "mem"), filepath.Join(dir, "ws")
+	for _, d := range []string{src, mem, ws} {
+		os.MkdirAll(d, 0o755)
+	}
+	f := filepath.Join(src, "compose.yml")
+	os.WriteFile(f, []byte("include:\n  - path: [\"${HOLT_CHECKOUT_WEB}/c.yml\", ./over.yml]\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "over.yml"), []byte("include:\n  - path: \"${HOLT_WORKSPACE_DIR}/shared.yml\"\n"), 0o644)
+	os.WriteFile(filepath.Join(mem, "c.yml"), []byte("services: {}\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "shared.yml"), []byte("services: {}\n"), 0o644)
+	if _, dynamic, err := buildPaths(f, src, ws, map[string]string{"HOLT_CHECKOUT_WEB": mem}); err != nil || dynamic {
+		t.Fatalf("dynamic %v, err %v", dynamic, err)
+	}
+}
