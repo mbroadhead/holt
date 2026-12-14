@@ -71,8 +71,8 @@ func refPath(instance, member string) string {
 // only the remote has it; otherwise one made before is left as it is.
 func RefCheckout(instance, member, repo, ref string, update bool) (string, error) {
 	path := refPath(instance, member)
-	if strings.HasPrefix(ref, "-") { // git would read it as an option
-		return "", fmt.Errorf("member %s: ref %q must not start with -", member, ref)
+	if err := gitwt.CheckRef(ref); err != nil {
+		return "", fmt.Errorf("member %s: %w", member, err)
 	}
 	if _, err := os.Stat(repo); err != nil {
 		return "", fmt.Errorf("member %s: %s, its repo, does not exist", member, repo)

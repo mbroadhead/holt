@@ -107,6 +107,10 @@ func datasetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// It reads the old key from its source and writes the new one to holt.yml's recipients.
+			if err := plan.Approve(); err != nil {
+				return err
+			}
 			done, err := plan.RotateKey(cmd.Context(), args[0], dir)
 			if err != nil {
 				return err

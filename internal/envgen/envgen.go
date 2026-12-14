@@ -253,7 +253,14 @@ func Unwrite(root, instance string) error {
 	}
 	rest, _ := filepath.Glob(filepath.Join(dotDir(root), "instances", "*.env"))
 	if len(rest) == 0 {
-		return os.RemoveAll(dotDir(root))
+		dir := dotDir(root)
+		// run/ holds the checkout locks of running processes: removing a held
+		// one's file would let a second copy lock a new one.
+		if _, err := os.Stat(filepath.Join(dir, "run")); err == nil {
+			os.Remove(filepath.Join(dir, "env"))
+			return os.RemoveAll(filepath.Join(dir, "instances"))
+		}
+		return os.RemoveAll(dir)
 	}
 	if cur := Focused(root); cur == "" || cur == instance {
 		slices.Sort(rest)

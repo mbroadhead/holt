@@ -19,6 +19,7 @@ func TestBuildPathsShortForms(t *testing.T) {
   api:
     build:
       context: ../api
+      dockerfile: /abs/Dockerfile
       additional_contexts: {lib: ../lib}
   worker:
     extends: web
@@ -31,7 +32,7 @@ func TestBuildPathsShortForms(t *testing.T) {
 		t.Fatal(err, dynamic)
 	}
 	up := filepath.Dir(dir)
-	for _, want := range []string{filepath.Join(up, "web"), filepath.Join(up, "shared"), filepath.Join(up, "api"), filepath.Join(up, "lib"), filepath.Join(dir, "other.yml"), filepath.Join(up, "other"), "docker-image://alpine"} {
+	for _, want := range []string{filepath.Join(up, "web"), filepath.Join(up, "shared"), filepath.Join(up, "api"), filepath.Join(up, "lib"), filepath.Join(dir, "other.yml"), filepath.Join(up, "other"), "docker-image://alpine", "/abs/Dockerfile"} {
 		if !slices.Contains(paths, want) {
 			t.Errorf("missing %s in %v", want, paths)
 		}
