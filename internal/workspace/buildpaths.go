@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -15,14 +17,17 @@ import (
 // compose files it includes or extends, followed through those, and the env
 // files an include interpolates its files with. dynamic reports a path compose would
 // interpolate (${...}), which holt cannot pin to one place: the value, or one
-// overriding a default, can come from a .env the source ships. Remote contexts
-// (a git or http URL) are returned as they are written.
+// overriding a default, can come from a .env the source ships. holt's own
+// variables are the exception, as holt sets them in compose's environment,
+// which a .env never overrides: HOLT_WORKSPACE_DIR is wsDir, and a path under
+// HOLT_CHECKOUT_<MEMBER> is that member's code, not the source's, so it is left
+// out. Remote contexts (a git or http URL) are returned as they are written.
 //
 // Relative paths resolve against base, as compose resolves them: the first
 // file's folder for every file of a -f set, an include's project_directory
 // (else its first file's folder) for what it includes, and its own folder for
 // a file extends names.
-func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
+func buildPaths(file, base, wsDir string) (paths []string, dynamic bool, err error) {
 	type item struct{ file, base string }
 	seen := map[item]bool{}
 	queue := []item{{file, base}}
@@ -63,7 +68,8 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 		var next []item // files read next, each with the base its paths resolve against
 		follow := func(set []string, base string) string {
 			for i, p := range set {
-				if strings.Contains(p, "$") || remote(p) {
+				p, member := holtVars(p, wsDir)
+				if member || strings.Contains(p, "$") || remote(p) {
 					continue
 				}
 				p = expand(p, dir)
@@ -140,8 +146,8 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 				}
 				if e.File != "" {
 					files = append(files, e.File)
-					if !strings.Contains(e.File, "$") && !remote(e.File) {
-						p := expand(e.File, dir)
+					if p, member := holtVars(e.File, wsDir); !member && !strings.Contains(p, "$") && !remote(p) {
+						p = expand(p, dir)
 						next = append(next, item{p, filepath.Dir(p)})
 					}
 				}
@@ -187,6 +193,10 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 					ctx = "."
 				}
 				refs = append(refs, ctx)
+				// As compose does, interpolated before asking whether it is absolute.
+				if df, _ := holtVars(b.Dockerfile, wsDir); filepath.IsAbs(df) {
+					b.Dockerfile = df
+				}
 				switch {
 				case filepath.IsAbs(b.Dockerfile): // read where it is, whatever the context
 					refs = append(refs, b.Dockerfile)
@@ -214,7 +224,9 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 			}
 		}
 		for _, r := range append(refs, files...) {
+			r, member := holtVars(r, wsDir)
 			switch {
+			case member: // the member's checkout: its own code, not the source's
 			case strings.Contains(r, "$"):
 				dynamic = true
 			case remote(r):
@@ -226,6 +238,26 @@ func buildPaths(file, base string) (paths []string, dynamic bool, err error) {
 		queue = append(queue, next...)
 	}
 	return paths, dynamic, nil
+}
+
+// holtRef is a path that starts with one of holt's variables, as ${NAME} or $NAME.
+var holtRef = regexp.MustCompile(`^\$(?:\{(HOLT_[A-Z0-9_]+)\}|(HOLT_[A-Z0-9_]+))(/.*)?$`)
+
+// holtVars puts wsDir in for a leading HOLT_WORKSPACE_DIR, and reports member
+// for a path in a member's checkout. Any other form, such as a default
+// (${HOLT_CHECKOUT_WEB:-..}) or a .. out of the checkout, is returned as it is.
+func holtVars(p, wsDir string) (_ string, member bool) {
+	m := holtRef.FindStringSubmatch(p)
+	if m == nil || strings.Contains(m[3], "$") {
+		return p, false
+	}
+	switch name := m[1] + m[2]; {
+	case name == "HOLT_WORKSPACE_DIR":
+		return wsDir + m[3], false
+	case strings.HasPrefix(name, "HOLT_CHECKOUT_") && !slices.Contains(strings.Split(m[3], "/"), ".."):
+		return p, true
+	}
+	return p, false
 }
 
 func remote(ref string) bool {

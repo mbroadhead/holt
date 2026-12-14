@@ -40,17 +40,14 @@ The README also needs these updates:
 - Replace "Set up" with the `git:` source form, `holt ws pull`, and the `repos:` override.
 - Drop "Needs a holt with workspace-level `compose_files` (mbroadhead/holt#17)". #17 is merged.
 
-## Friction on the holt side, not fixed here
+## Fixed on the holt side
 
-`buildPaths` treats any `$` in a compose path as dynamic
-(`internal/workspace/buildpaths.go`). That includes `${HOLT_CHECKOUT_ACHSITE}` and
-`${HOLT_WORKSPACE_DIR}`, which holt sets itself, and which a source's `.env` cannot
-override because the shell environment wins. So `holt approve` for `ach` grants
-"the whole source at tree ...". With a git source, any commit to holt-workspaces then
-asks every developer to approve `ach` again, including a README edit or another app's
-workspace. `ach/compose.yml` cannot avoid the variables, because the Dockerfile lives in
-the workspace repo and the build context is the member checkout.
-
-Possible fix: before the `$` check, resolve `HOLT_WORKSPACE_DIR` to the workspace file's
-folder, and treat `HOLT_CHECKOUT_*` paths as outside the source.
-This matters more as the repo adds workspaces.
+`buildPaths` treated any `$` in a compose path as dynamic, including holt's own
+`${HOLT_CHECKOUT_ACHSITE}` and `${HOLT_WORKSPACE_DIR}`. As a result, `ach` granted
+"the whole source", and any commit to holt-workspaces would have asked everyone to
+approve `ach` again. holt sets both variables in compose's process environment, which
+a `.env` cannot override. So `buildPaths` now resolves `HOLT_WORKSPACE_DIR` to the
+workspace folder and leaves `HOLT_CHECKOUT_<MEMBER>` paths out, since they hold the
+member's own code. Defaults, `..` and other variables stay dynamic. To keep that safe, a
+member path inside holt's clones of remote sources is refused.
+`ach` now grants only `ach/compose.yml`'s folder by tree.
