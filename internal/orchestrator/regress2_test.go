@@ -476,3 +476,32 @@ func TestBindAwayFromARefKeepsIgnoredFiles(t *testing.T) {
 		t.Fatalf("ignored file lost: %v", err)
 	}
 }
+
+// Ignored directories in a ref worktree, holt's own .holt-<setup> and build
+// output such as node_modules, are no work of the user's for bind to keep.
+func TestUnsavedSkipsIgnoredDirectories(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "repo")
+	os.MkdirAll(repo, 0o755)
+	git(t, repo, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules/\n.env.local\n"), 0o644)
+	git(t, repo, "add", ".gitignore")
+	git(t, repo, "commit", "-q", "-m", "init")
+	path, err := RefCheckout("shop", "web", repo, "main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{".holt-ci", "node_modules/pkg"} {
+		os.MkdirAll(filepath.Join(path, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(path, ".holt-ci", ".gitignore"), []byte("*\n"), 0o644)
+	os.WriteFile(filepath.Join(path, "node_modules", "pkg", "index.js"), nil, 0o644)
+	if why := unsaved(path); why != "" {
+		t.Fatalf("holt's .holt-ci and node_modules count as unsaved: %s", why)
+	}
+	os.WriteFile(filepath.Join(path, ".env.local"), []byte("TOKEN=x"), 0o644)
+	if why := unsaved(path); why == "" {
+		t.Error("an ignored .env.local counts as nothing unsaved")
+	}
+}
