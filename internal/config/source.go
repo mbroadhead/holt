@@ -42,8 +42,11 @@ func (s *Source) UnmarshalYAML(node *yaml.Node) error {
 		return fmt.Errorf("line %d: a source is a folder, or { git: <url>, ref: <ref> }", node.Line)
 	}
 	// git would read either as an option: --upload-pack=<cmd> runs a command.
-	if strings.HasPrefix(r.Git, "-") || strings.HasPrefix(r.Ref, "-") {
-		return fmt.Errorf("line %d: git and ref must not start with -", node.Line)
+	if strings.HasPrefix(r.Git, "-") {
+		return fmt.Errorf("line %d: git must not start with -", node.Line)
+	}
+	if err := gitwt.CheckRef(r.Ref); err != nil {
+		return fmt.Errorf("line %d: %w", node.Line, err)
 	}
 	s.Git, s.Ref = r.Git, r.Ref
 	return nil

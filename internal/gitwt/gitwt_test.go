@@ -116,3 +116,16 @@ func TestExclude(t *testing.T) {
 		t.Fatal("wrote exclude though .gitignore covers it")
 	}
 }
+
+func TestCheckRef(t *testing.T) {
+	for _, ok := range []string{"", "main", "v1.2", "release/2", "abc1234"} {
+		if err := CheckRef(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"-x", "+refs/heads/evil:refs/heads/main", "evil:main", "a b"} {
+		if CheckRef(bad) == nil {
+			t.Errorf("%q passed", bad)
+		}
+	}
+}

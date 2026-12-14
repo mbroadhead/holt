@@ -177,6 +177,7 @@ secrets:
 	git(t, wt, "add", "holt.yml")
 	git(t, wt, "commit", "-qm", "mint")
 	git(t, wt, "switch", "-q", "-c", "other")
+	git(t, wt, "branch", "-q", "-D", "mintc") // merged and deleted: still no rename
 	if _, err := o.Destroy(ctx, Target{Instance: inst.Name}); err != nil {
 		t.Fatal(err)
 	}

@@ -86,7 +86,10 @@ func buildPaths(file string) (paths []string, dynamic bool, err error) {
 					ctx = "."
 				}
 				refs = append(refs, ctx)
-				if b.Dockerfile != "" && !remote(ctx) {
+				switch {
+				case filepath.IsAbs(b.Dockerfile): // read where it is, whatever the context
+					refs = append(refs, b.Dockerfile)
+				case b.Dockerfile != "" && !remote(ctx):
 					refs = append(refs, filepath.Join(ctx, b.Dockerfile))
 				}
 				var additional []string

@@ -74,9 +74,9 @@ func Grants(plan Plan) []string {
 		default:
 			// Where it comes from and where a copy is written, settings and
 			// recipients included: a changed project or added recipient asks again.
-			g = append(g, "secret "+name+" from "+v.From+plan.Secrets.Describe(name, v.From))
+			g = append(g, "secret "+name+" from "+v.From+plan.Secrets.Describe(name, v.From, plan.ID.Root))
 			if v.Keep != "" {
-				g = append(g, "secret "+name+" keep "+v.Keep+plan.Secrets.Describe(name, v.Keep))
+				g = append(g, "secret "+name+" keep "+v.Keep+plan.Secrets.Describe(name, v.Keep, plan.ID.Root))
 			}
 		}
 	}
@@ -193,7 +193,9 @@ var ErrNotApproved = errors.New("not approved")
 
 // Approve is approve for a command outside holt up that reaches a secret's
 // source, such as holt secret pull: a command: source is shell from holt.yml.
-func (p Plan) Approve() error { return approve(p, false) }
+// It skips holt up's unbound check: these commands touch named secrets, not
+// every credential the workspace uses.
+func (p Plan) Approve() error { return approveGrants(p, false) }
 
 // approve checks the plan against the approved grants. Narrowing is recorded
 // silently, so a grant removed and re-added asks again; widening needs Confirm.
@@ -211,6 +213,11 @@ func approve(plan Plan, snapshot bool) error {
 			return fmt.Errorf("%w: %s; run holt integrations discover, or bind it in %s", workspace.ErrUnbound, strings.Join(unbound, ", "), config.BindingsPath())
 		}
 	}
+	return approveGrants(plan, snapshot)
+}
+
+// approveGrants is approve without the unbound check.
+func approveGrants(plan Plan, snapshot bool) error {
 	pend, record, a, err := pending(plan, snapshot)
 	if err != nil {
 		return err

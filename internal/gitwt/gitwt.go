@@ -98,3 +98,13 @@ func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
 }
+
+// CheckRef refuses a ref git would read as something else: an option
+// (-...), or a refspec (+src:dst, which git fetch would use to overwrite
+// local branches).
+func CheckRef(ref string) error {
+	if strings.HasPrefix(ref, "-") || strings.HasPrefix(ref, "+") || strings.ContainsAny(ref, ": \t\n") {
+		return fmt.Errorf("ref %q must be a branch, tag or commit: no leading - or +, no : or spaces", ref)
+	}
+	return nil
+}

@@ -103,6 +103,14 @@ func TestDefaultProjectKeepsLegacy(t *testing.T) {
 	if p := defaultProject(id); p != "myapp" {
 		t.Fatalf("existing instance under the old name: %q", p)
 	}
+	// Kept after its last instance goes, for its snapshots and approvals.
+	registry.Update(func(r *registry.Registry) error {
+		delete(r.Instances, "myapp")
+		return nil
+	})
+	if p := defaultProject(id); p != "myapp" {
+		t.Fatalf("after the last instance: %q", p)
+	}
 }
 
 // A ref only the remote has keeps its worktree when the remote is out of reach.

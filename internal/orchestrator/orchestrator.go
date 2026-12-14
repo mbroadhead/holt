@@ -1332,8 +1332,8 @@ func runHook(inst *registry.Instance, name string) error {
 	if err != nil {
 		return err
 	}
-	// A grant waiting for a person must not keep services from stopping.
-	if err := runEach(runs, name); errors.Is(err, ErrNotApproved) {
+	// A grant waiting for a person, or a credential no longer bound, must not keep services from stopping.
+	if err := runEach(runs, name); errors.Is(err, ErrNotApproved) || errors.Is(err, workspace.ErrUnbound) {
 		warn("%s of %s skipped: %v", name, inst.Name, err)
 	} else if err != nil {
 		return err
@@ -1598,18 +1598,18 @@ func warn(format string, args ...any) {
 }
 
 // ownPlan says plan, resolved from inst's checkout, is inst's own config:
-// its name matches, or the branch inst was made on is gone, so the checkout
-// was renamed rather than switched to another branch, whose hooks and
-// secrets are not inst's.
+// its name matches, or the checkout's branch is the one inst was made on,
+// renamed, as its reflog records. A switch to another branch, even after
+// inst's was deleted, is not: that branch's hooks and secrets are not inst's.
 func ownPlan(plan Plan, inst *registry.Instance) bool {
 	if plan.Instance == inst.Name {
 		return true
 	}
-	if inst.Branch == "" {
+	if inst.Branch == "" || plan.ID.Branch == "" {
 		return false
 	}
-	_, err := gitOut(inst.Root, "rev-parse", "--verify", "--quiet", "--end-of-options", inst.Branch+"^{commit}")
-	return err != nil
+	log, err := gitOut(inst.Root, "reflog", "show", "--format=%gs", "--end-of-options", "refs/heads/"+plan.ID.Branch)
+	return err == nil && strings.Contains(log, "renamed refs/heads/"+inst.Branch+" to ")
 }
 
 // defaultProject is id's DefaultProject, unless the repo's instances were
@@ -1624,11 +1624,21 @@ func defaultProject(id gitwt.Identity) string {
 	if err != nil {
 		return p
 	}
+	if reg.Legacy[id.CommonDir] != "" {
+		return reg.Legacy[id.CommonDir]
+	}
 	for _, inst := range reg.Instances {
 		if inst.Project != old || inst.Workspace != "" {
 			continue
 		}
 		if o, err := gitwt.Identify(inst.Root); err == nil && o.CommonDir == id.CommonDir {
+			registry.Update(func(r *registry.Registry) error {
+				if r.Legacy == nil {
+					r.Legacy = map[string]string{}
+				}
+				r.Legacy[id.CommonDir] = old
+				return nil
+			})
 			return old
 		}
 	}

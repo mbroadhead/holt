@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -201,9 +202,9 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 		if nw.Capture != nil {
 			owners = append(owners, captureSvc)
 		}
-		if restart, err = prepareTrust(ctx, inst, nw); err != nil {
-			return err
-		}
+		// What it made before failing is recorded all the same, below.
+		var terr error
+		restart, terr = prepareTrust(ctx, inst, nw)
 		// Recorded until done: a failed up must not leave them on the old CA
 		// or certificate while the next up finds the files fresh.
 		if prev, err := os.ReadFile(pendingRestart(inst)); err == nil {
@@ -221,8 +222,11 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 		}
 		if len(restart) > 0 {
 			if err := os.WriteFile(pendingRestart(inst), []byte(strings.Join(restart, "\n")+"\n"), 0o644); err != nil {
-				return err
+				return errors.Join(terr, err)
 			}
+		}
+		if terr != nil {
+			return terr
 		}
 		if err := egress.Prepare(registry.InstanceDir(inst.Name), owners); err != nil {
 			return err

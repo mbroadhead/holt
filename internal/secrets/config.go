@@ -214,7 +214,7 @@ func (c Config) Check() error {
 // Describe is what a backend spec names beyond its name, for a grant: its
 // type and settings, and for a team file who it is encrypted to, so a change
 // to any of them asks holt approve again. Empty for a builtin used as is.
-func (c Config) Describe(name, spec string) string {
+func (c Config) Describe(name, spec, root string) string {
 	bname, _, _ := strings.Cut(spec, ":")
 	b, ok := c.Backends[bname]
 	if !ok {
@@ -222,7 +222,12 @@ func (c Config) Describe(name, spec string) string {
 	}
 	parts := []string{"type " + b.Type}
 	if b.File != "" {
-		parts = append(parts, "file "+b.File, "to "+strings.Join(slices.Sorted(slices.Values(c.recipientsOf(b))), " "))
+		// Relative to the checkout, so every worktree of a repo grants the same.
+		file := b.File
+		if rel, err := filepath.Rel(root, file); root != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			file = filepath.ToSlash(rel)
+		}
+		parts = append(parts, "file "+file, "to "+strings.Join(slices.Sorted(slices.Values(c.recipientsOf(b))), " "))
 	}
 	if b.Project != "" {
 		parts = append(parts, "project "+b.Project)

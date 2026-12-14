@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/secrets"
 	"github.com/mbroadhead/holt/internal/workspace"
 )
@@ -236,5 +237,19 @@ func TestPlanApproveGatesSecretSources(t *testing.T) {
 	}
 	if err := plan.Approve(); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("unapproved command source: %v", err)
+	}
+}
+
+// A team file in the checkout grants the same from every worktree of the repo.
+func TestTeamFileGrantSameInEveryWorktree(t *testing.T) {
+	plan := func(root string) Plan {
+		return Plan{Group: "shop", ID: gitwt.Identity{Root: root}, Secrets: secrets.Config{
+			Recipients: []string{"age1a"},
+			Backends:   map[string]secrets.BackendConfig{"team": {Type: "age", File: root + "/secrets.age"}},
+			Values:     map[string]secrets.Value{"KEY": {From: "team:KEY"}},
+		}}
+	}
+	if a, b := Grants(plan("/src/a")), Grants(plan("/src/b")); !slices.Equal(a, b) {
+		t.Fatalf("%q\n%q", a, b)
 	}
 }

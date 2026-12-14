@@ -224,11 +224,11 @@ func applyTrust(doc map[string]any, inst *registry.Instance, nw *driver.Network,
 // certificate or CA it has since replaced.
 func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Network) (restart []string, err error) {
 	if !trusted(nw) {
-		return nil, nil
+		return restart, nil
 	}
 	roots, err := pki.SystemRoots(ctx, filepath.Join(registry.StateDir(), "ca"))
 	if err != nil {
-		return nil, err
+		return restart, err
 	}
 	// newCA adds every container that read the bundle at start (Node's
 	// NODE_EXTRA_CA_CERTS, Go's cached roots) to restart, once.
@@ -247,19 +247,19 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 		dir := InterceptCADir(inst.Name)
 		caPEM, made, err := pki.InterceptCA(dir, inst.Name)
 		if err != nil {
-			return nil, fmt.Errorf("intercept's CA: %w", err)
+			return restart, fmt.Errorf("intercept's CA: %w", err)
 		}
 		if made {
 			newCA(interceptSvc)
 		}
 		ca, key, err := pki.Load(filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key"))
 		if err != nil {
-			return nil, fmt.Errorf("intercept's CA: %w", err)
+			return restart, fmt.Errorf("intercept's CA: %w", err)
 		}
 		for _, i := range nw.Intercept {
 			made, err := pki.Leaf(ca, key, i.Host, interceptCerts(inst))
 			if err != nil {
-				return nil, fmt.Errorf("intercept %s: %w", i.Host, err)
+				return restart, fmt.Errorf("intercept %s: %w", i.Host, err)
 			}
 			if made && !slices.Contains(restart, interceptSvc) {
 				restart = append(restart, interceptSvc)
@@ -270,14 +270,14 @@ func prepareTrust(ctx context.Context, inst *registry.Instance, nw *driver.Netwo
 	if nw.Capture != nil {
 		ca, made, err := pki.CaptureCA(CaptureCADir(inst.Name), inst.Name)
 		if err != nil {
-			return nil, fmt.Errorf("capture's CA: %w", err)
+			return restart, fmt.Errorf("capture's CA: %w", err)
 		}
 		if made {
 			newCA(captureSvc) // mitmproxy loads the new CA, and so do the containers
 		}
 		parts = append(parts, ca)
 		if err := os.MkdirAll(filepath.Dir(CaptureFlows(inst.Name)), 0o700); err != nil {
-			return nil, err
+			return restart, err
 		}
 	}
 	return restart, pki.WriteBundle(bundlePath(inst), parts...)

@@ -23,6 +23,10 @@ type Registry struct {
 	// Claims says instances record Claimed; a registry from before had no
 	// such record, and its adopted instances count as claimed (see load).
 	Claims bool `json:"claims,omitempty"`
+	// Legacy is a repo's project name from before bare repos and submodules
+	// were named by their own folder, by git common dir: kept once seen, so
+	// its snapshots and approvals outlive its last instance.
+	Legacy map[string]string `json:"legacy,omitempty"`
 }
 
 // Server is one service server that every instance of a workspace or project
