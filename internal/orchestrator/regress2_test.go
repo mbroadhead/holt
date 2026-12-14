@@ -338,12 +338,20 @@ func TestBindAwayFromARefKeepsWorkInIt(t *testing.T) {
 	if _, err := o.Bind(ctx, Target{Instance: "market"}, "api", mine); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(ref, "debug.txt")); err != nil {
-		t.Fatalf("bind deleted uncommitted work in %s: %v", ref, err)
+	// Moved out of the path a later up of market would reuse, and destroy remove.
+	if _, err := os.Stat(ref); err == nil {
+		t.Fatalf("worktree with work left at %s, which holt reuses", ref)
 	}
-	git(t, ref, "add", ".")
-	git(t, ref, "commit", "-qm", "wip")
-	if why := unsaved(ref); why == "" {
+	kept, _ := filepath.Glob(filepath.Join(registry.StateDir(), "kept", "market-api-*"))
+	if len(kept) != 1 {
+		t.Fatalf("kept worktrees: %v", kept)
+	}
+	if _, err := os.Stat(filepath.Join(kept[0], "debug.txt")); err != nil {
+		t.Fatalf("bind deleted uncommitted work: %v", err)
+	}
+	git(t, kept[0], "add", ".")
+	git(t, kept[0], "commit", "-qm", "wip")
+	if why := unsaved(kept[0]); why == "" {
 		t.Fatal("a commit on the detached HEAD counts as nothing unsaved")
 	}
 }
