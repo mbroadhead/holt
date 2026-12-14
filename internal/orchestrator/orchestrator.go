@@ -1947,7 +1947,12 @@ func (o Orchestrator) Bind(ctx context.Context, t Target, member, checkout strin
 		if err := envgen.Unwrite(old.Checkout, inst.Name); err != nil {
 			warn("%s: %v", old.Checkout, err)
 		}
-		dropOwned(&registry.Instance{Name: inst.Name, Members: map[string]registry.Member{member: old}})
+		// Never delete work done in holt's ref worktree: only destroy does that.
+		if why := unsaved(old.Checkout); old.Owned && why != "" {
+			warn("%s, holt's worktree member %s ran from, %s, so it stays: git worktree remove --force %s once done with it", old.Checkout, member, why, old.Checkout)
+		} else {
+			dropOwned(&registry.Instance{Name: inst.Name, Members: map[string]registry.Member{member: old}})
+		}
 	}
 	up, _, err := o.UpWith(ctx, "", UpOptions{Instance: inst.Name})
 	return up, err

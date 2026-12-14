@@ -97,8 +97,11 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	case localErr == nil:
 		commit = local
 		if fetchErr != nil && statErr == nil {
-			// Origin's ref, taken before, may be ahead of the repo's own: never move back to it.
-			if head, _ := gitOut(path, "rev-parse", "HEAD"); gitIn(repo, "merge-base", "--is-ancestor", local, head) == nil {
+			// Origin's commit for this same ref, taken before, may be ahead of the repo's own:
+			// never move back from it. Any other HEAD (the repo's ref moved back, or the ref
+			// named changed) moves to the repo's own.
+			if head, _ := gitOut(path, "rev-parse", "HEAD"); head != "" && readOrigin(path) == head+" "+ref &&
+				gitIn(repo, "merge-base", "--is-ancestor", local, head) == nil {
 				warn("member %s: could not fetch %s, so %s stays where it is: %v", member, ref, path, fetchErr)
 				return path, nil
 			}
@@ -117,6 +120,7 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 				return "", fmt.Errorf("member %s: moving to %s: %w", member, ref, err)
 			}
 		}
+		writeOrigin(path, ref, commit, fetchErr == nil && commit == remote)
 		return path, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -125,7 +129,39 @@ func RefCheckout(instance, member, repo, ref string, update bool) (string, error
 	if err := gitIn(repo, "worktree", "add", "--quiet", "--detach", path, commit); err != nil {
 		return "", fmt.Errorf("member %s: checking out %s: %w", member, ref, err)
 	}
+	writeOrigin(path, ref, commit, fetchErr == nil && commit == remote)
 	return path, nil
+}
+
+// originFile, in the worktree's own git dir (removed with it), records the
+// origin commit and ref a ref worktree was last moved to: "<commit> <ref>".
+func originFile(path string) string {
+	dir, err := gitOut(path, "rev-parse", "--absolute-git-dir")
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "holt-origin")
+}
+
+func readOrigin(path string) string {
+	f := originFile(path)
+	if f == "" {
+		return ""
+	}
+	b, _ := os.ReadFile(f)
+	return strings.TrimSpace(string(b))
+}
+
+func writeOrigin(path, ref, commit string, fromOrigin bool) {
+	f := originFile(path)
+	if f == "" {
+		return
+	}
+	if !fromOrigin {
+		os.Remove(f)
+		return
+	}
+	os.WriteFile(f, []byte(commit+" "+ref+"\n"), 0o644)
 }
 
 // fetchRef is the commit ref names on the repo's origin. It is fetched into a
@@ -159,6 +195,27 @@ func gitIn(dir string, args ...string) error {
 		return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// unsaved says what in the checkout at path removing it would lose: local
+// changes, or commits on its HEAD no branch, tag or remote ref holds, nor
+// origin's commit holt put there. Empty
+// when nothing, or path is no checkout.
+func unsaved(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	if dirty, err := gitwt.Dirty(path); err != nil || dirty != "" {
+		return "has local changes"
+	}
+	args := []string{"rev-list", "-n1", "HEAD", "--not", "--branches", "--tags", "--remotes"}
+	if c, _, ok := strings.Cut(readOrigin(path), " "); ok {
+		args = append(args, c) // origin's commit holt checked out, held by no ref of the repo
+	}
+	if out, err := gitOut(path, args...); err != nil || out != "" {
+		return "has commits no branch holds"
+	}
+	return ""
 }
 
 // dropOwned removes the worktrees holt made for an instance's ref bindings.
