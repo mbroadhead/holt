@@ -110,6 +110,8 @@ kbd { font: .8em var(--mono); border: 1px solid var(--rule); border-bottom-width
     <li><a href="#worktrees">Worktrees</a></li>
     <li><a href="#router">Router and HTTPS</a></li>
     <li><a href="#workspaces">Workspaces</a></li>
+    <li><a href="#scenarios">Scenarios</a></li>
+    <li><a href="#sharing">Sharing servers</a></li>
     <li><a href="#policy">Network policy</a></li>
     <li><a href="#snapshots">Snapshots</a></li>
     <li><a href="#shared">Shared Postgres</a></li>
@@ -204,7 +206,7 @@ export PGPORT=20003
   <h3>4. Run the app against it</h3>
 <pre><code>holt start                     <span class="c"># the preset's web process, on $PORT, in the foreground</span>
 holt open                      <span class="c"># in another terminal: the browser at http://notes.localhost</span>
-holt exec -- alembic upgrade head   <span class="c"># any command, with the instance's env</span>
+holt exec -- sh -c 'echo $DATABASE_URL'   <span class="c"># any command, with the instance's env</span>
 holt sh postgres               <span class="c"># psql on the app's database</span></code></pre>
   <h3>5. Save the data as a snapshot</h3>
   <p>Once the main checkout's database is migrated and seeded, save it, so new instances start from a copy and skip that work.</p>
@@ -235,7 +237,8 @@ holt snapshot rm notes</code></pre>
   <p>Both take <code>--yes</code> to skip the question.</p>
   <h3>Where next</h3>
   <ul>
-    <li>Several repos as one environment: <a href="#workspaces">Workspaces</a>.</li>
+    <li>Several repos as one environment: <a href="#workspaces">Workspaces</a>, or <a href="#scenarios">Scenarios</a> when each repo describes itself.</li>
+    <li>A server others run from its image, with no clone: <a href="#sharing">Sharing servers</a>.</li>
     <li>Compose files the repo already has: <a href="#compose">Existing compose files</a>.</li>
     <li>Keys and tokens without plain-text files: <a href="#secrets">Secrets</a>.</li>
     <li>Containers that reach only what you allow: <a href="#policy">Network policy</a>.</li>
@@ -262,7 +265,7 @@ each instance:  its own containers (compose project holt-&lt;instance&gt;)
   </table>
   <p>The first successful <code>up</code> runs the <code>after_create</code> hooks (such as <code>bin/rails db:prepare</code>); if one fails, the next <code>up</code> runs them again. They run on an instance restored from a snapshot too, so setup must be safe on a copy.</p>
   <h3>The registry</h3>
-  <p>Every instance, its ports and its state live in one locked registry in the state dir (<code>~/.local/state/holt</code>). <code>holt ls</code> lists every instance on the machine; <code>--instance &lt;name&gt;</code> lets <code>status</code>, <code>env</code>, <code>exec</code>, <code>open</code>, <code>down</code> and <code>destroy</code> act on one whose checkout is gone.</p>
+  <p>Every instance, its ports and its state live in one locked registry in the state dir (<code>~/.local/state/holt</code>). <code>holt ls</code> lists every instance on the machine; <code>--instance &lt;name&gt;</code> lets <code>up</code>, <code>status</code>, <code>env</code>, <code>exec</code>, <code>open</code>, <code>down</code> and <code>destroy</code> act on any of them, and all but <code>up</code> and <code>exec</code> on one whose checkout is gone.</p>
 </section>
 
 <section id="daily">
@@ -431,6 +434,103 @@ bootstrap:                     <span class="c"># after services are up, before a
   <p>Workspace files can come from a team repo by URL: <code>workspace_dirs: [ { git: git@github.com:acme/holt-workspaces.git, ref: main } ]</code> in <code>config.yml</code>. <code>holt ws pull</code> fetches it into holt's state dir with your git credentials; <code>holt up</code> never reaches the network, skips a source never fetched, and refuses edits in the clone. A local file of the same name wins. Members there name a <code>repos.yml</code> entry (<code>repo: web</code>) or an absolute or <code>~</code> path, and <code>repos: { web: { path: ~/work/web } }</code> in <code>config.yml</code> moves a checkout on your machine. Each bootstrap command and dataset (with the member it runs in, and the secret a dataset is decrypted with) and each compose file folder is a grant, so a pull that changes one asks <code>holt approve</code> again, with the <code>git diff</code> since the last approval. holt never writes into its clone: <code>holt secret set</code>, <code>secret rekey</code>, <code>dataset keygen</code> and <code>dataset rotate</code> refuse a team store there. Make the change in your own checkout of the repo, named under <code>workspace_dirs</code> as a local folder, then push and <code>holt ws pull</code>. A <code>keep:</code> copy in such a store is skipped, with a warning.</p>
 </section>
 
+<section id="scenarios">
+  <h2 class="sec">Scenarios</h2>
+  <p>A scenario is a workspace built from parts that each repo describes for itself. In a workspace file, you name whole repos and write their env by hand. In a scenario, each repo's <code>holt.yml</code> says what it can run (components), what it serves (<code>provides:</code>) and what it takes in (<code>needs:</code>). The scenario file only chooses components and wires one's needs to another's outputs.</p>
+  <table>
+    <tr><th></th><th>Workspace</th><th>Scenario</th></tr>
+    <tr><td>Runs</td><td><code>members:</code>, whole repos, by <code>path:</code> or <code>repo:</code></td><td><code>components:</code>, by <code>from: &lt;repo&gt;[/&lt;component&gt;]</code></td></tr>
+    <tr><td>Connects them with</td><td>templated <code>env:</code></td><td><code>wire:</code> from <code>needs:</code> to <code>provides:</code></td></tr>
+    <tr><td>Code per part</td><td>its checkout</td><td>its checkout, or a <code>ref:</code> or <code>image:</code></td></tr>
+    <tr><td>Compose service names</td><td>shared by the instance</td><td><code>&lt;component&gt;--&lt;service&gt;</code>, private to the component</td></tr>
+    <tr><td>Compose files</td><td>its own <code>compose_files:</code> may hold them</td><td>only in each component's <code>holt.yml</code></td></tr>
+    <tr><td>Network</td><td><code>network:</code> policy</td><td>the same, or <code>sealed</code>, <code>open</code>, <code>capture</code></td></tr>
+  </table>
+  <p>Use a workspace when one team repo owns the setup and the app repos carry no holt or Docker files. Use a scenario when each repo should describe itself and other setups should reuse it.</p>
+  <p>Each repo declares its components in its <code>holt.yml</code>. Without <code>components:</code>, a file is one component named after the repo.</p>
+<pre><code><span class="c"># ~/src/platform/holt.yml: two components</span>
+components:
+  api:
+    processes: { web: "bin/api --port $PORT" }   <span class="c"># offers http: its web process</span>
+  files:
+    compose: [files/compose.yml]                 <span class="c"># relative to the repo</span>
+    provides:
+      http: { service: www, port: 80 }           <span class="c"># a compose service's container port</span>
+
+<span class="c"># ~/src/shop/holt.yml: one component, shop</span>
+compose_files: [compose.yml]
+needs:
+  API_URL: { kind: http }
+  FILES_URL: { kind: http }
+  METRICS_ADDR: { kind: tcp, optional: true }</code></pre>
+  <p>A scenario file sits beside a <code>repos.yml</code> that names those repos. Its <code>scenario:</code> must match the file's name.</p>
+<pre><code><span class="c"># ~/src/team-config/holt/market.yml</span>
+scenario: market
+components:
+  api:   { from: platform/api }
+  files: { from: platform/files }
+  shop:  { from: shop }
+wire:
+  shop.API_URL: api.http           <span class="c"># &lt;component&gt;.&lt;NEED&gt;: &lt;component&gt;.&lt;output&gt;</span>
+  shop.FILES_URL: files.http
+network: sealed
+
+<span class="c"># ~/src/team-config/holt/repos.yml</span>
+platform: { url: git@github.com:example/platform.git }   <span class="c"># checked out at ~/src/platform</span>
+shop:     { url: git@github.com:example/shop.git, path: ~/work/shop }</code></pre>
+  <p>holt reads scenario files from the same places as workspace files: the <code>workspaces</code> folder of holt's config, and the folders or <code>{ git, ref }</code> sources listed under <code>workspace_dirs</code> or <code>scenarios</code> in <code>config.yml</code>. <code>repos:</code> in <code>config.yml</code> overrides where this machine checks a repo out, and <code>holt ws check</code> gives the clone command for a missing one. <code>holt up</code> in a checkout of any component's repo brings up the scenario, and binds and names the instance as it does for a workspace.</p>
+  <h3>Provides, needs and wires</h3>
+  <ul>
+    <li>Each <code>provides:</code> entry is an output, named by its key. It points at a compose service's container port (<code>service:</code> and <code>port:</code>) or at a host process (<code>process:</code>). A host process serves an output other than <code>web</code> on the port in <code>PORT_&lt;OUTPUT&gt;</code>. An output's kind defaults to its name, and <code>kind:</code> overrides it. A component that declares no outputs offers <code>http</code>: its <code>web</code> process, or its compose app.</li>
+    <li>A need is an env var the component reads. Its value is the provider's address: <code>&lt;kind&gt;://&lt;host&gt;:&lt;port&gt;</code>, or <code>&lt;host&gt;:&lt;port&gt;</code> for kind <code>tcp</code>. Host processes get a <code>127.0.0.1</code> port. Containers get the provider's service name, or, when the provider is a host process, <code>host.docker.internal</code> (a relay container when sealed).</li>
+    <li><code>holt up</code> refuses a need that isn't wired unless it is <code>optional: true</code>. It also refuses a wire whose output kind isn't the need's <code>kind:</code>, and a need wired twice. When a component declares <code>needs:</code>, a wire must name one of them.</li>
+  </ul>
+  <h3>Bindings: checkout, ref or image</h3>
+  <p>A component runs from a checkout of its repo, as a workspace member does: the one <code>holt up</code> ran in, else a worktree on the same branch, else the main checkout.</p>
+<pre><code>components:
+  api:   { from: platform/api, ref: v2.3.0 }                          <span class="c"># a branch, tag or commit</span>
+  files: { from: platform/files, image: ghcr.io/example/files:1.4 }   <span class="c"># a prebuilt image</span></code></pre>
+  <ul>
+    <li><code>ref:</code> runs the component from a git ref, in a worktree that holt keeps under its state dir. Each <code>holt up</code> fetches the ref from origin, which never prompts and gives up after a minute, and moves the worktree to it. The repo's own ref wins when it is ahead of origin's. When the fetch fails, as offline, holt warns and keeps the commit the worktree already has. A worktree with local changes, or with commits no branch holds, also stays where it is, with a warning, until you commit or discard them.</li>
+    <li><code>image:</code> runs a prebuilt image in place of the one compose service that builds, and the component's definition is still read from its main checkout. A component has one or the other.</li>
+    <li><code>holt bind</code> clears either one and pins the component to the checkout you name. It removes holt's ref worktree, unless it has local changes, ignored files other than holt's <code>.holt</code> and build output, or commits on no branch. holt leaves such a worktree in place and stops using it until you remove it.</li>
+  </ul>
+  <h3>Isolation</h3>
+  <p>Each component's compose services are named <code>&lt;component&gt;--&lt;service&gt;</code>, so two components can each have a <code>db</code>. Inside a component, they still reach each other by their own names. With a <code>network:</code> set, a container reaches its own component's containers, the scenario's catalog <code>services:</code>, and the components it is wired to, and nothing else. The wires are its links, so a scenario takes no <code>network.links</code>. <code>sealed</code> denies egress for every container. <code>open</code> allows all of it, and <code>capture</code> records what apps call (see <a href="#policy">Capture</a>). The full form sets egress per component: <code>network: { default: { egress: deny }, egress: { api: open } }</code>. Egress is enforced for containers. For host processes, it is advisory.</p>
+  <p><code>data: { class: production }</code> marks a scenario that runs on production data. holt then refuses <code>capture</code> with <code>forward:</code>, which would carry that data to the real host.</p>
+  <p>A scenario also takes <code>services:</code>, <code>bootstrap:</code>, <code>secrets:</code> and <code>uses:</code>, as a workspace does, and the same approval rules apply. From a git source, a change to a component's <code>ref:</code> or <code>image:</code> asks for <code>holt approve</code> again, and <code>holt up</code> asks before it checks the new ref out.</p>
+</section>
+
+<section id="sharing">
+  <h2 class="sec">Sharing servers: push and run</h2>
+  <p><code>holt push &lt;image&gt;</code> packs what <code>holt up</code> runs in a checkout: the services and compose files of its <code>holt.yml</code>, or of its workspace file when the repo holds none, and what its containers may reach. It builds the one compose service that has <code>build:</code>, puts them in the image as a label, and pushes it with your <code>docker login</code>. <code>holt run &lt;image&gt;</code> pulls it and brings an instance up from the image alone, in any folder: no clone, no build. <code>run</code> is for images, as <code>docker run</code> is; <code>holt start</code> runs a checkout's own processes.</p>
+<pre><code>holt push ghcr.io/acme/api:1.4    <span class="c"># in the api checkout, or in CI on merge</span>
+holt run ghcr.io/acme/api:1.4     <span class="c"># anywhere, by anyone who can pull it</span>
+holt down --instance api          <span class="c"># an instance like any other, named after the image</span></code></pre>
+  <p>Who can pull the image can run the server; the registry's permissions are the access control, and holt stores no token. <code>registry: ghcr.io/acme</code> in <code>config.yml</code> goes before a name without a <code>/</code>, so <code>holt run api</code> is enough. <code>holt push --platform linux/amd64,linux/arm64</code> builds for both, so an image CI pushed is not emulated on a laptop.</p>
+  <h3>Stacks</h3>
+  <p>A stack is an image that only lists servers. <code>holt run</code> starts each in one instance, where a container reaches the others by service name.</p>
+<pre><code>holt push ghcr.io/acme/checkout:12 --stack ghcr.io/acme/web:3.2,ghcr.io/acme/api:1.4
+holt run ghcr.io/acme/checkout:12</code></pre>
+  <p>Two servers of a stack may not name a compose service the same. A server you cannot pull is named with every other one before anything starts, so you ask for all the access you lack at once.</p>
+  <h3>What a run may reach</h3>
+  <p><code>holt run</code> writes a workspace of its own for the image, which <code>holt ws ls</code> lists, with a network policy: a container reaches the stack's other containers and the hosts its recipe names, nothing else. Those hosts are what the container could reach where it was pushed: its workspace's <code>network:</code> egress, or any host when there is no policy. The first run asks you to approve them in a terminal, and a later one only what is new; without a terminal it is refused, as <code>holt approve</code> is.</p>
+  <h3>Updates, copies and editing</h3>
+<pre><code>holt pull ghcr.io/acme/api:1.4                  <span class="c"># fetch the newest; the next holt run moves the instance</span>
+holt run --pull always ghcr.io/acme/api:1.4     <span class="c"># both at once; --pull never stays off the network</span>
+holt run --name api-next ghcr.io/acme/api:1.5   <span class="c"># a second copy: its own ports, data and approval</span>
+holt edit api api                               <span class="c"># &lt;instance&gt; &lt;member&gt;: run one server from a checkout of its repo</span>
+holt search [term]                              <span class="c"># a ghcr.io registry's images, through gh</span></code></pre>
+  <p>As <code>docker run</code> does, <code>holt run</code> pulls only an image this machine lacks, and the instance is pinned to the digest it had then. An instance is named after the image, so a run of another tag updates it. <code>holt edit</code> builds the member from the checkout's own <code>holt.yml</code>, in the same instance with the same data, while the others stay on their images; it clones the repo the image was pushed from to <code>config.yml</code>'s <code>clones</code> layout when it is not there, or takes <code>--path</code>. <code>holt run &lt;image&gt;</code> returns every member to its image.</p>
+  <div class="warn"><p><strong>Nothing of a recipe runs on the host.</strong> From <code>holt.yml</code> it keeps <code>project</code>, <code>services</code> with their versions, <code>compose_files</code>, <code>compose_profiles</code>, <code>web_port</code> and <code>web_subdomains</code>; hooks, processes, <code>link_files</code>, <code>seed</code>, secrets, a preset, <code>provides</code>, <code>needs</code>, and a service's <code>isolation</code> and <code>driver</code> are dropped, and no <code>env</code> is packed. Its compose files may hold services and option-less named volumes only: a bind mount, <code>privileged</code>, <code>env_file</code>, networks, or a <code>${VARIABLE}</code> outside <code>build:</code> is refused, at push and again at run. Keep a dev-only mount of the checkout in a compose file that neither <code>holt.yml</code> nor the workspace file lists.</p></div>
+  <p>In CI, on GitHub:</p>
+<pre><code>permissions: { contents: read, packages: write }
+steps:
+  - uses: actions/checkout@v4
+  - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+  - run: holt push ghcr.io/${{ github.repository }}:${{ github.sha }}</code></pre>
+</section>
+
 <section id="policy">
   <h2 class="sec">Network policy</h2>
   <p>A <code>network:</code> section in a workspace puts every container on internal networks only. The host reaches each through a small gateway on 127.0.0.1 that forwards every port it publishes (TCP or UDP), so ports and hostnames stay the same.</p>
@@ -484,7 +584,7 @@ holt snapshot rm myapp        <span class="c"># instances made from it keep thei
 <pre><code>services:
   postgres: { driver: native }
   redis: { driver: native }</code></pre>
-  <p>A native service runs as a host process from the mise-installed tool (<code>mise install postgres@16 redis@7</code>), bound to 127.0.0.1 on its port, with its data, pidfile and log in the instance's state dir. Snapshots copy the data dir with <code>cp -c</code> (APFS clones, reflinks on Linux), so restores take a second. An instance whose services are all native runs with Docker stopped. Not combinable with <code>isolation: shared</code>, a network policy, or <code>seed: clone</code>.</p>
+  <p>A native service runs as a host process from the mise-installed tool (<code>mise install postgres@16 redis@7</code>), bound to 127.0.0.1 on its port, with its data, pidfile and log in the instance's state dir. Snapshots copy the data dir as APFS clones on macOS (<code>cp -c</code>) or reflinks on Linux (<code>cp --reflink=auto</code>), so restores take a second. An instance whose services are all native runs with Docker stopped. Not combinable with <code>isolation: shared</code>, a network policy, or <code>seed: clone</code>.</p>
 </section>
 
 <section id="secrets">
@@ -532,7 +632,7 @@ uses: { billing: sandbox }</code></pre>
 
 <section id="approval">
   <h2 class="sec">Approval and the audit log</h2>
-  <p>What a config grants (container egress, links between containers, intercepted hosts, each secret's source, and compose volumes in snapshots) is approved per project or workspace. Narrowing passes silently. Widening makes <code>holt up</code>, <code>exec</code>, <code>start</code> and hooks refuse until a person runs <code>holt approve</code> in a terminal, or answers holt's prompt in one. Agents and CI have no terminal, so they cannot approve their own widening.</p>
+  <p>What a config grants (container egress, links between containers, intercepted hosts, each secret's source, and compose volumes in snapshots) is approved per project or workspace. Narrowing passes silently. Widening makes <code>holt up</code> refuse, and <code>exec</code>, <code>start</code> and hooks too where the config has secrets, until a person runs <code>holt approve</code> in a terminal, or answers holt's prompt in one. A <code>before_down</code> hook is skipped with a warning instead, so services still stop. Agents and CI have no terminal, so they cannot approve their own widening.</p>
   <div class="note"><p>This guards against unreviewed widening, not a determined process: anything running as you can fake a terminal or edit the approval file.</p></div>
   <p>Every secret holt resolves is logged to <code>audit.jsonl</code> in the state dir: time, instance, secret, source, what asked and the pid, never the value.</p>
 </section>
