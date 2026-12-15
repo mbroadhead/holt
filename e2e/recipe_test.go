@@ -60,7 +60,10 @@ func server(t *testing.T, project, service, mark string) string {
 	return repo(t, map[string]string{
 		"holt.yml":    "project: " + project + "\npreset: none\nhooks:\n  after_create: [touch hooked]\ncompose_files: [compose.yml]\n",
 		"compose.yml": "services:\n  " + service + ":\n    build: .\n    init: true\n    ports: [\"8080:80\"]\n",
-		"Dockerfile":  "FROM alpine\nRUN echo " + mark + " > /marker\nCMD [\"sleep\", \"3000\"]\n",
+		// COPY, not RUN: a build for another architecture then runs nothing,
+		// so --platform needs no emulator, which CI's runner does not have.
+		"Dockerfile": "FROM alpine\nCOPY marker.txt /marker\nCMD [\"sleep\", \"3000\"]\n",
+		"marker.txt": mark + "\n",
 	})
 }
 
@@ -118,11 +121,11 @@ func TestPushThenRunFromTheImageAlone(t *testing.T) {
 	}
 
 	// holt edit: the same instance builds the member from a checkout.
-	os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM alpine\nRUN echo edited > /marker\nCMD [\"sleep\", \"3000\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "marker.txt"), []byte("edited\n"), 0o644)
 	r.must(t.TempDir(), "edit", "recipe", "recipe", "--path", src)
 	marker(t, "holt-recipe-app-1", "edited")
 	// A worktree of that checkout gets an instance of its own, on its own
-	// ports, built from the worktree: the committed Dockerfile, not the edit.
+	// ports, built from the worktree: the committed marker, not the edit.
 	// One at a time: a policy puts each instance on four Docker networks,
 	// and a developer's machine may be near Docker's limit of about thirty.
 	r.must(t.TempDir(), "down", "--instance", "recipe")

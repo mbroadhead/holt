@@ -336,7 +336,9 @@ Who can pull the image can run the server; the registry's permissions are
 the access control, and holt stores no token. `registry: ghcr.io/acme` in
 `config.yml` goes before a name without a `/`, so `holt run api` is enough.
 `holt push --platform linux/amd64,linux/arm64` builds for both, so an image
-CI pushed is not emulated on a laptop.
+CI pushed is not emulated on a laptop. A Dockerfile with a `RUN` step then
+needs an emulator where it builds: on GitHub, `docker/setup-qemu-action`
+before the push.
 
 A **stack** is an image that only lists servers. `holt run` starts each in
 one instance, where a container reaches the others by service name, as in
