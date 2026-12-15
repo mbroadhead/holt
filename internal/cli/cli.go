@@ -134,6 +134,7 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			stopStarted(inst.Name, "") // what holt start --detach left running has no services now
 			fmt.Printf("%s is down\n", inst.Name)
 			return nil
 		},
@@ -152,6 +153,7 @@ func Root() *cobra.Command {
 			if !yes && !confirm(fmt.Sprintf("Delete all data of %s?", inst.Name)) {
 				return fmt.Errorf("not destroyed")
 			}
+			stopStarted(inst.Name, "")
 			if _, err := o.Destroy(cmd.Context(), target()); err != nil {
 				return err
 			}
@@ -387,15 +389,25 @@ func Root() *cobra.Command {
 	run.Flags().StringVar(&runName, "name", "", "as docker run --name: the instance's name instead of the image's last one, for a second copy of it")
 	root.AddCommand(run)
 
-	var startEvery bool
+	var startEvery, startDetach bool
 	start := &cobra.Command{
 		Use:   "start [process]",
-		Short: "Start a preset or holt.yml process (default web) with this checkout's env, in the foreground",
+		Short: "Start a preset or holt.yml process (default web) with this checkout's env, in the foreground or with --detach",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := "web"
 			if len(args) == 1 {
 				name = args[0]
+			}
+			if startDetach {
+				inst, err := orchestrator.Find(target())
+				if err != nil {
+					return err
+				}
+				if startEvery && len(args) == 0 {
+					name = ""
+				}
+				return startDetached(inst, name)
 			}
 			if startEvery {
 				inst, err := orchestrator.Find(target())
@@ -458,7 +470,8 @@ func Root() *cobra.Command {
 		},
 	}
 	start.Flags().BoolVar(&startEvery, "all", false, "start it in every host member of the instance at once, output prefixed; with no process, start every process of every member")
-	root.AddCommand(start)
+	start.Flags().BoolVarP(&startDetach, "detach", "d", false, "run it in the background, its output in a log file; holt stop ends it")
+	root.AddCommand(start, stopCmd(), useCmd(o), configCmd(o), watchCmd())
 	root.AddCommand(pushCmd())
 	root.AddCommand(pullCmd(), editCmd(o), searchCmd())
 

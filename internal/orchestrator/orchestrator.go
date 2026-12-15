@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"os"
 	"os/exec"
@@ -99,6 +100,38 @@ type ComposeSet struct {
 	Files, Profiles []string
 	Secrets         []string
 	SecretsEnv      bool
+}
+
+// used is the compose profiles holt use picked for the instance, else the
+// config's.
+func used(instance string, config []string) []string {
+	if reg, err := registry.Read(); err == nil {
+		if inst := reg.Instances[instance]; inst != nil && inst.Use != nil {
+			return inst.Use
+		}
+	}
+	return config
+}
+
+// Use records the compose profiles an instance runs with in place of its
+// config's; none returns it to the config's. holt up then applies them.
+func Use(t Target, profiles []string) (*registry.Instance, error) {
+	inst, err := Find(t)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Scoped {
+		// shortcut: a scenario turns profiles on per component; pick them there until a scenario needs this.
+		return nil, fmt.Errorf("%s is a scenario's instance; holt use works on a workspace's or a project's", inst.Name)
+	}
+	slices.Sort(profiles)
+	profiles = slices.Compact(profiles)
+	return inst, registry.Update(func(r *registry.Registry) error {
+		if cur := r.Instances[inst.Name]; cur != nil {
+			cur.Use = profiles
+		}
+		return nil
+	})
 }
 
 func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "", false) }
@@ -249,6 +282,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		if label != "" && labeled {
 			return Plan{}, fmt.Errorf("a label names one of several instances of a workspace, and %s is in none", id.Root)
 		}
+		plan.ComposeProfiles = used(plan.Instance, plan.ComposeProfiles)
 		return plan, plan.importCompose(nil)
 	}
 	// The instance is the whole workspace for this branch, or for the label.
@@ -452,8 +486,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		return Plan{}, err
 	}
 	slices.Sort(plan.ComposeFiles)
+	plan.ComposeProfiles = append(plan.ComposeProfiles, ws.ComposeProfiles...)
 	slices.Sort(plan.ComposeProfiles)
-	plan.ComposeProfiles = slices.Compact(plan.ComposeProfiles)
+	plan.ComposeProfiles = used(plan.Instance, slices.Compact(plan.ComposeProfiles))
 	if ws.Scoped {
 		if err := plan.importScoped(); err != nil {
 			return Plan{}, err
@@ -757,6 +792,9 @@ type UpOptions struct {
 	Instance string // this recorded instance, from its own checkout and label
 	Scenario string // this scenario's instance, whatever repo dir is in
 	Capture  bool   // capture this run (refuse), whatever the config says
+	// Config, when set, gets the compose file holt up would run, and up stops
+	// there: ports are allocated and recorded, and nothing starts, links or runs.
+	Config *[]byte
 }
 
 // UpWith is Up with options.
@@ -844,6 +882,12 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		root := plan.ID.Root
 		cur.Workspace, cur.Label, cur.Member, cur.Members, cur.Hosts, cur.Env = "", "", plan.Member, plan.Members, plan.Hosts, plan.Env
 		cur.Subdomains = plan.Subdomains
+		cur.Profiles = plan.ComposeProfiles
+		if cur.Net == 0 {
+			h := fnv.New32a() // a start spread by name, so two setups' registries seldom pick one block
+			h.Write([]byte(plan.Instance))
+			cur.Net = r.NextNet(h.Sum32())
+		}
 		cur.Main, cur.Branch, cur.Preset = plan.ID.Main, plan.ID.Branch, plan.Preset.Name
 		if plan.Workspace != nil {
 			// Root anchors the instance to one member checkout, the first to
@@ -992,6 +1036,27 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	vars, err := envOf(&inst, "")
 	if err != nil {
 		return nil, nil, err
+	}
+	if opts.Config != nil {
+		apps, err := appsOf(plan, &inst)
+		if err != nil {
+			return nil, nil, err
+		}
+		var dedicated []catalog.Resolved
+		for _, s := range plan.Services {
+			if inst.Shared[s.Name] == "" {
+				dedicated = append(dedicated, s)
+			}
+		}
+		// Without Secrets: a container's secret files are written only by a real up.
+		spec := driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Files: plan.ComposeSets, Profiles: plan.ComposeProfiles,
+			Env: plan.ComposeEnv, Components: plan.components(&inst), Config: opts.Config}
+		if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 || len(spec.Components) > 0 {
+			if err := o.Driver.Up(ctx, &inst, spec); err != nil {
+				return nil, nil, err
+			}
+		}
+		return &inst, vars, nil
 	}
 	runs, err := hookRuns(ctx, plan, &inst, vars)
 	if err != nil {

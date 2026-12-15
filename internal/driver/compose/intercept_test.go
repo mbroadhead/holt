@@ -186,7 +186,7 @@ func TestCaptureLayout(t *testing.T) {
 		t.Fatalf("refusing capture networks %v", nets)
 	}
 	for i, c := range []string{"api", "mock", "postgres"} { // sorted, as applyPolicy numbers them
-		subnet, ipRange, ip := captureNet(Project(inst), i)
+		subnet, ipRange, ip := captureNet(netBase(inst), i)
 		if got := nets["ingress-"+c].(map[string]any)["ipv4_address"]; got != ip {
 			t.Errorf("capture on ingress-%s at %v, want %s", c, got, ip)
 		}
@@ -227,14 +227,14 @@ func TestCaptureLayout(t *testing.T) {
 
 // Distinct projects land in distinct blocks, inside 10.128.0.0/9.
 func TestCaptureNet(t *testing.T) {
-	a, _, ipA := captureNet("holt-shop", 0)
-	b, _, _ := captureNet("holt-shop", 1)
-	c, _, _ := captureNet("holt-other", 0)
+	a, _, ipA := captureNet(hashBase("holt-shop"), 0)
+	b, _, _ := captureNet(hashBase("holt-shop"), 1)
+	c, _, _ := captureNet(hashBase("holt-other"), 0)
 	if a == b || a == c || !strings.HasPrefix(a, "10.") || !strings.HasSuffix(a, "/28") || !strings.HasSuffix(ipA, ".14") {
 		t.Fatalf("%s %s %s %s", a, b, c, ipA)
 	}
 	for _, p := range []string{"holt-shop", "holt-other", "x", ""} {
-		_, _, ip := captureNet(p, 63)
+		_, _, ip := captureNet(hashBase(p), 63)
 		if n := net.ParseIP(ip).To4(); n == nil || n[0] != 10 || n[1] < 128 {
 			t.Fatalf("%q: %s outside 10.128.0.0/9", p, ip)
 		}
@@ -286,4 +286,55 @@ func toStrings(v any) []string {
 		out[i], _ = x.(string)
 	}
 	return out
+}
+
+// Each policy network without a subnet gets its own /27 of the instance's
+// block, above what capture holds; one too large for a /27 is left to Docker.
+func TestSmallSubnets(t *testing.T) {
+	inst := &registry.Instance{Name: "shop", Net: 3}
+	many := map[string]any{}
+	services := map[string]any{"web": map[string]any{"networks": []string{"mesh", "ingress-web"}}}
+	for i := range 29 {
+		services[fmt.Sprintf("s%d", i)] = map[string]any{"networks": map[string]any{"crowd": nil}}
+	}
+	kept := map[string]any{"ipam": "capture's"}
+	networks := map[string]any{"mesh": map[string]any{"internal": true}, "outside": map[string]any{}, "ingress-web": kept, "crowd": many}
+	smallSubnets(inst, services, networks, 16)
+	subnet := func(n string) string {
+		ipam, _ := networks[n].(map[string]any)["ipam"].(map[string]any)
+		if ipam == nil {
+			return ""
+		}
+		return ipam["config"].([]any)[0].(map[string]any)["subnet"].(string)
+	}
+	// Block 3 counted from 1 is 10.128.8.0/22; sorted names hold /27 slots from its top,
+	// crowd and ingress-web theirs too, though neither takes its subnet.
+	if subnet("mesh") != "10.128.11.160/27" || subnet("outside") != "10.128.11.128/27" {
+		t.Fatalf("mesh %s outside %s", subnet("mesh"), subnet("outside"))
+	}
+	if networks["mesh"].(map[string]any)["internal"] != true || kept["ipam"] != "capture's" || subnet("crowd") != "" {
+		t.Fatalf("changed what it should keep: %v", networks)
+	}
+	if a, b := netBase(inst), netBase(&registry.Instance{Name: "shop", Net: 4}); a == b {
+		t.Fatal("two blocks share a base")
+	}
+}
+
+// Only an instance whose last file left a network to Docker is stopped first.
+func TestGainsSubnet(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	inst := &registry.Instance{Name: "shop"}
+	doc := map[string]any{"networks": map[string]any{"mesh": map[string]any{"ipam": map[string]any{}}}}
+	if gainsSubnet(inst, doc) {
+		t.Fatal("an instance with no file yet")
+	}
+	os.MkdirAll(filepath.Dir(file(inst)), 0o755)
+	os.WriteFile(file(inst), []byte("networks:\n  mesh: { internal: true }\n"), 0o644)
+	if !gainsSubnet(inst, doc) {
+		t.Fatal("mesh had no subnet and gets one")
+	}
+	os.WriteFile(file(inst), []byte("networks:\n  mesh: { ipam: { config: [ { subnet: 10.128.0.0/27 } ] } }\n"), 0o644)
+	if gainsSubnet(inst, doc) {
+		t.Fatal("mesh already had a subnet")
+	}
 }

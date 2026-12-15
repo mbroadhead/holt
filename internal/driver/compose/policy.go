@@ -233,6 +233,11 @@ func applyPolicy(doc map[string]any, inst *registry.Instance, nw *driver.Network
 	if err := applyTrust(doc, inst, nw, containers, links, labels, networks, configs); err != nil {
 		return err
 	}
+	reserved := uint32(0)
+	if nw.Capture != nil {
+		reserved = uint32(len(containers)) * 16
+	}
+	smallSubnets(inst, services, networks, reserved)
 	doc["networks"] = networks
 	if len(configs) > 0 {
 		doc["configs"] = configs

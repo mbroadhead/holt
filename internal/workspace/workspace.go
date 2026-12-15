@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -39,6 +40,9 @@ type Workspace struct {
 	// ComposeFiles run beside the members' own, so a repo needs no
 	// infrastructure files; relative to the workspace file, absolute once loaded.
 	ComposeFiles []string `yaml:"compose_files"`
+	// ComposeProfiles turns on these profiles of the compose files, as a
+	// holt.yml's does; holt use picks others for one instance.
+	ComposeProfiles []string `yaml:"compose_profiles"`
 	// Uses picks an environment of each integration: { billing: sandbox }.
 	Uses map[string]string `yaml:"uses"`
 	File string            `yaml:"-"`
@@ -456,6 +460,15 @@ func doneWhen(test string) string {
 
 func loadWorkspace(file string, data []byte) (*Workspace, error) {
 	var ws Workspace
+	if bytes.Contains(data, []byte("include:")) {
+		doc, err := included(file, data, map[string]bool{file: true})
+		if err != nil {
+			return nil, err
+		}
+		if data, err = yaml.Marshal(doc); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&ws); err != nil {
@@ -469,6 +482,78 @@ func loadWorkspace(file string, data []byte) (*Workspace, error) {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return &ws, nil
+}
+
+// included is a workspace file's YAML over that of each workspace file its
+// include: names, in order: maps merge key by key, lists append (the
+// included file's items first, a repeat dropped), and any other value is
+// the including file's. An included file is a workspace file of the same
+// folder, so relative paths mean the same in both.
+func included(file string, data []byte, stack map[string]bool) (map[string]any, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	names, ok := doc["include"].([]any)
+	if _, has := doc["include"]; has && !ok {
+		return nil, fmt.Errorf("%s: include: want a list of workspace files, such as [base.yml]", file)
+	}
+	delete(doc, "include")
+	out := map[string]any{}
+	for _, n := range names {
+		name, _ := n.(string)
+		if name == "" || name != filepath.Base(name) || !strings.HasSuffix(name, ".yml") {
+			return nil, fmt.Errorf("%s: include %v: want the name of a workspace file in this folder, such as base.yml", file, n)
+		}
+		f := filepath.Join(filepath.Dir(file), name)
+		if stack[f] {
+			return nil, fmt.Errorf("%s: include %s: it includes this file", file, name)
+		}
+		sub, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("%s: include: %w", file, err)
+		}
+		if isScenario(sub) {
+			return nil, fmt.Errorf("%s: include %s: a scenario cannot be included", file, name)
+		}
+		stack[f] = true
+		part, err := included(f, sub, stack)
+		delete(stack, f)
+		if err != nil {
+			return nil, err
+		}
+		out = merged(out, part).(map[string]any)
+	}
+	return merged(out, doc).(map[string]any), nil
+}
+
+// merged is over on top of under, as included says.
+func merged(under, over any) any {
+	switch o := over.(type) {
+	case map[string]any:
+		u, ok := under.(map[string]any)
+		if !ok {
+			return o
+		}
+		out := maps.Clone(u)
+		for k, v := range o {
+			out[k] = merged(u[k], v)
+		}
+		return out
+	case []any:
+		u, ok := under.([]any)
+		if !ok {
+			return o
+		}
+		out := slices.Clone(u)
+		for _, v := range o {
+			if !slices.ContainsFunc(out, func(x any) bool { return reflect.DeepEqual(x, v) }) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	return over
 }
 
 func (ws *Workspace) check() error {
