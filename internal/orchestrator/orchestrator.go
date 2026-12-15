@@ -239,6 +239,10 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	setBy := map[string]string{}
 	var layers []map[string]manifest.ServiceOpts
 	plan.Secrets = ws.Secrets
+	defs := secretDefs{}
+	if err := defs.add("the workspace file", ws.Secrets); err != nil {
+		return Plan{}, err
+	}
 	plan.Members, plan.Hosts, plan.Subdomains = map[string]registry.Member{}, map[string]string{}, map[string]bool{}
 	plan.MemberHooks, plan.MemberLinks = map[string]map[string][]string{}, map[string][]string{}
 	plan.MemberWeb = map[string]string{}
@@ -309,6 +313,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 			}
 		}
 		layers = append(layers, mm.Services)
+		if err := defs.add("member "+name, mm.Secrets); err != nil {
+			return Plan{}, err
+		}
 		plan.Secrets = plan.Secrets.Merge(mm.Secrets)
 		for n, b := range mm.Secrets.Backends { // won the merge: last wins
 			if b.File != "" {

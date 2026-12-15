@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,7 +78,7 @@ func TestSecretsEnvWrapsTheEntrypoint(t *testing.T) {
 	if v := vols[len(vols)-1].(map[string]any); v["source"] != "/usr/local/bin/holt" || v["target"] != "/run/holt/holt" || v["read_only"] != true {
 		t.Fatalf("holt's binary mount %v", v)
 	}
-	// A container secrets_env could not wrap keeps its own entrypoint and gets files.
+	// Render alone, which never wraps, keeps the entrypoint and gives files.
 	inst, spec = shopSpec(nil)
 	spec.Secrets = map[string]driver.Delivery{"api": {Files: map[string]string{"API_KEY": "/state/API_KEY"}, Env: true}}
 	doc, _ = buildDoc(inst, spec, nil)
@@ -140,6 +141,31 @@ func TestEnvExecNeedsAStaticLinuxBuild(t *testing.T) {
 		t.Fatal("an image of another arch")
 	}
 	if err := imageSupported(imageConfig{Os: "linux", Architecture: "amd64"}, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A container holt's binary cannot run in fails the up before any image is
+// built: an app that reads env only must not start without its secrets.
+func TestSecretsEnvWhereHoltCannotRunFailsTheUp(t *testing.T) {
+	notELF := filepath.Join(t.TempDir(), "holt")
+	os.WriteFile(notELF, []byte("#!/bin/sh\n"), 0o755)
+	old := selfPath
+	selfPath = func() (string, error) { return notELF, nil }
+	t.Cleanup(func() { selfPath = old })
+	inst, spec := shopSpec(nil)
+	spec.Secrets = map[string]driver.Delivery{"api": {Files: map[string]string{"API_KEY": "/state/API_KEY"}, Env: true}}
+	doc, err := buildDoc(inst, spec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = envWraps(context.Background(), inst, doc, spec.Secrets)
+	if err == nil || !strings.Contains(err.Error(), "secrets_env for api") || !strings.Contains(err.Error(), "starts nothing") {
+		t.Fatalf("got %v", err)
+	}
+	// Without secrets_env there is nothing to refuse.
+	spec.Secrets["api"] = driver.Delivery{Files: spec.Secrets["api"].Files}
+	if _, _, err := envWraps(context.Background(), inst, doc, spec.Secrets); err != nil {
 		t.Fatal(err)
 	}
 }

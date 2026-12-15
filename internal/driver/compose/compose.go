@@ -209,7 +209,9 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 		if err := os.WriteFile(file(inst), data, 0o644); err != nil {
 			return err
 		}
-		wrap, bin = envWraps(ctx, inst, doc, spec.Secrets)
+		if wrap, bin, err = envWraps(ctx, inst, doc, spec.Secrets); err != nil {
+			return err
+		}
 	}
 	if err := applySecrets(doc, spec.Secrets, wrap, bin); err != nil {
 		return err

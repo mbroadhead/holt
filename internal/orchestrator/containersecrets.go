@@ -13,6 +13,7 @@ import (
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/secrets"
 )
 
 // Delivery is what one container is entitled to: the secrets of its own
@@ -115,6 +116,32 @@ func (p Plan) deliverSecrets(ctx context.Context, inst *registry.Instance, vars 
 func dropSecretFiles(inst *registry.Instance) error {
 	if err := os.RemoveAll(SecretsDir(inst.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	return nil
+}
+
+// secretDefs is who defined each secret of a workspace instance so far. An
+// instance resolves each name once, for every member, so two different
+// definitions of one name would hand one member's secret to the others.
+type secretDefs map[string]secretDef
+
+type secretDef struct {
+	by  string
+	def secrets.Value
+}
+
+// add records layer's definitions, refusing one that differs from an
+// earlier layer's. The same definition twice, as two components of one
+// repo give, is fine.
+// shortcut: backends of one name stay last-wins, as upstream chose for
+// two members' team files; a value from one may then be read from the other.
+func (d secretDefs) add(layer string, c secrets.Config) error {
+	for _, n := range slices.Sorted(maps.Keys(c.Values)) {
+		v := c.Values[n]
+		if prev, ok := d[n]; ok && prev.def != v {
+			return fmt.Errorf("%s and %s both define secret %s, differently; a workspace instance resolves a name once, so every member would get one of them. Define it once, in the workspace file for a secret every member shares, or rename one", prev.by, layer, n)
+		}
+		d[n] = secretDef{layer, v}
 	}
 	return nil
 }
