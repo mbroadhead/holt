@@ -220,7 +220,11 @@ func Keygen() (key, recipient string, err error) {
 }
 
 // Encrypt encrypts src into dst, to key's recipient, and returns dst's sha256.
+// src "-" is stdin, so a dump piped in is never written in clear.
 func Encrypt(src, dst string, key []byte) (string, error) {
+	if src == "-" {
+		return encrypt(os.Stdin, dst, key)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return "", err

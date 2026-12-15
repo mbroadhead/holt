@@ -19,13 +19,23 @@ func datasetCmd() *cobra.Command {
 			"can read the secret can read the file, so adding a reader is holt secret rekey, not a new upload.",
 	}
 
+	// The plan a key is read from: the named workspace's, else the target's.
+	var named string
+	cmd.PersistentFlags().StringVar(&named, "workspace", "", "the workspace or scenario, for a repo in several before an instance of it exists")
+	resolve := func() (orchestrator.Plan, error) {
+		if named != "" {
+			return orchestrator.ResolveNamed(cwd(), named)
+		}
+		return orchestrator.ResolveFor(target())
+	}
+
 	var to string
 	keygen := &cobra.Command{
 		Use:   "keygen NAME --to <store>",
 		Short: "Make a dataset key and put it in an age store as secret NAME",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan, err := orchestrator.Resolve(cwd())
+			plan, err := resolve()
 			if err != nil {
 				return err
 			}
@@ -63,9 +73,13 @@ func datasetCmd() *cobra.Command {
 	encrypt := &cobra.Command{
 		Use:   "encrypt FILE --key NAME [-o OUT]",
 		Short: "Encrypt a file to the dataset key in secret NAME, and print its sha256 for datasets:",
+		Long:  "FILE - reads stdin, so a dump piped in is never written in clear; it needs -o.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan, err := orchestrator.Resolve(cwd())
+			if args[0] == "-" && out == "" {
+				return fmt.Errorf("encrypt - reads stdin and has no file to name the output after; pass -o OUT")
+			}
+			plan, err := resolve()
 			if err != nil {
 				return err
 			}
@@ -109,7 +123,7 @@ func datasetCmd() *cobra.Command {
 			"loads a rotated file again, since its sha256 is new.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan, err := orchestrator.Resolve(cwd())
+			plan, err := resolve()
 			if err != nil {
 				return err
 			}

@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mbroadhead/holt/internal/config"
+	"github.com/mbroadhead/holt/internal/dataset"
 	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/secrets"
@@ -33,6 +34,7 @@ type scenarioFile struct {
 	Network    *scenarioNetwork                `yaml:"network"`
 	Services   map[string]manifest.ServiceOpts `yaml:"services"`
 	Bootstrap  []Step                          `yaml:"bootstrap"`
+	Datasets   map[string]dataset.Dataset      `yaml:"datasets"` // as a workspace's; service: is <component>--<service>
 	Data       Data                            `yaml:"data"`
 	Secrets    secrets.Config                  `yaml:"secrets"`
 	Uses       map[string]string               `yaml:"uses"`
@@ -44,6 +46,11 @@ type scenarioComponent struct {
 	Image   string            `yaml:"image"` // default binding: this prebuilt image
 	Env     map[string]string `yaml:"env"`
 	Compose *App              `yaml:"compose"` // built from a Dockerfile in its checkout and run by compose
+	// ComposeFiles are compose files relative to the scenario file, run as
+	// the component's own, so its repo needs no holt.yml; Provides names
+	// the outputs they serve, as a holt.yml's provides: does.
+	ComposeFiles []string                    `yaml:"compose_files"`
+	Provides     map[string]manifest.Provide `yaml:"provides"`
 }
 
 // Data is a scenario's data policy.
@@ -146,7 +153,7 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws := &Workspace{Name: sf.Scenario, Members: map[string]Member{}, Services: sf.Services, Bootstrap: sf.Bootstrap,
+	ws := &Workspace{Name: sf.Scenario, Members: map[string]Member{}, Services: sf.Services, Bootstrap: sf.Bootstrap, Datasets: sf.Datasets,
 		Secrets: sf.Secrets, File: file, Scoped: true, Data: sf.Data, Uses: sf.Uses}
 	if sf.Network != nil {
 		nw := sf.Network.Network
@@ -170,7 +177,19 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 		if c.Ref != "" && c.Image != "" {
 			return nil, fmt.Errorf("%s: component %s: ref and image are two bindings; pick one", file, name)
 		}
-		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL}
+		if c.Compose != nil && len(c.ComposeFiles) > 0 {
+			return nil, fmt.Errorf("%s: component %s: compose builds one container and compose_files brings its own; keep one", file, name)
+		}
+		var files []string
+		for _, f := range c.ComposeFiles {
+			f = expand(f, filepath.Dir(file))
+			if _, err := os.Stat(f); err != nil {
+				return nil, fmt.Errorf("%s: component %s: compose_files: %w", file, name, err)
+			}
+			files = append(files, f)
+		}
+		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL,
+			ComposeFiles: files, Provides: c.Provides}
 	}
 	for _, k := range slices.Sorted(maps.Keys(sf.Wire)) {
 		cm, pm := wireEnd.FindStringSubmatch(k), wireOutput.FindStringSubmatch(sf.Wire[k])

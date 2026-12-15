@@ -80,6 +80,10 @@ type Member struct {
 	URL   string `yaml:"-"`    // where repos.yml says it is cloned from
 	Ref   string `yaml:"-"`    // a scenario's default binding to a git ref
 	Image string `yaml:"-"`    // a scenario's default binding to an image
+	// A scenario component's compose files beside the scenario file, and
+	// the outputs they serve, for a repo that holds no holt.yml.
+	ComposeFiles []string                    `yaml:"-"`
+	Provides     map[string]manifest.Provide `yaml:"-"`
 }
 
 // Implicit is the name of the component a repo without components: is.
@@ -356,7 +360,25 @@ func trust(ws *Workspace) ([]string, error) {
 	for name, m := range ws.Members {
 		members[CheckoutVar(name)] = m.Path
 	}
-	for _, f := range ws.ComposeFiles {
+	// Each set is one -f list: the workspace's, then each scenario component's.
+	sets := [][]string{ws.ComposeFiles}
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		sets = append(sets, ws.Members[name].ComposeFiles)
+	}
+	for _, set := range sets {
+		lines, err := trustCompose(ws, set, root, object, members)
+		if err != nil {
+			return nil, err
+		}
+		t = append(t, lines...)
+	}
+	return t, nil
+}
+
+// trustCompose is trust's lines for one set of compose files.
+func trustCompose(ws *Workspace, set []string, root string, object func(string) (string, string, error), members map[string]string) ([]string, error) {
+	var t []string
+	for _, f := range set {
 		fdir := expand(filepath.Dir(f), "")
 		_, obj, err := object(fdir)
 		if err != nil {
@@ -371,7 +393,7 @@ func trust(ws *Workspace) ([]string, error) {
 		t = append(t, fmt.Sprintf("compose %s, its folder at tree %.12s", name, obj))
 		// Code it builds from outside that folder: a pull changing it asks again too.
 		// The files are one -f set: compose resolves every one's paths from the first's folder.
-		paths, dynamic := buildPaths(f, expand(filepath.Dir(ws.ComposeFiles[0]), ""), filepath.Dir(ws.File), members)
+		paths, dynamic := buildPaths(f, expand(filepath.Dir(set[0]), ""), filepath.Dir(ws.File), members)
 		if dynamic {
 			_, obj, err := object(root)
 			if err != nil {
@@ -610,8 +632,11 @@ func For(commonDir, name string) (*Workspace, []string, error) {
 	for _, ws := range found {
 		names = append(names, ws.Name+" ("+strings.Join(members[ws], ", ")+")")
 	}
-	return nil, nil, fmt.Errorf("this repo is in several workspaces: %s; name one with workspace: <name> in holt.local.yml, or start an instance already made with holt up --instance <instance>", strings.Join(names, ", "))
+	return nil, nil, fmt.Errorf("%w: %s; name one with holt up <name>, or with workspace: <name> in holt.local.yml, or start an instance already made with holt up --instance <instance>", ErrSeveral, strings.Join(names, ", "))
 }
+
+// ErrSeveral is For's error for a repo in several workspaces with none named.
+var ErrSeveral = errors.New("this repo is in several workspaces")
 
 // membersFor names ws's members whose repo is the one at commonDir.
 func membersFor(ws *Workspace, commonDir string) []string {

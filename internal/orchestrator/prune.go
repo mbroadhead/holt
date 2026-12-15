@@ -27,11 +27,12 @@ type PruneItem struct {
 }
 
 // Stale lists instances whose checkout is gone: the directory is missing,
-// or is no longer the top of a git checkout.
+// or is no longer the top of a git checkout. A kept one (holt keep) is
+// never stale: only holt destroy removes it.
 func Stale(reg *registry.Registry) []*registry.Instance {
 	var out []*registry.Instance
 	for _, inst := range reg.Instances {
-		if staleReason(inst) != "" {
+		if !inst.Keep && staleReason(inst) != "" {
 			out = append(out, inst)
 		}
 	}

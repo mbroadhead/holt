@@ -43,7 +43,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 	// A person approves; then it runs, with no further question.
 	var asked []string
 	Confirm = func(p string) bool { asked = append(asked, p); return true }
-	pending, err := Approve(main)
+	pending, err := Approve(main, "")
 	if err != nil || !slices.Equal(pending, []string{"secret API_TOKEN from file:" + src}) || len(asked) != 1 {
 		t.Fatalf("approve: %v %v %v", pending, asked, err)
 	}
@@ -71,7 +71,7 @@ func TestWideningNeedsAPerson(t *testing.T) {
 	}
 	// A refused prompt refuses.
 	Confirm = func(string) bool { return false }
-	if _, err := Approve(main); !errors.Is(err, ErrNotApproved) {
+	if _, err := Approve(main, ""); !errors.Is(err, ErrNotApproved) {
 		t.Fatalf("declined: %v", err)
 	}
 }
