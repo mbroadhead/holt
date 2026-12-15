@@ -170,3 +170,60 @@ func TestTrustNamesDatasetSum(t *testing.T) {
 		t.Fatalf("sha256 not part of the trust: %q, %q", a, b)
 	}
 }
+
+func TestInclude(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, filepath.Join(dir, "web"))
+	gitInit(t, filepath.Join(dir, "api"))
+	for _, f := range []string{"a.yml", "b.yml"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("services: {}\n"), 0o644)
+	}
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	write("base.yml", `name: base
+members:
+  web: { path: web, env: { A: "1", B: "2" }, link_files: [key] }
+compose_files: [a.yml]
+bootstrap:
+  - { name: install, run: make }
+`)
+	ws, err := Load(write("shop.yml", `name: shop
+include: [base.yml]
+members:
+  web: { env: { B: "3" }, link_files: [key, other] }
+  api: { path: api }
+compose_files: [b.yml, a.yml]
+bootstrap:
+  - { name: seed, run: make seed }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := ws.Members["web"]
+	if ws.Name != "shop" || web.Env["A"] != "1" || web.Env["B"] != "3" || web.Path != filepath.Join(dir, "web") || len(ws.Members) != 2 {
+		t.Fatalf("merged %+v", ws)
+	}
+	if strings.Join(web.LinkFiles, ",") != "key,other" {
+		t.Fatalf("link_files %v", web.LinkFiles)
+	}
+	if len(ws.ComposeFiles) != 2 || filepath.Base(ws.ComposeFiles[0]) != "a.yml" || filepath.Base(ws.ComposeFiles[1]) != "b.yml" {
+		t.Fatalf("compose_files %v: want the included file's first, a repeat dropped", ws.ComposeFiles)
+	}
+	if len(ws.Bootstrap) != 2 || ws.Bootstrap[0].Name != "install" || ws.Bootstrap[1].Name != "seed" {
+		t.Fatalf("bootstrap %v", ws.Bootstrap)
+	}
+
+	write("loop.yml", "name: loop\ninclude: [back.yml]\nmembers: { web: { path: web } }\n")
+	write("back.yml", "name: back\ninclude: [loop.yml]\nmembers: { web: { path: web } }\n")
+	if _, err := Load(filepath.Join(dir, "loop.yml")); err == nil || !strings.Contains(err.Error(), "includes this file") {
+		t.Fatalf("a cycle loaded: %v", err)
+	}
+	if _, err := Load(write("out.yml", "name: out\ninclude: [../x.yml]\nmembers: { web: { path: web } }\n")); err == nil {
+		t.Fatal("an include outside the folder loaded")
+	}
+}

@@ -68,22 +68,88 @@ func CaptureFlows(name string) string {
 	return filepath.Join(registry.InstanceDir(name), "capture", "flows", "flows.mitm")
 }
 
-// captureNet is container i's ingress network under capture, and capture's
-// address on it: a /28 of a /22 picked from 10.128.0.0/9 by the project's
-// name, so render stays a function of the instance. Docker hands out the
-// lower half; capture takes .14, outside that range.
-// shortcut: two projects whose names hash to the same /22 cannot capture at
-// once (Docker refuses the overlap); probe docker's networks if that happens.
-func captureNet(project string, i int) (subnet, ipRange, ip string) {
+// netBase is the instance's own /22 of 10.128.0.0/9, which its policy
+// networks take their subnets from: the block holt up recorded for it, so
+// no two instances of a registry share one, else one picked by the
+// project's name, as before blocks were recorded.
+// shortcut: two setups (HOLT_SETUP) keep separate registries, so their
+// instances can land on one block and Docker refuses the second; probe
+// docker's networks if that happens.
+func netBase(inst *registry.Instance) uint32 {
+	if inst.Net > 0 {
+		return blockBase(uint32(inst.Net - 1))
+	}
+	return hashBase(Project(inst))
+}
+
+func hashBase(project string) uint32 {
 	h := fnv.New32a()
 	h.Write([]byte(project))
-	base := uint32(10)<<24 | 128<<16 + (h.Sum32()%8192)*1024 + uint32(i)*16
-	addr := func(n uint32) string {
-		b := make(net.IP, 4)
-		binary.BigEndian.PutUint32(b, n)
-		return b.String()
+	return blockBase(h.Sum32())
+}
+
+func blockBase(n uint32) uint32 { return uint32(10)<<24 | 128<<16 + (n%registry.NetBlocks)*1024 }
+
+func ipv4(n uint32) string {
+	b := make(net.IP, 4)
+	binary.BigEndian.PutUint32(b, n)
+	return b.String()
+}
+
+// captureNet is container i's ingress network under capture, and capture's
+// address on it: a /28 from the bottom of the instance's block, so render
+// stays a function of the instance. Docker hands out the lower half;
+// capture takes .14, outside that range.
+func captureNet(base uint32, i int) (subnet, ipRange, ip string) {
+	base += uint32(i) * 16
+	return ipv4(base) + "/28", ipv4(base) + "/29", ipv4(base + 14)
+}
+
+// smallSubnets gives each policy network that has no subnet yet a /27 from
+// the top of the instance's block. Docker's own pools hold about 31
+// networks on a default install, and a policy takes one per container and
+// more, so a few instances would use them up. reserved is how much of the
+// block's bottom capture's networks hold. A network with more containers
+// than a /27 holds keeps Docker's choice, as all do once the block is full.
+func smallSubnets(inst *registry.Instance, services, networks map[string]any, reserved uint32) {
+	members := map[string]int{}
+	for _, raw := range services {
+		svc, _ := raw.(map[string]any)
+		switch nets := svc["networks"].(type) {
+		case map[string]any:
+			for n := range nets {
+				members[n]++
+			}
+		case []string:
+			for _, n := range nets {
+				members[n]++
+			}
+		case []any:
+			for _, n := range nets {
+				if s, ok := n.(string); ok {
+					members[s]++
+				}
+			}
+		}
 	}
-	return addr(base) + "/28", addr(base) + "/29", addr(base + 14)
+	top := uint32(1024)
+	for _, name := range slices.Sorted(maps.Keys(networks)) {
+		conf, _ := networks[name].(map[string]any)
+		if conf == nil {
+			conf = map[string]any{}
+		}
+		if top < reserved+32 {
+			return
+		}
+		// Every network holds a slot, taken or not: turning capture on moves the
+		// ingress networks to its own subnets, and the others must stay where they are.
+		top -= 32
+		if _, set := conf["ipam"]; set || members[name] > 28 { // 30 addresses, less the gateway and one to spare
+			continue
+		}
+		conf["ipam"] = map[string]any{"config": []any{map[string]any{"subnet": ipv4(netBase(inst)+top) + "/27"}}}
+		networks[name] = conf
+	}
 }
 
 // applyTrust adds the CA bundle, the intercept front end and the capture
@@ -171,7 +237,7 @@ func applyTrust(doc map[string]any, inst *registry.Instance, nw *driver.Network,
 		}{inst.Name, append([]string{}, nw.Capture.Forward...), map[string]netConf{}}
 		nets := map[string]any{}
 		for i, c := range containers {
-			subnet, ipRange, ip := captureNet(Project(inst), i)
+			subnet, ipRange, ip := captureNet(netBase(inst), i)
 			networks["ingress-"+c] = map[string]any{"internal": true, "ipam": map[string]any{
 				"config": []any{map[string]any{"subnet": subnet, "ip_range": ipRange}},
 			}}

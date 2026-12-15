@@ -195,8 +195,20 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err != nil {
 		return err
 	}
+	if spec.Config != nil {
+		*spec.Config, err = yaml.Marshal(doc)
+		return err
+	}
 	if err = os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
 		return err
+	}
+	if gainsSubnet(inst, doc) {
+		// Compose moves such a network under running containers and reconnects
+		// them without their aliases, so names stop resolving. Volumes stay.
+		fmt.Fprintf(os.Stderr, "holt: %s: its networks move to subnets of its own; stopping its containers first\n", inst.Name)
+		if err := run(ctx, inst, "down", "--remove-orphans"); err != nil {
+			return err
+		}
 	}
 	var wrap map[string][]string
 	var bin string
@@ -291,8 +303,43 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	return nil
 }
 
+// gainsSubnet reports whether doc gives a subnet to a network that the
+// file the instance last ran from left to Docker: an instance from before
+// policy networks had subnets of their own.
+func gainsSubnet(inst *registry.Instance, doc map[string]any) bool {
+	data, err := os.ReadFile(file(inst))
+	if err != nil {
+		return false
+	}
+	var old struct {
+		Networks map[string]map[string]any `yaml:"networks"`
+	}
+	if yaml.Unmarshal(data, &old) != nil {
+		return false
+	}
+	nets, _ := doc["networks"].(map[string]any)
+	for name, was := range old.Networks {
+		now, _ := nets[name].(map[string]any)
+		if was["ipam"] == nil && now["ipam"] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func pendingRestart(inst *registry.Instance) string {
 	return filepath.Join(registry.InstanceDir(inst.Name), "restart-pending")
+}
+
+// Watch runs docker compose watch on the instance's file: the develop:
+// sections its compose files carry sync or rebuild as their checkouts change.
+func Watch(ctx context.Context, inst *registry.Instance, services []string) error {
+	if !exists(inst) {
+		return fmt.Errorf("%s has no compose file yet: run holt up first", inst.Name)
+	}
+	cmd := command(ctx, inst, append([]string{"watch", "--no-up"}, services...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
 }
 
 // Down stops and removes containers; named volumes, and so data, stay.

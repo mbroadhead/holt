@@ -45,7 +45,12 @@ holt up          # adopt, allocate ports, start, wait for health, write .holt/en
 holt status      # this instance
 holt ls          # every instance on the machine
 holt env         # --format sh|dotenv|json
+holt config      # what holt up would run: the env, then the compose file; allocates ports, starts nothing
+holt watch       # docker compose watch on this instance: its compose files' develop: sections
 holt start       # the preset's web process on $PORT
+holt start -d    # the same in the background, its output in a log file; --all -d for every process
+holt stop [process]   # end what start -d started: one process, or all; holt down and destroy do too
+holt use real    # this instance's compose profiles, in place of the config's; holt use --default returns
 holt open        # http://myapp.localhost, or http://feat-x.myapp.localhost in a worktree
 holt exec -- sh -c 'bin/rails server -p $PORT'
 holt logs [-f] [service...]   # this instance's container logs
@@ -344,6 +349,39 @@ relative paths resolve from each set's own first file; a service belongs to one
 set. A compose file that reads `HOLT_CHECKOUT_` of no member is refused.
 A scenario file brings them per component (see Scenarios).
 
+`compose_profiles: [mock]` in a workspace file turns profiles of those files
+on, as in a `holt.yml`. `holt use real` runs one instance with other profiles
+in their place and brings it up again: the mock stops, the real service
+starts, and data stays. The choice lasts until `holt use` picks others or
+`holt use --default` returns to the file's; `holt use` alone prints it. A
+template reads which are on, so a member's env follows the switch:
+
+```yaml
+members:
+  web:
+    env:
+      BILLING_URL: '{{ if index .Profiles "real" }}http://{{ .Services.billing.URL }}{{ else }}http://{{ .Services.mock.URL }}{{ end }}'
+compose_files: [shop/compose.yml]   # mock in profile mock, billing in profile real
+compose_profiles: [mock]
+```
+
+`include: [base.yml]` builds a workspace file on others of the same folder:
+maps merge key by key, lists append after the included file's (a repeat is
+dropped), and any other value is the including file's. So a second workspace
+adds a member, an env entry or a compose file without restating the first:
+
+```yaml
+# shop-billing.yml
+name: shop-billing
+include: [shop.yml]
+members:
+  web: { env: { BILLING: "on" } }
+  billing: { path: ~/src/billing }
+```
+
+An included file is a workspace file in its own right, and a scenario file
+neither includes nor is included.
+
 ### Sharing servers: push and run
 
 `holt push <image>` packs what `holt up` runs in a checkout: the services
@@ -609,6 +647,11 @@ network:
   `HTTP(S)_PROXY`, which a program may ignore. `holt status` marks each rule
   enforced or advisory.
 - Under policy, containers cannot reach host members (`host.docker.internal`).
+- A policy takes one Docker network per container and a few more. Each gets
+  a /27 of a /22 that is the instance's own, out of 10.128.0.0/9, so the
+  count is not held to Docker's own address pools (about 31 networks on a
+  default install). An instance from before this stops its containers once on
+  its next `holt up`, to move its networks; its data stays.
 
 #### Intercept: a real hostname answered by a mock
 
@@ -766,6 +809,9 @@ member's `holt.yml` brings its own; templates reach them as
 holt reads the files with
 `docker compose config`, so `.env` interpolation and relative paths work.
 Their named volumes go into snapshots once a person approves (see Snapshots).
+A service's `develop:` section stays as written: `holt watch [service...]`
+runs `docker compose watch` on the instance, in the foreground, so files sync
+into a container, or it rebuilds, as its checkout changes.
 A service that builds gets an image named for the instance
 (`holt-<instance>-<service>`) in place of a fixed `image:`, so instances never
 build over one tag, and `holt destroy` removes it; a service that only runs

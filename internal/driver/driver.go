@@ -38,6 +38,8 @@ type Spec struct {
 	// Secrets is what holt hands each container, by its name in the
 	// instance: a workspace member's app, or <component>--<service>.
 	Secrets map[string]Delivery
+	// Config, when set, gets the rendered compose file, and Up does nothing else.
+	Config *[]byte
 }
 
 // SecretDir is where a container finds the secrets holt delivers to it.

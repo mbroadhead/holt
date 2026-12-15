@@ -66,13 +66,16 @@ func (m Mux) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) 
 		}
 	}
 	// Native first: compose apps wait on nothing native, but start fastest once it is up.
-	if len(nat.Services) > 0 {
+	if len(nat.Services) > 0 && spec.Config == nil {
 		if err := m.Native.Up(ctx, inst, nat); err != nil {
 			return err
 		}
 	}
 	if len(rest.Services) > 0 || len(rest.Apps) > 0 || len(rest.Files) > 0 || len(rest.Components) > 0 {
 		return m.Compose.Up(ctx, inst, rest)
+	}
+	if spec.Config != nil {
+		return nil
 	}
 	// Every service moved to native: stop what compose ran for it; volumes stay until destroy.
 	return m.Compose.Down(ctx, inst)

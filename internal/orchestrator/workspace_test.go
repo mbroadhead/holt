@@ -528,3 +528,34 @@ members:
 		t.Fatalf("links %v hooks %v", plan.MemberLinks["web"], plan.MemberHooks["web"])
 	}
 }
+
+func TestUseReplacesComposeProfiles(t *testing.T) {
+	web, _ := shop(t)
+	os.WriteFile(filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "shop.yml"), []byte(fmt.Sprintf(`name: shop
+members:
+  web: { path: %s, preset: none }
+compose_profiles: [mock]
+`, web)), 0o644)
+	plan, err := Resolve(web)
+	if err != nil || !slices.Equal(plan.ComposeProfiles, []string{"mock"}) {
+		t.Fatalf("the workspace's profiles: %v %v", plan.ComposeProfiles, err)
+	}
+	if err := registry.Update(func(r *registry.Registry) error {
+		r.Instances[plan.Instance] = &registry.Instance{Name: plan.Instance, Workspace: "shop", Root: web}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Use(Target{Instance: plan.Instance}, []string{"real", "extra", "real"}); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err = Resolve(web); err != nil || !slices.Equal(plan.ComposeProfiles, []string{"extra", "real"}) {
+		t.Fatalf("after holt use: %v %v", plan.ComposeProfiles, err)
+	}
+	if _, err := Use(Target{Instance: plan.Instance}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err = Resolve(web); err != nil || !slices.Equal(plan.ComposeProfiles, []string{"mock"}) {
+		t.Fatalf("after --default: %v %v", plan.ComposeProfiles, err)
+	}
+}

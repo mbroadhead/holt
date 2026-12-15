@@ -128,6 +128,10 @@ func Data(inst *registry.Instance, svcs []catalog.Resolved) catalog.Vars {
 		p := inst.Ports[name]
 		v.Services[name] = catalog.Endpoint{Port: p, URL: fmt.Sprintf("127.0.0.1:%d", p), Internal: fmt.Sprintf("%s:%d", name, targets[0])}
 	}
+	v.Profiles = map[string]bool{}
+	for _, p := range inst.Profiles {
+		v.Profiles[p] = true
+	}
 	v.Members = map[string]catalog.Endpoint{}
 	for name, m := range inst.Members {
 		p := inst.Ports[name]

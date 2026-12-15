@@ -89,12 +89,16 @@ type Instance struct {
 	// Subdomains names the port keys (a member's, or web) whose route takes
 	// every <label>.<host> too.
 	Subdomains map[string]bool   `json:"subdomains,omitempty"`
-	Done       map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
-	Policy     map[string]string `json:"policy,omitempty"`  // network policy per member and service
-	Procs      []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt start started
-	Compose    map[string][]int  `json:"compose,omitempty"` // compose_files services -> container ports they publish
-	Shared     map[string]string `json:"shared,omitempty"`  // service -> the shared server it uses
-	Drivers    map[string]string `json:"drivers,omitempty"` // service -> native; absent: compose
+	Done       map[string]bool   `json:"done,omitempty"`     // bootstrap steps marked once
+	Policy     map[string]string `json:"policy,omitempty"`   // network policy per member and service
+	Procs      []Proc            `json:"procs,omitempty"`    // host processes holt exec and holt start started
+	Net        int               `json:"net,omitempty"`      // its /22 of 10.128.0.0/9 for policy networks, counted from 1; 0: none yet
+	Started    []Proc            `json:"started,omitempty"`  // holt start --detach runs, each a holt of its own session
+	Use        []string          `json:"use,omitempty"`      // holt use: compose profiles in place of the config's
+	Profiles   []string          `json:"profiles,omitempty"` // the compose profiles on at the last holt up
+	Compose    map[string][]int  `json:"compose,omitempty"`  // compose_files services -> container ports they publish
+	Shared     map[string]string `json:"shared,omitempty"`   // service -> the shared server it uses
+	Drivers    map[string]string `json:"drivers,omitempty"`  // service -> native; absent: compose
 	Created    time.Time         `json:"created"`
 	Updated    time.Time         `json:"updated"`
 }
@@ -131,6 +135,7 @@ type Proc struct {
 	Member  string    `json:"member,omitempty"`
 	Command string    `json:"command"`
 	Started time.Time `json:"started"`
+	Log     string    `json:"log,omitempty"` // holt start --detach: where its output goes
 }
 
 // Alive reports whether pid still runs.
@@ -206,6 +211,24 @@ func Update(fn func(*Registry) error) error {
 }
 
 // TakenPorts is every port any instance holds.
+// NetBlocks is how many /22 blocks 10.128.0.0/9 holds.
+const NetBlocks = 8192
+
+// NextNet is a block no instance holds, the one after start when it is
+// free, as Instance.Net counts them; 0 when every block is taken.
+func (r *Registry) NextNet(start uint32) int {
+	taken := map[int]bool{}
+	for _, inst := range r.Instances {
+		taken[inst.Net] = true
+	}
+	for i := uint32(0); i < NetBlocks; i++ {
+		if n := int((start+i)%NetBlocks) + 1; !taken[n] {
+			return n
+		}
+	}
+	return 0
+}
+
 func (r *Registry) TakenPorts() map[int]bool {
 	taken := map[int]bool{}
 	for _, inst := range r.Instances {

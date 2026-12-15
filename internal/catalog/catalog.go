@@ -72,6 +72,7 @@ type Vars struct {
 	Host     string
 	Services map[string]Endpoint // by service name
 	Members  map[string]Endpoint // by member name, in a workspace
+	Profiles map[string]bool     // the compose profiles that are on: {{ if index .Profiles "real" }}
 }
 
 // ExtraKey is the port key of a service's extra port.
