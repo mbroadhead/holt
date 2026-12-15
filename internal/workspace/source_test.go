@@ -173,7 +173,7 @@ func TestTrustScenarioComponentCompose(t *testing.T) {
 		os.WriteFile(filepath.Join(team, name), []byte(body), 0o644)
 	}
 	write("repos.yml", "legacy: { url: git@example.com:legacy.git }\n")
-	write("old.yml", "scenario: old\ncomponents:\n  legacy:\n    from: legacy\n    compose_files: [legacy/compose.yml]\n    provides: { http: { service: app, port: 80 } }\n")
+	write("old.yml", "scenario: old\ncomponents:\n  legacy:\n    from: legacy\n    compose_files: [legacy/compose.yml]\n    provides: { http: { service: app, port: 80 } }\n    processes: { web: bin/serve }\n")
 	write("legacy/compose.yml", "services:\n  app: { build: { context: \"${HOLT_CHECKOUT_LEGACY}\", dockerfile: \"${HOLT_WORKSPACE_DIR}/legacy/Dockerfile\" } }\n")
 	write("legacy/Dockerfile", "FROM scratch\n")
 	run(t, team, "add", ".")
@@ -193,7 +193,8 @@ func TestTrustScenarioComponentCompose(t *testing.T) {
 		return ws.Trust
 	}
 	before := load()
-	if joined := strings.Join(before, "\n"); !strings.Contains(joined, "compose legacy/compose.yml, its folder at tree") || strings.Contains(joined, "whole source") {
+	if joined := strings.Join(before, "\n"); !strings.Contains(joined, "compose legacy/compose.yml, its folder at tree") || strings.Contains(joined, "whole source") ||
+		!strings.Contains(joined, "member legacy process web runs bin/serve") { // a command holt start runs on the host
 		t.Fatalf("trust:\n%s", joined)
 	}
 	write("legacy/Dockerfile", "FROM scratch\nRUN evil\n")

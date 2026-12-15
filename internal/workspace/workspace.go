@@ -84,6 +84,11 @@ type Member struct {
 	// the outputs they serve, for a repo that holds no holt.yml.
 	ComposeFiles []string                    `yaml:"-"`
 	Provides     map[string]manifest.Provide `yaml:"-"`
+	// What a holt.yml would say, for a repo that carries none: over the
+	// repo's own where both speak, link_files added to its.
+	Preset    string                      `yaml:"preset"`
+	Processes map[string]manifest.Process `yaml:"processes"`
+	LinkFiles []string                    `yaml:"link_files"`
 }
 
 // Implicit is the name of the component a repo without components: is.
@@ -325,6 +330,13 @@ func trust(ws *Workspace) ([]string, error) {
 			t = append(t, fmt.Sprintf("component %s runs %s at ref %s", name, m.Repo, m.Ref))
 		} else if m.Image != "" {
 			t = append(t, fmt.Sprintf("component %s runs image %s", name, m.Image))
+		}
+	}
+	// Commands holt start runs on the host, in the member's checkout.
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		procs := ws.Members[name].Processes
+		for _, p := range slices.Sorted(maps.Keys(procs)) {
+			t = append(t, fmt.Sprintf("member %s process %s runs %s", name, p, procs[p].Cmd))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {

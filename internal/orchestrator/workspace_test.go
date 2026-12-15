@@ -497,3 +497,34 @@ func TestWorkspaceInterceptAndCapture(t *testing.T) {
 		t.Error("api reaches postgres and allows the host: no conflict reported")
 	}
 }
+
+// A workspace file says what a holt.yml would, for a repo that carries none:
+// no preset's services, its own processes, and files linked into worktrees.
+func TestWorkspaceMemberManifest(t *testing.T) {
+	web, _ := shop(t)
+	os.WriteFile(filepath.Join(web, "Gemfile"), []byte("gem \"rails\"\n"), 0o644) // detected as rails without preset:
+	os.WriteFile(filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces", "shop.yml"), []byte(fmt.Sprintf(`name: shop
+members:
+  web:
+    path: %s
+    preset: none
+    processes:
+      web: bin/serve -p $PORT
+      worker: bin/work
+    link_files: [config/key]
+`, web)), 0o644)
+	plan, err := Resolve(web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Services) != 0 {
+		t.Fatalf("preset: none still brought services: %v", plan.Services)
+	}
+	procs := plan.Processes["web"]
+	if procs["web"].Cmd != "bin/serve -p $PORT" || procs["worker"].Cmd != "bin/work" || len(procs) != 2 {
+		t.Fatalf("processes %v", procs)
+	}
+	if !slices.Contains(plan.MemberLinks["web"], "config/key") || len(plan.MemberHooks["web"]["after_create"]) != 0 {
+		t.Fatalf("links %v hooks %v", plan.MemberLinks["web"], plan.MemberHooks["web"])
+	}
+}

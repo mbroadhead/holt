@@ -212,6 +212,23 @@ bootstrap:                   # after services are up, before after_create
     once: true               # or done_when: <shell test>, or after: <dataset>
 ```
 
+A member may carry what its repo's `holt.yml` would, so the repo needs none:
+
+```yaml
+members:
+  app:
+    path: ~/src/app
+    preset: none             # no detected preset: no services, hooks or process of its
+    processes:               # as holt.yml's; holt start runs them in the checkout
+      web: bin/serve -p $PORT
+      worker: bin/work
+    link_files: [config/master.key]   # linked from the main checkout into each worktree
+```
+
+These go over the repo's own `holt.yml` where both speak, and `link_files`
+are added to its. A scenario component takes the same three. From a git
+source, each process is a grant: `holt approve` shows the command.
+
 An instance is the workspace's, not a checkout's: `holt up` in any member's
 checkout brings up the same instance, built from every member's `holt.yml`.
 Its project is the workspace's name (`DATABASE_URL` ends
