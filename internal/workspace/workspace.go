@@ -123,7 +123,8 @@ func Files() ([]string, error) {
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources()) {
+	// Last, what holt run unpacked from images: a person's own file of the same name wins.
+	for _, src := range slices.Concat([]config.Source{{Path: Dir()}}, c.Sources(), []config.Source{{Path: filepath.Join(registry.StateDir(), "run")}}) {
 		if !usable(src) {
 			continue
 		}

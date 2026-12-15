@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -350,22 +351,23 @@ func Root() *cobra.Command {
 		Use:   "run <image>",
 		Short: "Run a server someone pushed, from its image, as docker run does",
 		Long: "Pulls the image with your docker login when this machine lacks it, reads the recipe holt push\n" +
-			"put inside, and brings up an instance of it from any folder: its containers and the services its\n" +
-			"holt.yml asks for. Nothing of the recipe runs on the host. --pull always fetches a tag that moved.\n" +
-			"A run of another tag updates the same instance; holt down, logs and destroy take it by --instance.",
+			"put inside, and brings up an instance of it from any folder: its containers and the services it\n" +
+			"asks for. A stack's image starts every server it lists, in one instance; a server you cannot pull\n" +
+			"is named with the others before anything starts. Nothing of a recipe runs on the host, and its\n" +
+			"containers reach each other and the hosts the recipe names, nothing else: the first run asks you\n" +
+			"to approve those, and a later one only what is new. The instance keeps the image's digest until a\n" +
+			"run moves it: --pull always, or holt pull first. holt down, logs and destroy take it by --instance.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dir, err := pullRecipe(cmd.Context(), args[0], runPull)
-			if err != nil {
-				return err
-			}
-			inst, _, err := o.UpWith(cmd.Context(), dir, orchestrator.UpOptions{})
+			inst, err := runImage(cmd.Context(), o, args[0], runPull)
 			if err != nil {
 				return err
 			}
 			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
-			if url, err := webURL(cmd.Context(), inst); err == nil {
-				fmt.Println(url)
+			for _, m := range slices.Sorted(maps.Keys(inst.Hosts)) {
+				if url, err := hostURL(cmd.Context(), inst, inst.Hosts[m]); err == nil {
+					fmt.Println(url)
+				}
 			}
 			fmt.Printf("stop it with holt down --instance %s\n", inst.Name)
 			return nil
@@ -447,6 +449,7 @@ func Root() *cobra.Command {
 	start.Flags().BoolVar(&startEvery, "all", false, "start it in every host member of the instance at once, output prefixed; with no process, start every process of every member")
 	root.AddCommand(start)
 	root.AddCommand(pushCmd())
+	root.AddCommand(pullCmd(), editCmd(o), searchCmd())
 
 	root.AddCommand(&cobra.Command{
 		Use:   "bind <member>=<checkout>",
