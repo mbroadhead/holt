@@ -236,7 +236,7 @@ holt up --start             # holt up, then holt start --all
 holt bind web=<path>        # run a member from another checkout of its repo
 ```
 
-`holt env|exec|run --member api` act on another member of the instance;
+`holt env|exec|start --member api` act on another member of the instance;
 `holt ws ls` lists workspaces, instances and URLs. Every member's checkout
 finds the instance and acts as that member.
 `workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
@@ -499,12 +499,14 @@ instead, in a worktree that holt keeps under its state dir. Each `holt up`
 fetches the ref from origin, which never prompts and gives up after a minute,
 and moves the worktree to it. The repo's own ref wins when it is ahead of
 origin's. When the fetch fails, as offline, holt warns and keeps the commit the
-worktree already has. `image:` runs a prebuilt image in place of the one
+worktree already has. A worktree with local changes, or with commits no branch
+holds, also stays where it is, with a warning, until you commit or discard them. `image:` runs a prebuilt image in place of the one
 compose service that builds, and the component's definition is still read
 from its main checkout. A component has one or the other. `holt bind` clears
 either one and pins the component to the checkout you name. It removes holt's
-ref worktree, unless it has local changes or commits on no branch, which
-holt leaves in place and stops using until you remove it.
+ref worktree, unless it has local changes, ignored files other than holt's
+`.holt` and build output, or commits on no branch. holt leaves such a worktree
+in place and stops using it until you remove it.
 
 ```yaml
 components:
@@ -529,7 +531,8 @@ the real host.
 
 A scenario also takes `services:`, `bootstrap:`, `secrets:` and `uses:`, as a
 workspace does, and the same approval rules apply. From a git source, a change to
-a component's `ref:` or `image:` asks for `holt approve` again.
+a component's `ref:` or `image:` asks for `holt approve` again, and `holt up`
+asks before it checks the new ref out.
 
 ### Network policy
 
@@ -937,7 +940,7 @@ same user and can fake a terminal (`script`) or edit the approval file.
 
 Every secret holt resolves is logged to `~/.local/state/holt/audit.jsonl`
 (rolls over past 10 MB): time, instance, secret, source, how it was served,
-what asked (`exec <cmd>`, `run <process>`, a hook or step, `container <names>`) and the pid; never
+what asked (`exec <cmd>`, `start <process>`, a hook or step, `container <names>`) and the pid; never
 the value. `holt secret log [-n N] [--json]` shows the latest.
 
 Two more sources: `command:<shell>` takes a command's output, such as a vendor
