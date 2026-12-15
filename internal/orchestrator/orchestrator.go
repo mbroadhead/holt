@@ -1462,11 +1462,12 @@ func (p Plan) ResolverAs(member string) (*secrets.Resolver, error) {
 // says what asked, for the audit log. vars is the instance's env, which
 // mint commands see.
 func (p Plan) SecretVars(ctx context.Context, purpose string, vars []envgen.Var) ([]envgen.Var, error) {
-	if len(p.Secrets.Values) == 0 {
-		return nil, nil
-	}
+	// Before the empty case: a config with no secrets may still have widened, as its network.
 	if err := approve(p, false); err != nil {
 		return nil, err
+	}
+	if len(p.Secrets.Values) == 0 {
+		return nil, nil
 	}
 	r := p.Resolver()
 	r.For = purpose
