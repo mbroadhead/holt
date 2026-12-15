@@ -318,6 +318,34 @@ func TestEachMembersSecretsReadItsOwnTeamFile(t *testing.T) {
 			t.Fatalf("%s: %q %v", name, got, err)
 		}
 	}
+	// A store named with no secret of its own is the member's that holt
+	// runs as: rekey, and set of a name nobody defines yet.
+	for dir, member := range map[string]string{api: "api", web: "web"} {
+		p, err := Resolve(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := p.ResolverAs("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path, err := r.Rekey("team"); err != nil || path != filepath.Join(dir, "secrets.age") {
+			t.Fatalf("rekey team in %s's checkout: %s %v", member, path, err)
+		}
+		if path, err := r.StorePath("NEW_KEY", "team"); err != nil || path != filepath.Join(dir, "secrets.age") {
+			t.Fatalf("set NEW_KEY in %s's checkout goes to %s %v", member, path, err)
+		}
+	}
+	other, err := plan.ResolverAs("web") // plan is api's checkout's
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path, err := other.Rekey("team"); err != nil || path != filepath.Join(web, "secrets.age") {
+		t.Fatalf("rekey team --member web: %s %v", path, err)
+	}
+	if _, err := plan.ResolverAs("nobody"); err == nil || !strings.Contains(err.Error(), "no member \"nobody\"") {
+		t.Fatalf("--member nobody: %v", err)
+	}
 	// Alike in text, they read different files: two definitions, refused.
 	os.WriteFile(filepath.Join(web, "holt.yml"), []byte(team+"  values:\n    API_KEY: { from: team }\n"), 0o644)
 	if _, err := Resolve(api); err == nil || !strings.Contains(err.Error(), "both define secret API_KEY") {

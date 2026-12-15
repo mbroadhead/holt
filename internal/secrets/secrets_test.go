@@ -320,3 +320,36 @@ func TestMergedRecipientsStayWithTheirFile(t *testing.T) {
 		t.Fatalf("the workspace's recipient lost the team file to a member's recipients: %v %v", ok, err)
 	}
 }
+
+// A backend named with no secret of its own, that neither the member holt
+// runs as nor the workspace file has, is ambiguous when several members
+// have different ones of that name: holt refuses rather than pick.
+func TestLayeredBackendLookup(t *testing.T) {
+	team := func(file string) map[string]BackendConfig {
+		return map[string]BackendConfig{"team": {Type: "age", File: file}}
+	}
+	c := Config{
+		Values: map[string]Value{"A": {From: "team", Layer: "a"}, "W": {From: "team"}},
+		Layers: map[string]map[string]BackendConfig{"": nil, "a": team("/a.age"), "b": team("/b.age"), "b2": team("/b.age"), "c": nil},
+	}
+	if b, _, err := c.backendOf("A", "team"); err != nil || b.File != "/a.age" {
+		t.Fatalf("A: %v %v", b, err)
+	}
+	c.Here = "b"
+	if b, _, err := c.backendOf("NEW", "team"); err != nil || b.File != "/b.age" {
+		t.Fatalf("NEW as b: %v %v", b, err)
+	}
+	c.Here = "c"
+	if _, _, err := c.backendOf("NEW", "team"); err == nil || !strings.Contains(err.Error(), "members a, b") {
+		t.Fatalf("NEW as c: %v", err)
+	}
+	// The workspace file's value with no backend of its own is ambiguous too.
+	if _, _, err := c.backendOf("W", "team"); err == nil {
+		t.Fatal("W read one member's team file")
+	}
+	// One member's alone is unambiguous.
+	delete(c.Layers, "a")
+	if b, _, err := c.backendOf("NEW", "team"); err != nil || b.File != "/b.age" {
+		t.Fatalf("one team: %v %v", b, err)
+	}
+}

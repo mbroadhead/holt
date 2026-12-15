@@ -33,7 +33,10 @@ func datasetCmd() *cobra.Command {
 			if err := plan.Approve(); err != nil {
 				return err
 			}
-			r := plan.Resolver()
+			r, err := plan.ResolverAs(memberFlag)
+			if err != nil {
+				return err
+			}
 			// A replaced key leaves every file encrypted to the old one unreadable.
 			if has, err := r.Has(args[0], to); err != nil {
 				return err
@@ -70,7 +73,10 @@ func datasetCmd() *cobra.Command {
 			if err := plan.Approve(); err != nil {
 				return err
 			}
-			r := plan.Resolver()
+			r, err := plan.ResolverAs(memberFlag)
+			if err != nil {
+				return err
+			}
 			r.For = "dataset encrypt " + args[0]
 			k, err := r.Value(cmd.Context(), key)
 			if err != nil {

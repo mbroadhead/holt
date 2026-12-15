@@ -8,6 +8,7 @@ package secrets
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,6 +28,10 @@ type Config struct {
 	// workspace's, so two members' backends of one name stay two. Nil for
 	// a config that was never layered: Backends alone.
 	Layers map[string]map[string]BackendConfig `yaml:"-"`
+	// Here is the member holt runs as, whose layer a backend named with no
+	// secret of its own resolves in: holt secret rekey <store>, or set of a
+	// name no config defines yet.
+	Here string `yaml:"-"`
 }
 
 type BackendConfig struct {
@@ -253,7 +258,7 @@ func (c Config) Check() error {
 // to any of them asks holt approve again. Empty for a builtin used as is.
 func (c Config) Describe(name, spec string) string {
 	bname, _, _ := strings.Cut(spec, ":")
-	b, ok := c.lookup(name, bname)
+	b, ok, _ := c.lookup(name, bname)
 	if !ok {
 		return ""
 	}
@@ -284,7 +289,11 @@ func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
 	if ref == "" {
 		ref = name
 	}
-	if b, ok := c.lookup(name, bname); ok {
+	b, ok, err := c.lookup(name, bname)
+	if err != nil {
+		return BackendConfig{}, "", err
+	}
+	if ok {
 		return b, ref, nil
 	}
 	if builtin[bname] {
@@ -293,22 +302,41 @@ func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
 	return BackendConfig{}, "", fmt.Errorf("no secrets backend %q (secrets.backends names them)", bname)
 }
 
-// lookup finds backend bname as secret name sees it: its own layer's, then
-// the workspace file's, then the merged config's.
-func (c Config) lookup(name, bname string) (BackendConfig, bool) {
-	if c.Layers != nil {
-		layers := []string{""}
-		if v, ok := c.Values[name]; ok && v.Layer != "" {
-			layers = []string{v.Layer, ""}
-		}
-		for _, l := range layers {
-			if b, ok := c.Layers[l][bname]; ok {
-				return b, true
-			}
+// lookup finds backend bname as secret name sees it: in its own layer,
+// or for a name no value defines, Here's; then the workspace file's; then
+// the one other layer that has it. Several layers with different backends
+// of that name, none of them its own, is an error: holt never picks one.
+func (c Config) lookup(name, bname string) (BackendConfig, bool, error) {
+	if c.Layers == nil {
+		b, ok := c.Backends[bname]
+		return b, ok, nil
+	}
+	own := c.Here
+	if v, ok := c.Values[name]; ok {
+		own = v.Layer
+	}
+	for _, l := range []string{own, ""} {
+		if b, ok := c.Layers[l][bname]; ok {
+			return b, true, nil
 		}
 	}
-	b, ok := c.Backends[bname]
-	return b, ok
+	var found []string
+	var b BackendConfig
+	for _, l := range slices.Sorted(maps.Keys(c.Layers)) {
+		if lb, ok := c.Layers[l][bname]; ok {
+			if len(found) > 0 && lb.Type == b.Type && lb.File == b.File && lb.Project == b.Project && lb.Account == b.Account {
+				continue // the same backend, as two components of one repo have
+			}
+			found, b = append(found, l), lb
+		}
+	}
+	switch len(found) {
+	case 0:
+		return BackendConfig{}, false, nil
+	case 1:
+		return b, true, nil
+	}
+	return BackendConfig{}, false, fmt.Errorf("secrets backend %s is a different one in members %s; run holt in the checkout of the member you mean, or name it with --member", bname, strings.Join(found, ", "))
 }
 
 // namedBackend is one backend with its name.
