@@ -208,8 +208,9 @@ func imageSupported(img imageConfig, goarch string) error {
 // envWraps is, for each container whose delivery sets Env, the argv holt
 // __env-exec runs in it. It needs each image: it builds or pulls them with
 // the compose file holt wrote first. A container where holt's binary cannot
-// run is left out, with an error printed: it still gets its files.
-func envWraps(ctx context.Context, inst *registry.Instance, doc map[string]any, deliver map[string]driver.Delivery) (map[string][]string, string) {
+// run fails the whole up: an app that reads env only must not start
+// without its secrets.
+func envWraps(ctx context.Context, inst *registry.Instance, doc map[string]any, deliver map[string]driver.Delivery) (map[string][]string, string, error) {
 	services, _ := doc["services"].(map[string]any)
 	var want []string
 	for _, name := range slices.Sorted(maps.Keys(deliver)) {
@@ -218,20 +219,14 @@ func envWraps(ctx context.Context, inst *registry.Instance, doc map[string]any, 
 		}
 	}
 	if len(want) == 0 {
-		return nil, ""
-	}
-	refuse := func(name string, err error) {
-		fmt.Fprintf(os.Stderr, "holt: error: secrets_env for %s refused: %v; it gets its secrets as files only, at $<NAME>_FILE\n", name, err)
+		return nil, "", nil
 	}
 	bin, err := selfPath()
 	if err == nil {
 		err = EnvExecSupported(runtime.GOOS, bin)
 	}
 	if err != nil {
-		for _, name := range want {
-			refuse(name, err)
-		}
-		return nil, ""
+		return nil, "", refuseEnv(strings.Join(want, ", "), err)
 	}
 	wrap := map[string][]string{}
 	for _, name := range want {
@@ -245,12 +240,16 @@ func envWraps(ctx context.Context, inst *registry.Instance, doc map[string]any, 
 			argv, err = argvOf(svc, img)
 		}
 		if err != nil {
-			refuse(name, err)
-			continue
+			return nil, "", refuseEnv(name, err)
 		}
 		wrap[name] = argv
 	}
-	return wrap, bin
+	return wrap, bin, nil
+}
+
+// refuseEnv is why secrets_env cannot hold for containers, and the way out.
+func refuseEnv(containers string, err error) error {
+	return fmt.Errorf("secrets_env for %s: %w; holt cannot set its secrets as env vars there, so it starts nothing. Drop secrets_env and have the app read the file named in $<NAME>_FILE", containers, err)
 }
 
 // imageOf builds or pulls one service's image with the compose file holt

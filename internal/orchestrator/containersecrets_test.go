@@ -158,3 +158,24 @@ func TestSecretsEnvWithoutContainersIsRefused(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestConflictingSecretDefinitionsAreRefused(t *testing.T) {
+	// Two components of one repo define FILES_KEY alike: fine.
+	platform, shopDir := marketWithSecrets(t)
+	if _, err := Resolve(shopDir); err != nil {
+		t.Fatal(err)
+	}
+	// Another member defines it differently.
+	os.WriteFile(filepath.Join(shopDir, "holt.local.yml"), []byte("secrets: { values: { SHOP_KEY: { value: shop-secret }, FILES_KEY: { value: other } } }\n"), 0o644)
+	_, err := Resolve(shopDir)
+	if err == nil || !strings.Contains(err.Error(), "member files and member web both define secret FILES_KEY, differently") {
+		t.Fatalf("member against member: %v", err)
+	}
+	// A member redefining the workspace file's secret.
+	os.WriteFile(filepath.Join(shopDir, "holt.local.yml"), []byte("secrets: { values: { SHOP_KEY: { value: shop-secret } } }\n"), 0o644)
+	os.WriteFile(filepath.Join(platform, "holt.local.yml"), []byte("secrets: { values: { FILES_KEY: { value: files-secret }, MARKET_KEY: { value: mine } } }\n"), 0o644)
+	_, err = Resolve(shopDir)
+	if err == nil || !strings.Contains(err.Error(), "the workspace file and member api both define secret MARKET_KEY") {
+		t.Fatalf("member against workspace: %v", err)
+	}
+}

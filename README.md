@@ -693,9 +693,18 @@ A value changed since the container started reaches its file at once, its
 env at the next start. This needs holt's binary to run in the container: a
 statically linked Linux build (releases are; build your own with
 `CGO_ENABLED=0`) on a Linux host, and an image of the same architecture. On
-macOS, or for an image of another platform, `holt up` prints an error for
-that container and runs it with the files only. `secrets_env` where holt runs
-no such container, as in a checkout outside a workspace, is refused.
+macOS, or for an image of another platform, `holt up` fails before it starts
+anything, rather than run an app that reads env only without its secrets:
+drop `secrets_env` and have the app read `$<NAME>_FILE`. `secrets_env` where
+holt runs no such container, as in a checkout outside a workspace, is refused.
+
+A workspace instance resolves each secret name once, for every member, so
+the workspace file and its members may each define a name only alike: two
+different definitions of one name (a different source, or a literal in one
+member's `holt.local.yml`) make `holt up` refuse, naming both. Define a secret
+every member shares once, in the workspace file, and give members' own
+secrets names of their own. A member may still supply a `uses:` credential
+nobody bound.
 
 ### Datasets
 
