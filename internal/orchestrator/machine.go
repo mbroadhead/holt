@@ -312,7 +312,7 @@ type GCItem struct {
 
 // GC stops instances that are up and idle longer than idle and, when
 // destroyAfter is set, destroys those down longer than it. Main checkouts'
-// instances are never destroyed. With apply it acts; otherwise it reports.
+// instances and kept ones (holt keep) are never destroyed. With apply it acts; otherwise it reports.
 // Each action re-reads the registry first, so an instance used meanwhile is kept.
 func (o Orchestrator) GC(ctx context.Context, s Scope, idle, destroyAfter time.Duration, apply bool) ([]GCItem, error) {
 	reg, err := registry.Read()
@@ -357,12 +357,31 @@ func (o Orchestrator) GC(ctx context.Context, s Scope, idle, destroyAfter time.D
 	return done, nil
 }
 
+// Keep marks an instance kept, or not: holt gc --destroy-after and holt
+// prune then leave it and its data alone, as a long-lived copy of
+// production data needs. gc still stops it when idle.
+func Keep(t Target, keep bool) (*registry.Instance, error) {
+	inst, _, err := find(t)
+	if err != nil {
+		return nil, err
+	}
+	err = registry.Update(func(reg *registry.Registry) error {
+		cur := reg.Instances[inst.Name]
+		if cur == nil {
+			return fmt.Errorf("no instance %q: holt ls lists them", inst.Name)
+		}
+		cur.Keep, inst = keep, cur
+		return nil
+	})
+	return inst, err
+}
+
 func gcAction(inst *registry.Instance, now time.Time, idle, destroyAfter time.Duration) string {
 	d := Idle(inst, now)
 	switch {
 	case inst.State == "up" && d > idle:
 		return "stop"
-	case destroyAfter > 0 && inst.State == "down" && d > destroyAfter && !inst.Main:
+	case destroyAfter > 0 && inst.State == "down" && d > destroyAfter && !inst.Main && !inst.Keep:
 		return "destroy"
 	}
 	return ""

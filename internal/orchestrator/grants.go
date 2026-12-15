@@ -238,7 +238,7 @@ func approveTrust(dir, scenario string) error {
 	if err != nil {
 		return err
 	}
-	ws, _, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
+	ws, _, err := workspaceFor(id, or(scenario, m.Workspace))
 	if err != nil || ws == nil || len(ws.Trust) == 0 {
 		return err
 	}
@@ -289,8 +289,8 @@ func approveGrants(plan Plan, snapshot, widenOnly bool) error {
 
 // Approve is holt approve: it asks for whatever is pending in the checkout at
 // dir, snapshot grants included, so a later holt snapshot needs no person.
-func Approve(dir string) ([]string, error) {
-	plan, err := Resolve(dir)
+func Approve(dir, name string) ([]string, error) {
+	plan, err := ResolveNamed(dir, name) // "": the checkout's own
 	if err != nil {
 		return nil, err
 	}

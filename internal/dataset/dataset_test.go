@@ -79,6 +79,35 @@ func TestEncryptFetchOpen(t *testing.T) {
 	}
 }
 
+func TestEncryptStdin(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "dump.sql")
+	if err := os.WriteFile(plain, []byte("INSERT INTO t VALUES (1);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	stdin := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = stdin }()
+	key, _, _ := Keygen()
+	encrypted := filepath.Join(dir, "out.age")
+	if _, err := Encrypt("-", encrypted, []byte(key)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(encrypted, []byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if got, _ := io.ReadAll(r); string(got) != "INSERT INTO t VALUES (1);\n" {
+		t.Errorf("decrypted %q", got)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	for _, d := range []Dataset{{SHA256: strings.Repeat("a", 64), Run: "x"}, {URL: "f", Run: "x", SHA256: "abc"}, {URL: "f", SHA256: strings.Repeat("a", 64)}} {
 		if d.Check("d") == nil {

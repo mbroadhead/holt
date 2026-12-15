@@ -103,6 +103,42 @@ type ComposeSet struct {
 
 func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "", false) }
 
+// ResolveFor is Resolve for a command's target: the plan of the instance it
+// names, else of its checkout.
+func ResolveFor(t Target) (Plan, error) {
+	if t.Instance == "" {
+		return Resolve(t.Dir)
+	}
+	inst, err := Find(t)
+	if err != nil {
+		return Plan{}, err
+	}
+	return ResolveInstance(inst)
+}
+
+// ResolveNamed is Resolve in the workspace or scenario of that name, for a
+// repo in several, before any instance of it exists.
+func ResolveNamed(dir, name string) (Plan, error) { return resolve(dir, "", false, name, false) }
+
+// workspaceFor is workspace.For, and for a repo in several workspaces with
+// none named, the one of the instance the checkout's .holt/env focuses: the
+// one holt up <name> last brought up there.
+func workspaceFor(id gitwt.Identity, name string) (*workspace.Workspace, []string, error) {
+	ws, members, err := workspace.For(id.CommonDir, name)
+	if name != "" || !errors.Is(err, workspace.ErrSeveral) {
+		return ws, members, err
+	}
+	reg, rerr := registry.Read()
+	if rerr != nil {
+		return nil, nil, err
+	}
+	inst := reg.Instances[envgen.Focused(id.Root)]
+	if inst == nil || inst.Workspace == "" {
+		return nil, nil, err
+	}
+	return workspace.For(id.CommonDir, inst.Workspace)
+}
+
 // ResolveInstance is the plan of a recorded instance: from its own checkout
 // and, in a workspace, its own label ("" for the main one), wherever the
 // command runs.
@@ -136,7 +172,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 			return Plan{}, err
 		}
 	}
-	ws, members, err := workspace.For(id.CommonDir, or(scenario, m.Workspace))
+	ws, members, err := workspaceFor(id, or(scenario, m.Workspace))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -288,6 +324,23 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		mm, component, err := base.Component(mem.Component, mem.Implicit(name))
 		if err != nil {
 			return Plan{}, fmt.Errorf("member %s: %w", name, err)
+		}
+		// A scenario may bring a component's compose files and outputs itself.
+		if len(mem.ComposeFiles) > 0 {
+			if len(mm.ComposeFiles) > 0 {
+				return Plan{}, fmt.Errorf("component %s: the scenario's compose_files and its repo's holt.yml both bring compose files; keep one", name)
+			}
+			mm.ComposeFiles = mem.ComposeFiles
+		}
+		if len(mem.Provides) > 0 {
+			merged := maps.Clone(mem.Provides)
+			for out, pr := range mm.Provides {
+				if _, clash := merged[out]; clash {
+					return Plan{}, fmt.Errorf("component %s: output %s is in both the scenario's provides and its repo's holt.yml; keep one", name, out)
+				}
+				merged[out] = pr
+			}
+			mm.Provides = merged
 		}
 		mp, err := presetOf(checkout, mm)
 		if err != nil {

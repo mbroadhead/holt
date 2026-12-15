@@ -67,6 +67,7 @@ holt top             # memory and CPU per workspace, instance and service, large
 holt du [--all]      # disk: volumes, containers, built images; --all adds Docker's non-holt usage
 holt gc [--yes]      # stop instances idle longer than gc.idle (default 12h); data stays
 holt gc --destroy-after 14d --yes   # also destroy worktree instances down that long
+holt keep [--off]    # mark this instance kept: gc and prune never destroy it
 holt snapshot [ws]   # save the main instance's data; new instances start from it
 holt dataset encrypt <file> --key <secret>  # encrypt a dump once, to a key holt keeps; prints its sha256
 ```
@@ -75,7 +76,11 @@ holt dataset encrypt <file> --key <secret>  # encrypt a dump once, to a key holt
 (a workspace, or a project outside one) or `--instance <name>` narrows them,
 and `--json` prints JSON. An instance is idle when no `holt up`, `down`, `exec`
 or `start` has touched it for that long and no process `holt exec` or `holt start`
-started there is still running. `gc` never destroys a main checkout's instance.
+started there is still running. `gc` never destroys a main checkout's instance,
+nor one marked with `holt keep` (`--instance <name>` for another, `--off` to
+clear it), which `holt prune` leaves too once its checkout is gone: for an
+instance whose data must outlive idle weeks, such as a restored production
+copy. Only `holt destroy` removes a kept instance.
 Set the threshold in `~/.config/holt/config.yml`:
 
 ```yaml
@@ -240,8 +245,12 @@ holt bind web=<path>        # run a member from another checkout of its repo
 `holt env|exec|start --member api` act on another member of the instance;
 `holt ws ls` lists workspaces, instances and URLs. Every member's checkout
 finds the instance and acts as that member.
-`workspace: <name>` in `holt.local.yml` picks one when a repo is in several;
-`workspace: none` opts out.
+`holt up <name>` picks a workspace or scenario when a repo is in several, for
+that run; `workspace: <name>` in `holt.local.yml` picks it for the checkout,
+and `workspace: none` opts out. The checkout's later commands act on the
+instance `holt up` last brought up there (`holt focus` changes it), a plain
+`holt up` included. `holt dataset --workspace <name> ...` names one before
+any instance of it exists; `--instance` names one after.
 
 Workspace files can live in a team repo: list its folder in
 `~/.config/holt/config.yml` and member paths may be relative to the file.
@@ -316,7 +325,7 @@ services:
 Each member's `compose_files` and the workspace's are loaded on their own, so
 relative paths resolve from each set's own first file; a service belongs to one
 set. A compose file that reads `HOLT_CHECKOUT_` of no member is refused.
-Scenario files keep compose files in their components' `holt.yml`.
+A scenario file brings them per component (see Scenarios).
 
 ### Sharing servers: push and run
 
@@ -417,7 +426,7 @@ chooses components and wires one's needs to another's outputs.
 | Connects them with | templated `env:` (`{{ .Members.api.URL }}`) | `wire:` from `needs:` to `provides:` |
 | Code per part | its checkout | its checkout, or a `ref:` or `image:` |
 | Compose service names | shared by the instance | `<component>--<service>`, private to the component |
-| Compose files | its own `compose_files:` may hold them | only in each component's `holt.yml` |
+| Compose files | its own `compose_files:` may hold them | each component's `holt.yml`, or its `compose_files:` in the scenario file |
 | Network | `network:` policy | the same, or `sealed`, `open`, `capture` |
 
 Use a workspace when one team repo owns the setup and the app repos carry no holt
@@ -477,6 +486,24 @@ gives the clone command for a missing one. `holt up` in a checkout of any
 component's repo brings up the scenario, and binds and names the instance as it
 does for a workspace.
 
+**A repo with no `holt.yml`.** A component may take its compose files and
+outputs from the scenario file instead, so its repo holds no holt or Docker
+files and any ref of it runs:
+
+```yaml
+components:
+  legacy:
+    from: legacy
+    ref: master
+    compose_files: [legacy/compose.yml]          # relative to the scenario file
+    provides: { http: { service: app, port: 80 } }
+```
+
+The files read `HOLT_CHECKOUT_<COMPONENT>` and `HOLT_WORKSPACE_DIR`, as a
+workspace's do, and from a git source their folder is a grant by git tree in
+the same way. A component whose `holt.yml` brings compose files too, or
+provides an output of the same name, is refused.
+
 **Provides.** Each `provides:` entry is an output, named by its key. It points
 at a compose service's container port (`service:` and `port:`) or at a host
 process (`process:`). A host process serves an output other than `web` on the
@@ -530,8 +557,9 @@ enforced for containers. For host processes, it is advisory.
 data. holt then refuses `capture` with `forward:`, which would carry that data to
 the real host.
 
-A scenario also takes `services:`, `bootstrap:`, `secrets:` and `uses:`, as a
-workspace does, and the same approval rules apply. From a git source, a change to
+A scenario also takes `services:`, `bootstrap:`, `datasets:`, `secrets:` and
+`uses:`, as a workspace does (a dataset's `in:` names a component, and its
+`service:` a compose service as `<component>--<service>`), and the same approval rules apply. From a git source, a change to
 a component's `ref:` or `image:` asks for `holt approve` again, and `holt up`
 asks before it checks the new ref out.
 
@@ -880,6 +908,7 @@ have, so rotate it:
 ```sh
 holt dataset keygen DATA_KEY --to team        # a new dataset key, kept in the team file
 holt dataset encrypt dump.sql.gz --key DATA_KEY  # writes dump.sql.gz.age, prints its sha256
+mysqldump ... | gzip | holt dataset encrypt - --key DATA_KEY -o dump.sql.gz.age  # from stdin: never in clear on disk
 holt dataset rotate DATA_KEY --dir out        # a new key; every dataset with key: DATA_KEY again
 ```
 

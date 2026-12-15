@@ -28,7 +28,7 @@ func secretCmd() *cobra.Command {
 	// approved: a command that reads a source or writes to recipients holt.yml
 	// names asks a person first, as holt up does; ls only lists.
 	resolver := func(approved bool) (*secrets.Resolver, error) {
-		plan, err := orchestrator.Resolve(cwd())
+		plan, err := orchestrator.ResolveFor(target())
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +95,7 @@ func secretCmd() *cobra.Command {
 		Use:   "pull [NAME...]",
 		Short: "Fetch secrets from their sources into their stores now",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan, err := orchestrator.Resolve(cwd())
+			plan, err := orchestrator.ResolveFor(target())
 			if err != nil {
 				return err
 			}

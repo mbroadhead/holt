@@ -157,6 +157,52 @@ func TestRemoteSource(t *testing.T) {
 	}
 }
 
+// A scenario component's compose_files are part of what holt approve sees,
+// as a workspace's are: a pull that changes their folder asks again.
+func TestTrustScenarioComponentCompose(t *testing.T) {
+	cfg, state := t.TempDir(), t.TempDir()
+	t.Setenv("HOLT_CONFIG_DIR", cfg)
+	t.Setenv("HOLT_STATE_DIR", state)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	gitInit(t, filepath.Join(home, "src", "legacy"))
+	team := filepath.Join(t.TempDir(), "team")
+	gitInit(t, team)
+	write := func(name, body string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(team, name)), 0o755)
+		os.WriteFile(filepath.Join(team, name), []byte(body), 0o644)
+	}
+	write("repos.yml", "legacy: { url: git@example.com:legacy.git }\n")
+	write("old.yml", "scenario: old\ncomponents:\n  legacy:\n    from: legacy\n    compose_files: [legacy/compose.yml]\n    provides: { http: { service: app, port: 80 } }\n")
+	write("legacy/compose.yml", "services:\n  app: { build: { context: \"${HOLT_CHECKOUT_LEGACY}\", dockerfile: \"${HOLT_WORKSPACE_DIR}/legacy/Dockerfile\" } }\n")
+	write("legacy/Dockerfile", "FROM scratch\n")
+	run(t, team, "add", ".")
+	run(t, team, "commit", "-qm", "one")
+	os.WriteFile(filepath.Join(cfg, "config.yml"), []byte("workspace_dirs:\n  - git: "+team+"\n"), 0o644)
+	c, _ := config.Load()
+	src := c.Sources()[0]
+	load := func() []string {
+		t.Helper()
+		if _, _, err := src.Pull(); err != nil {
+			t.Fatal(err)
+		}
+		ws, err := Load(filepath.Join(src.Dir(), "old.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws.Trust
+	}
+	before := load()
+	if joined := strings.Join(before, "\n"); !strings.Contains(joined, "compose legacy/compose.yml, its folder at tree") || strings.Contains(joined, "whole source") {
+		t.Fatalf("trust:\n%s", joined)
+	}
+	write("legacy/Dockerfile", "FROM scratch\nRUN evil\n")
+	run(t, team, "commit", "-qam", "two")
+	if after := load(); strings.Join(after, "|") == strings.Join(before, "|") {
+		t.Fatal("a pull changing a component's Dockerfile asked nothing")
+	}
+}
+
 // Code a compose file builds from outside its folder, a step's member, and
 // a path set at run time are all part of what holt approve sees.
 func TestTrustBuildPaths(t *testing.T) {

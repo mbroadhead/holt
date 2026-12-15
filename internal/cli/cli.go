@@ -88,16 +88,24 @@ func Root() *cobra.Command {
 	var from, label string
 	var upStart, upCapture bool
 	up := &cobra.Command{
-		Use:   "up",
+		Use:   "up [WORKSPACE]",
 		Short: "Start this checkout's services and write .holt/env",
 		Long: "Starts the instance of this checkout: in a workspace, the one of its branch (or of --label),\n" +
-			"with every member. --instance starts a recorded instance from anywhere.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+			"with every member. WORKSPACE names the workspace or scenario when the repo is in several,\n" +
+			"over holt.local.yml's workspace:. --instance starts a recorded instance from anywhere.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if instanceFlag != "" && label != "" {
 				return fmt.Errorf("--instance already names its label; drop --label")
 			}
-			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag, Capture: upCapture})
+			var scenario string
+			if len(args) == 1 {
+				if instanceFlag != "" {
+					return fmt.Errorf("--instance already names its workspace; drop %s", args[0])
+				}
+				scenario = args[0]
+			}
+			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag, Scenario: scenario, Capture: upCapture})
 			if err != nil {
 				return err
 			}
@@ -507,6 +515,29 @@ func Root() *cobra.Command {
 		},
 	})
 
+	var keepOff bool
+	keep := &cobra.Command{
+		Use:   "keep",
+		Short: "Mark this checkout's instance kept: holt gc and holt prune never destroy it",
+		Long: "For an instance whose data must outlive idle weeks, such as a restored copy of production.\n" +
+			"holt gc still stops it when idle; only holt destroy removes it. --off clears the mark.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inst, err := orchestrator.Keep(target(), !keepOff)
+			if err != nil {
+				return err
+			}
+			if inst.Keep {
+				fmt.Printf("%s is kept: gc and prune leave it\n", inst.Name)
+			} else {
+				fmt.Printf("%s is no longer kept\n", inst.Name)
+			}
+			return nil
+		},
+	}
+	keep.Flags().BoolVar(&keepOff, "off", false, "clear the mark")
+	root.AddCommand(keep)
+
 	var openHTTPS bool
 	open := &cobra.Command{
 		Use:   "open",
@@ -758,16 +789,17 @@ func Root() *cobra.Command {
 	root.AddCommand(captureCmd())
 	root.AddCommand(integrationsCmd())
 	root.AddCommand(&cobra.Command{
-		Use:   "approve",
+		Use:   "approve [WORKSPACE]",
 		Short: "Approve what this checkout's config newly grants: container egress, links, secrets",
 		Long: "holt refuses a config that widens what it grants until a person approves it here, in a\n" +
-			"terminal. Agents and CI have none, so they cannot approve their own widening.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+			"terminal. Agents and CI have none, so they cannot approve their own widening.\n" +
+			"WORKSPACE names the workspace or scenario when the repo is in several, as for holt up.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if !interactive() {
 				return fmt.Errorf("holt approve needs a person at a terminal")
 			}
-			pending, err := orchestrator.Approve(cwd())
+			pending, err := orchestrator.Approve(cwd(), append(args, "")[0])
 			if err != nil {
 				return err
 			}

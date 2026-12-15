@@ -299,7 +299,7 @@ seed: { strategy: clone } <span class="c"># new worktrees copy the main checkout
 compose_files: [docker/compose.yml]
 compose_profiles: [debug]
 web_port: gateway
-workspace: shop           <span class="c"># or none; picks one when the repo is in several</span>
+workspace: shop           <span class="c"># or none; picks one when the repo is in several, as holt up &lt;name&gt; does for one run</span>
 secrets: { ... }          <span class="c"># see Secrets</span></code></pre>
   <table>
     <tr><th>Key</th><th>What it does</th></tr>
@@ -443,7 +443,7 @@ bootstrap:                     <span class="c"># after services are up, before a
     <tr><td>Connects them with</td><td>templated <code>env:</code></td><td><code>wire:</code> from <code>needs:</code> to <code>provides:</code></td></tr>
     <tr><td>Code per part</td><td>its checkout</td><td>its checkout, or a <code>ref:</code> or <code>image:</code></td></tr>
     <tr><td>Compose service names</td><td>shared by the instance</td><td><code>&lt;component&gt;--&lt;service&gt;</code>, private to the component</td></tr>
-    <tr><td>Compose files</td><td>its own <code>compose_files:</code> may hold them</td><td>only in each component's <code>holt.yml</code></td></tr>
+    <tr><td>Compose files</td><td>its own <code>compose_files:</code> may hold them</td><td>each component's <code>holt.yml</code>, or its <code>compose_files:</code> in the scenario file</td></tr>
     <tr><td>Network</td><td><code>network:</code> policy</td><td>the same, or <code>sealed</code>, <code>open</code>, <code>capture</code></td></tr>
   </table>
   <p>Use a workspace when one team repo owns the setup and the app repos carry no holt or Docker files. Use a scenario when each repo should describe itself and other setups should reuse it.</p>
@@ -479,6 +479,9 @@ network: sealed
 platform: { url: git@github.com:example/platform.git }   <span class="c"># checked out at ~/src/platform</span>
 shop:     { url: git@github.com:example/shop.git, path: ~/work/shop }</code></pre>
   <p>holt reads scenario files from the same places as workspace files: the <code>workspaces</code> folder of holt's config, and the folders or <code>{ git, ref }</code> sources listed under <code>workspace_dirs</code> or <code>scenarios</code> in <code>config.yml</code>. <code>repos:</code> in <code>config.yml</code> overrides where this machine checks a repo out, and <code>holt ws check</code> gives the clone command for a missing one. <code>holt up</code> in a checkout of any component's repo brings up the scenario, and binds and names the instance as it does for a workspace.</p>
+  <h3>A repo with no holt.yml</h3>
+  <p>A component may take its compose files and outputs from the scenario file, so its repo holds no holt or Docker files and any ref of it runs: <code>compose_files:</code> (relative to the scenario file) and <code>provides:</code> on the component. The files read <code>HOLT_CHECKOUT_&lt;COMPONENT&gt;</code> and <code>HOLT_WORKSPACE_DIR</code>, and from a git source their folder is a grant by git tree, as a workspace's is. A component whose <code>holt.yml</code> brings compose files too, or an output of the same name, is refused.</p>
+
   <h3>Provides, needs and wires</h3>
   <ul>
     <li>Each <code>provides:</code> entry is an output, named by its key. It points at a compose service's container port (<code>service:</code> and <code>port:</code>) or at a host process (<code>process:</code>). A host process serves an output other than <code>web</code> on the port in <code>PORT_&lt;OUTPUT&gt;</code>. An output's kind defaults to its name, and <code>kind:</code> overrides it. A component that declares no outputs offers <code>http</code>: its <code>web</code> process, or its compose app.</li>
@@ -498,7 +501,7 @@ shop:     { url: git@github.com:example/shop.git, path: ~/work/shop }</code></pr
   <h3>Isolation</h3>
   <p>Each component's compose services are named <code>&lt;component&gt;--&lt;service&gt;</code>, so two components can each have a <code>db</code>. Inside a component, they still reach each other by their own names. With a <code>network:</code> set, a container reaches its own component's containers, the scenario's catalog <code>services:</code>, and the components it is wired to, and nothing else. The wires are its links, so a scenario takes no <code>network.links</code>. <code>sealed</code> denies egress for every container. <code>open</code> allows all of it, and <code>capture</code> records what apps call (see <a href="#policy">Capture</a>). The full form sets egress per component: <code>network: { default: { egress: deny }, egress: { api: open } }</code>. Egress is enforced for containers. For host processes, it is advisory.</p>
   <p><code>data: { class: production }</code> marks a scenario that runs on production data. holt then refuses <code>capture</code> with <code>forward:</code>, which would carry that data to the real host.</p>
-  <p>A scenario also takes <code>services:</code>, <code>bootstrap:</code>, <code>secrets:</code> and <code>uses:</code>, as a workspace does, and the same approval rules apply. From a git source, a change to a component's <code>ref:</code> or <code>image:</code> asks for <code>holt approve</code> again, and <code>holt up</code> asks before it checks the new ref out.</p>
+  <p>A scenario also takes <code>services:</code>, <code>bootstrap:</code>, <code>datasets:</code>, <code>secrets:</code> and <code>uses:</code>, as a workspace does (a dataset's <code>in:</code> names a component, and its <code>service:</code> a compose service as <code>&lt;component&gt;--&lt;service&gt;</code>), and the same approval rules apply. From a git source, a change to a component's <code>ref:</code> or <code>image:</code> asks for <code>holt approve</code> again, and <code>holt up</code> asks before it checks the new ref out.</p>
 </section>
 
 <section id="sharing">
@@ -644,6 +647,7 @@ holt top                     <span class="c"># live memory and CPU per workspace
 holt du [--all]              <span class="c"># disk: volumes, containers, built images, snapshots</span>
 holt gc [--yes]              <span class="c"># stop instances idle longer than gc.idle (default 12h); data stays</span>
 holt gc --destroy-after 14d --yes   <span class="c"># also destroy worktree instances down that long</span>
+holt keep [--off]            <span class="c"># mark this instance kept: gc and prune never destroy it</span>
 holt prune [--yes]           <span class="c"># instances whose checkout is gone, orphaned containers and state</span></code></pre>
   <p>An instance is idle when no <code>up</code>, <code>down</code>, <code>exec</code> or <code>start</code> has touched it and no process those started is still running. <code>gc</code> never destroys a main checkout's instance. <code>prune</code> and <code>gc</code> only show what they would do until <code>--yes</code>.</p>
 <pre><code><span class="c"># ~/.config/holt/config.yml</span>

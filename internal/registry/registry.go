@@ -67,6 +67,7 @@ type Instance struct {
 	Project  string            `json:"project"`
 	Root     string            `json:"root"`
 	Main     bool              `json:"main"`
+	Keep     bool              `json:"keep,omitempty"` // holt keep: gc and prune never destroy it
 	Branch   string            `json:"branch"`
 	State    string            `json:"state"`    // adopted, up, down
 	Ports    map[string]int    `json:"ports"`    // "web" and one per service

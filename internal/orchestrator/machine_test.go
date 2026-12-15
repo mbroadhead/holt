@@ -98,6 +98,50 @@ func TestGCStopsIdleAndDestroysLongStoppedWorktrees(t *testing.T) {
 	}
 }
 
+// A kept worktree instance survives gc --destroy-after, and prune once its
+// checkout is gone.
+func TestKeepSparesGCAndPrune(t *testing.T) {
+	_, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	ctx := context.Background()
+	w, _, err := o.Up(ctx, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Keep(Target{Instance: w.Name}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Down(ctx, Target{Instance: w.Name}); err != nil {
+		t.Fatal(err)
+	}
+	age(t, w.Name, 15*24*time.Hour)
+	if items, err := o.GC(ctx, Scope{}, 12*time.Hour, 14*24*time.Hour, true); err != nil || len(items) != 0 {
+		t.Fatalf("gc of a kept instance: %+v %v", items, err)
+	}
+	if _, _, err := o.Up(ctx, wt); err != nil { // up again keeps the mark
+		t.Fatal(err)
+	}
+	os.RemoveAll(wt)
+	items, err := o.Prune(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Kind == "instance" {
+			t.Fatalf("prune took a kept instance: %+v", it)
+		}
+	}
+	if reg, _ := registry.Read(); reg.Instances[w.Name] == nil || !reg.Instances[w.Name].Keep {
+		t.Fatal("kept instance is gone, or lost its mark")
+	}
+	if _, err := Keep(Target{Instance: w.Name}, false); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := o.Prune(ctx, false); len(items) == 0 {
+		t.Fatal("prune leaves an instance no longer kept")
+	}
+}
+
 func TestDuGroupsAndSortsLargestFirst(t *testing.T) {
 	main, wt := setup(t)
 	f := &fakeDriver{ups: map[string][]string{}}
