@@ -1435,7 +1435,27 @@ func (p Plan) Resolver() *secrets.Resolver {
 			}
 		}
 	}
+	// A store named with no secret of its own is the checkout's member's.
+	cfg.Here = p.Member
 	return &secrets.Resolver{Config: cfg, Group: p.Group, Instance: p.Instance, StateDir: registry.StateDir(), ConfigDir: config.Dir(), Dir: p.ID.Root}
+}
+
+// ResolverAs is Resolver for holt secret and dataset commands run as member
+// ("": the checkout's own): a store they name with no secret of its own,
+// as rekey's, is that member's, then the workspace file's.
+func (p Plan) ResolverAs(member string) (*secrets.Resolver, error) {
+	r := p.Resolver()
+	if member == "" {
+		return r, nil
+	}
+	if p.Workspace == nil {
+		return nil, fmt.Errorf("--member names a member of a workspace, and %s is in none", p.ID.Root)
+	}
+	if _, ok := p.Members[member]; !ok {
+		return nil, fmt.Errorf("%s has no member %q (it has %s)", p.Workspace.Name, member, strings.Join(slices.Sorted(maps.Keys(p.Members)), ", "))
+	}
+	r.Config.Here = member
+	return r, nil
 }
 
 // SecretVars resolves the plan's secrets as env vars, in name order; purpose

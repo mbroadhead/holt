@@ -37,7 +37,7 @@ func secretCmd() *cobra.Command {
 				return nil, err
 			}
 		}
-		return plan.Resolver(), nil
+		return plan.ResolverAs(memberFlag)
 	}
 
 	cmd.AddCommand(&cobra.Command{
@@ -103,7 +103,10 @@ func secretCmd() *cobra.Command {
 			if err := plan.Approve(); err != nil {
 				return err
 			}
-			r := plan.Resolver()
+			r, err := plan.ResolverAs(memberFlag)
+			if err != nil {
+				return err
+			}
 			pulled, err := r.Pull(cmd.Context(), args)
 			if len(pulled) > 0 {
 				fmt.Printf("pulled %s\n", strings.Join(pulled, ", "))
@@ -167,8 +170,9 @@ func secretCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "rekey <store>",
 		Short: "Re-encrypt an age store to its current recipients",
-		Long:  "Run after secrets.recipients changes. A removed recipient keeps what it already read: rotate those secrets too.",
-		Args:  cobra.ExactArgs(1),
+		Long: "Run after secrets.recipients changes. A removed recipient keeps what it already read: rotate those secrets too.\n" +
+			"In a workspace, <store> is the backend of that name of the member whose checkout this is (--member names another), else the workspace file's.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := resolver(true)
 			if err != nil {
