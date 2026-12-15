@@ -182,6 +182,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 			return Plan{}, err
 		}
 	}
+	if ws != nil && len(members) == 1 && len(m.Components) == 0 {
+		m = overlay(m, ws.Members[members[0]]) // before the preset is picked: preset: none there brings no services
+	}
 	// Merge order, last wins: preset, then holt.yml and holt.local.yml.
 	preset, err := presetOf(id.Root, m)
 	if err != nil {
@@ -342,6 +345,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 			}
 			mm.Provides = merged
 		}
+		mm = overlay(mm, mem)
 		mp, err := presetOf(checkout, mm)
 		if err != nil {
 			return Plan{}, fmt.Errorf("member %s: %w", name, err)
@@ -530,6 +534,27 @@ func presetOf(root string, m manifest.Manifest) (catalog.Preset, error) {
 		preset.Processes = procs
 	}
 	return preset, nil
+}
+
+// overlay is a member's manifest with what its workspace file says over it,
+// for a repo that carries no holt.yml: the preset, processes by name, and
+// link_files added to the repo's own.
+func overlay(m manifest.Manifest, mem workspace.Member) manifest.Manifest {
+	if mem.Preset != "" {
+		m.Preset = mem.Preset
+	}
+	if len(mem.Processes) > 0 {
+		procs := map[string]manifest.Process{}
+		maps.Copy(procs, m.Processes)
+		maps.Copy(procs, mem.Processes)
+		m.Processes = procs
+	}
+	for _, l := range mem.LinkFiles {
+		if !slices.Contains(m.LinkFiles, l) {
+			m.LinkFiles = append(slices.Clip(m.LinkFiles), l)
+		}
+	}
+	return m
 }
 
 // presetNamed is a catalog preset ("" or "none": none) with env over its own.

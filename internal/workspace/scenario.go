@@ -51,6 +51,10 @@ type scenarioComponent struct {
 	// the outputs they serve, as a holt.yml's provides: does.
 	ComposeFiles []string                    `yaml:"compose_files"`
 	Provides     map[string]manifest.Provide `yaml:"provides"`
+	// As a workspace member's: what a holt.yml would say.
+	Preset    string                      `yaml:"preset"`
+	Processes map[string]manifest.Process `yaml:"processes"`
+	LinkFiles []string                    `yaml:"link_files"`
 }
 
 // Data is a scenario's data policy.
@@ -188,7 +192,7 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 			}
 			files = append(files, f)
 		}
-		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL,
+		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL, Preset: c.Preset, Processes: c.Processes, LinkFiles: c.LinkFiles,
 			ComposeFiles: files, Provides: c.Provides}
 	}
 	for _, k := range slices.Sorted(maps.Keys(sf.Wire)) {
