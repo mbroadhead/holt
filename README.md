@@ -382,10 +382,10 @@ pushed from to `config.yml`'s `clones` layout when it is not there, or takes
 [term]` lists a ghcr.io registry's images through `gh`.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
-`services` with their versions, `compose_files`, `compose_profiles`, `web_port`
-and `web_subdomains`; hooks, processes, `link_files`, `seed`, secrets, a preset,
-`provides`, `needs`, and a service's `isolation` and `driver` are dropped, and
-no `env` is packed, as `holt.local.yml`'s may hold a secret. A `build:` may read holt's variables, such as
+`services` with their versions, `compose_files`, `compose_profiles`, `web_port`,
+`web_subdomains`, `needs`, and the `provides` a compose service serves; hooks,
+processes and the outputs they serve, `link_files`, `seed`, secrets, a preset,
+and a service's `isolation` and `driver` are dropped, and no `env` is packed, as `holt.local.yml`'s may hold a secret. A `build:` may read holt's variables, such as
 `HOLT_CHECKOUT_WEB`, since a recipe never builds. Its compose files may hold
 services and option-less named volumes only, with a short list of service
 keys: a bind mount, `privileged`, `env_file`, networks, or a `${VARIABLE}`
@@ -933,8 +933,8 @@ bootstrap:
 What a config grants (container egress, links between containers, each
 secret's source and each container a secret goes to; no `network:` section
 counts as `egress * open`) is approved
-per workspace or project. Narrowing passes silently; widening makes `holt up`
-refuse, and `exec`, `start` and hooks too where the config has secrets, until a
+per workspace or project. Narrowing passes silently; widening makes `holt up`,
+`exec`, `start` and hooks refuse until a
 person runs `holt approve` in a terminal, or answers holt's prompt in one. A
 `before_down` hook is skipped with a warning instead, so services still stop. Agents and CI have no terminal. This guards
 against unreviewed widening, not a determined process: an agent runs as the

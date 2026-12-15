@@ -377,3 +377,20 @@ func TestDestroyHookWaitingForApprovalKeepsData(t *testing.T) {
 		t.Fatalf("data destroyed without the hook: %v", f.destroyed)
 	}
 }
+
+// exec, start and hooks reach approval through SecretVars: a config with no
+// secrets that widened its network is refused there too.
+func TestWideningWithNoSecretsRefusesSecretVars(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
+	Confirm = nil
+	t.Cleanup(func() { Confirm = nil })
+	nw := &driver.Network{Egress: map[string]driver.Egress{}, Links: [][2]string{}}
+	plan := Plan{Group: "shop", Network: nw}
+	if sv, err := plan.SecretVars(context.Background(), "exec sh", nil); err != nil || sv != nil {
+		t.Fatalf("no grants: %v %v", sv, err)
+	}
+	nw.Intercept = []driver.Intercept{{Host: "api.payments.example", To: "api", Port: 8080}}
+	if _, err := plan.SecretVars(context.Background(), "exec sh", nil); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("widened, no secrets: %v", err)
+	}
+}
