@@ -140,23 +140,26 @@ func ReadStack(name string) (Stack, error) {
 	return st, json.Unmarshal(data, &st)
 }
 
-// Install unpacks image's servers as a workspace of holt's own, named after
-// the image: a member per server, each in a git repo of its own so holt up
+// Install unpacks image's servers as a workspace of holt's own, named as,
+// else after the image: a member per server, each in a git repo of its own so holt up
 // takes it for a checkout, with the service that built bound to its image.
 // The workspace has a network policy: a container reaches the others of the
 // stack and the hosts its recipe names, nothing else. dir is a member's
 // folder, to run holt up in.
-func Install(image string, servers []Member) (name, dir string, err error) {
+func Install(image, as string, servers []Member) (name, dir string, err error) {
 	repo, err := Repo(image)
 	if err != nil {
 		return "", "", err
 	}
-	if name = gitwt.Slug(filepath.Base(repo)); name == "" {
-		return "", "", fmt.Errorf("%q has no name to call its instance by", image)
+	if name = as; name == "" {
+		name = gitwt.Slug(filepath.Base(repo))
+	}
+	if name == "" || name != gitwt.Slug(name) {
+		return "", "", fmt.Errorf("instance name %q: use lowercase letters, digits and dashes", name)
 	}
 	root := filepath.Join(Root(), name)
 	if st, err := ReadStack(name); err == nil && st.Repo != repo {
-		return "", "", fmt.Errorf("%s is already the instance of %s: holt destroy --instance %s first, then remove %s", name, st.Repo, name, root)
+		return "", "", fmt.Errorf("%s is already the instance of %s: give this one another with --name, or holt destroy --instance %s and remove %s", name, st.Repo, name, root)
 	}
 	type rendered struct {
 		files    map[string][]byte
