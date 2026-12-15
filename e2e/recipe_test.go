@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
@@ -120,6 +121,29 @@ func TestPushThenRunFromTheImageAlone(t *testing.T) {
 	os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM alpine\nRUN echo edited > /marker\nCMD [\"sleep\", \"3000\"]\n"), 0o644)
 	r.must(t.TempDir(), "edit", "recipe", "recipe", "--path", src)
 	marker(t, "holt-recipe-app-1", "edited")
+	// A worktree of that checkout gets an instance of its own, on its own
+	// ports, built from the worktree: the committed Dockerfile, not the edit.
+	// One at a time: a policy puts each instance on four Docker networks,
+	// and a developer's machine may be near Docker's limit of about thirty.
+	r.must(t.TempDir(), "down", "--instance", "recipe")
+	wt := worktree(t, src, "feat")
+	r.must(wt, "up")
+	marker(t, "holt-recipe-feat-app-1", "baked")
+	var insts []struct {
+		Name  string         `json:"name"`
+		Ports map[string]int `json:"ports"`
+	}
+	if err := json.Unmarshal([]byte(r.must(wt, "ls", "--json")), &insts); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]int{}
+	for _, i := range insts {
+		ports[i.Name] = i.Ports["app"]
+	}
+	if ports["recipe"] == 0 || ports["recipe-feat"] == 0 || ports["recipe"] == ports["recipe-feat"] {
+		t.Fatalf("the instances' app ports: %v", ports)
+	}
+	r.must(t.TempDir(), "destroy", "--yes", "--instance", "recipe-feat")
 	r.must(t.TempDir(), "run", image)
 	marker(t, "holt-recipe-app-1", "baked")
 
