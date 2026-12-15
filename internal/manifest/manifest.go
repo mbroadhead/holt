@@ -39,6 +39,9 @@ type Manifest struct {
 	// WebPort is the port key of a compose_files port, such as gateway,
 	// that serves this checkout's web: its route and web port go there.
 	WebPort string `yaml:"web_port"`
+	// WebSubdomains routes every <label>.<host> to the checkout's web too,
+	// for an app that picks a tenant or page from the first host label.
+	WebSubdomains bool `yaml:"web_subdomains"`
 
 	// Provides and Needs make the file one component of a scenario: what
 	// other components may reach of it, and the inputs it takes from them.
@@ -188,6 +191,7 @@ func Load(root string) (Manifest, error) {
 		if part.WebPort != "" {
 			m.WebPort = part.WebPort
 		}
+		m.WebSubdomains = m.WebSubdomains || part.WebSubdomains
 		for _, f := range part.ComposeFiles {
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(root, f)

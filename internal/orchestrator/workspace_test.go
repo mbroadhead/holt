@@ -297,6 +297,19 @@ func TestWorkspaceMemberWebPort(t *testing.T) {
 	if err != nil || again.Ports["web"] != inst.Ports["web"] {
 		t.Fatalf("port moved on a second up: %v %v", again.Ports, err)
 	}
+	if rs := router.InstanceRoutes(again); again.Subdomains["web"] || rs[0].Subdomains || rs[len(rs)-1].Subdomains {
+		t.Fatalf("subdomains routed without web_subdomains: %+v", rs)
+	}
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte("compose_files: [compose.yml]\nweb_port: app\nweb_subdomains: true\n"), 0o644)
+	sub, _, err := o.Up(ctx, web)
+	if err != nil || !sub.Subdomains["web"] {
+		t.Fatalf("web_subdomains: %v %v", sub.Subdomains, err)
+	}
+	for _, rt := range router.InstanceRoutes(sub) {
+		if rt.Subdomains != (rt.Host == sub.Hosts["web"]) {
+			t.Fatalf("only member web's route takes subdomains: %+v", rt)
+		}
+	}
 
 	os.WriteFile(filepath.Join(web, "holt.yml"), []byte("compose_files: [compose.yml]\nweb_port: nope\n"), 0o644)
 	if _, _, err := o.Up(ctx, web); err == nil || !strings.Contains(err.Error(), "member web: web_port nope") {

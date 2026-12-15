@@ -290,7 +290,8 @@ and holt sets `HOLT_CHECKOUT_<MEMBER>` (the name in upper case, `-` as `_`)
 to the checkout each member runs from in that instance, a worktree's for a
 worktree's instance, and `HOLT_WORKSPACE_DIR` to the workspace file's folder.
 `web_port:` on a member points its route and `PORT` at a compose port, as in
-its `holt.yml`, and wins over it.
+its `holt.yml`, and wins over it. `web_subdomains: true`, there or in its
+`holt.yml`, routes every `<label>.<member>.<name>.localhost` to it too.
 
 ```yaml
 # ~/src/team-config/holt/shop.yml
@@ -380,7 +381,7 @@ pushed from to `config.yml`'s `clones` layout when it is not there, or takes
 [term]` lists a ghcr.io registry's images through `gh`.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
-`services`, `compose_files`, `compose_profiles`, `web_port`, `provides` and
+`services`, `compose_files`, `compose_profiles`, `web_port`, `web_subdomains`, `provides` and
 `needs`; hooks, processes, `link_files`, `seed`, secrets, a preset and
 `driver: native` are dropped, and no `env` is packed, as `holt.local.yml`'s
 may hold a secret. A `build:` may read holt's variables, such as
@@ -572,6 +573,7 @@ mise builds Postgres from source; on macOS without pkg-config, pass ICU:
 compose_files: [docker/compose.dev.yml]
 compose_profiles: [debug]   # optional: as docker compose --profile
 web_port: gateway            # optional: the port key that serves this checkout's web
+web_subdomains: true         # optional: <label>.<host> goes to the web too
 ```
 
 Their services run in the instance's compose project beside the catalog's:
@@ -596,6 +598,10 @@ empty.
 a repo whose app runs in its own compose files; it cannot sit beside
 `processes`, which would get the same port. A service may be named `web` as
 long as it publishes nothing.
+`web_subdomains: true` routes every `<label>.<host>` to the checkout's web as
+well as `<host>`, for an app that picks a tenant or page from the first host
+label. One label only, and a host another instance has, such as a worktree's
+`<branch>.<project>.localhost`, stays that instance's.
 
 ## Secrets
 

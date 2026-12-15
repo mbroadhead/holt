@@ -85,14 +85,17 @@ type Instance struct {
 	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
-	Done      map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
-	Policy    map[string]string `json:"policy,omitempty"`  // network policy per member and service
-	Procs     []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt start started
-	Compose   map[string][]int  `json:"compose,omitempty"` // compose_files services -> container ports they publish
-	Shared    map[string]string `json:"shared,omitempty"`  // service -> the shared server it uses
-	Drivers   map[string]string `json:"drivers,omitempty"` // service -> native; absent: compose
-	Created   time.Time         `json:"created"`
-	Updated   time.Time         `json:"updated"`
+	// Subdomains names the port keys (a member's, or web) whose route takes
+	// every <label>.<host> too.
+	Subdomains map[string]bool   `json:"subdomains,omitempty"`
+	Done       map[string]bool   `json:"done,omitempty"`    // bootstrap steps marked once
+	Policy     map[string]string `json:"policy,omitempty"`  // network policy per member and service
+	Procs      []Proc            `json:"procs,omitempty"`   // host processes holt exec and holt start started
+	Compose    map[string][]int  `json:"compose,omitempty"` // compose_files services -> container ports they publish
+	Shared     map[string]string `json:"shared,omitempty"`  // service -> the shared server it uses
+	Drivers    map[string]string `json:"drivers,omitempty"` // service -> native; absent: compose
+	Created    time.Time         `json:"created"`
+	Updated    time.Time         `json:"updated"`
 }
 
 type Member struct {
