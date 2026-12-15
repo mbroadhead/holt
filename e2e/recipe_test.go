@@ -147,6 +147,24 @@ func TestPushThenRunFromTheImageAlone(t *testing.T) {
 	r.must(t.TempDir(), "run", image)
 	marker(t, "holt-recipe-app-1", "baked")
 
+	// --name: a second copy of the same image, on ports of its own. One at a
+	// time, for Docker's network limit, as above.
+	r.must(t.TempDir(), "down", "--instance", "recipe")
+	approve(t, r, "copy", "egress app open", "link * *")
+	if out := r.must(t.TempDir(), "run", "--name", "copy", image); !strings.Contains(out, "copy is up: app:") {
+		t.Fatalf("run --name printed %q", out)
+	}
+	marker(t, "holt-copy-app-1", "baked")
+	if err := json.Unmarshal([]byte(r.must(wt, "ls", "--json")), &insts); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range insts {
+		ports[i.Name] = i.Ports["app"]
+	}
+	if ports["copy"] == 0 || ports["copy"] == ports["recipe"] {
+		t.Fatalf("the copies' app ports: %v", ports)
+	}
+
 	// An image nobody pushed with holt has no recipe to run.
 	if _, err := r.run(t.TempDir(), "run", "docker.io/library/alpine"); err == nil || !strings.Contains(err.Error(), "carries no recipe") {
 		t.Fatalf("run of a plain image: %v", err)

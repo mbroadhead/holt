@@ -365,6 +365,11 @@ the newest of it and of a stack's servers, and the next `holt run` moves the
 instance; `holt run --pull always` does both, and `--pull never` stays off
 the network.
 
+An instance is named after the image, so a run of another tag updates it.
+`holt run --name api-next ghcr.io/acme/api:1.5` runs a second copy beside it,
+as `docker run --name` does: its own ports, data and pinned images, approved
+on its own.
+
 `holt edit <instance> <member>` runs one server from a checkout of its repo,
 built from the checkout's own `holt.yml`, in the same instance with the same
 data, while the others stay on their images. It clones the repo the image was

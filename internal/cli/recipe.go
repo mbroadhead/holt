@@ -248,7 +248,7 @@ func servers(ctx context.Context, image, pull string) ([]recipe.Member, error) {
 }
 
 // runImage brings up the instance of an image holt push made, from the image alone.
-func runImage(ctx context.Context, o orchestrator.Orchestrator, image, pull string) (*registry.Instance, error) {
+func runImage(ctx context.Context, o orchestrator.Orchestrator, image, pull, as string) (*registry.Instance, error) {
 	image, err := imageName(image)
 	if err != nil {
 		return nil, err
@@ -257,7 +257,7 @@ func runImage(ctx context.Context, o orchestrator.Orchestrator, image, pull stri
 	if err != nil {
 		return nil, err
 	}
-	name, dir, err := recipe.Install(image, members)
+	name, dir, err := recipe.Install(image, as, members)
 	if err != nil {
 		return nil, err
 	}

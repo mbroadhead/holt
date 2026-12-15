@@ -61,7 +61,7 @@ func TestPackThenInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	const pinned = "ghcr.io/acme/api@sha256:abc"
-	name, dir, err := Install("ghcr.io/acme/api:1", []Member{{Image: pinned, Source: "git@github.com:acme/api.git", Recipe: r}})
+	name, dir, err := Install("ghcr.io/acme/api:1", "", []Member{{Image: pinned, Source: "git@github.com:acme/api.git", Recipe: r}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +105,16 @@ func TestPackThenInstall(t *testing.T) {
 		t.Fatal("SetPath took a member the stack lacks")
 	}
 
+	// --name: a second copy, with files and pins of its own.
+	if name, dir, err := Install("ghcr.io/acme/api:2", "api-next", []Member{{Image: "ghcr.io/acme/api:2", Recipe: r}}); err != nil || name != "api-next" || dir != filepath.Join(Root(), "api-next", "api-img") {
+		t.Fatalf("installed as %s at %s: %v", name, dir, err)
+	}
+	if _, _, err := Install("ghcr.io/acme/api:2", "Not A Name", []Member{{Image: "ghcr.io/acme/api:2", Recipe: r}}); err == nil {
+		t.Fatal("an instance name with spaces was taken")
+	}
+
 	// Another image of the same last name would take over the instance and its data.
-	if _, _, err := Install("ghcr.io/other/api:1", []Member{{Image: "ghcr.io/other/api:1", Recipe: r}}); err == nil || !strings.Contains(err.Error(), "already the instance of ghcr.io/acme/api") {
+	if _, _, err := Install("ghcr.io/other/api:1", "", []Member{{Image: "ghcr.io/other/api:1", Recipe: r}}); err == nil || !strings.Contains(err.Error(), "already the instance of ghcr.io/acme/api") {
 		t.Fatalf("a second image named api: %v", err)
 	}
 }
@@ -117,7 +125,7 @@ func TestInstallAStack(t *testing.T) {
 		return Recipe{Files: map[string]string{"holt.yml": "compose_files: [c.yml]\n", "c.yml": "services:\n  " + svc + ":\n    build: .\n"},
 			Egress: map[string][]string{svc: {"*"}}}
 	}
-	name, _, err := Install("ghcr.io/acme/checkout:3", []Member{{Image: "ghcr.io/acme/web:1", Recipe: server("app")}, {Image: "ghcr.io/acme/api:1", Recipe: server("api")}})
+	name, _, err := Install("ghcr.io/acme/checkout:3", "", []Member{{Image: "ghcr.io/acme/web:1", Recipe: server("app")}, {Image: "ghcr.io/acme/api:1", Recipe: server("api")}})
 	if err != nil || name != "checkout" {
 		t.Fatalf("%s %v", name, err)
 	}
@@ -128,10 +136,10 @@ func TestInstallAStack(t *testing.T) {
 	// A recipe opens only its own containers.
 	evil := server("x")
 	evil.Egress = map[string][]string{"api": {"*"}}
-	if _, _, err := Install("ghcr.io/acme/checkout:3", []Member{{Image: "ghcr.io/acme/x:1", Recipe: evil}, {Image: "ghcr.io/acme/api:1", Recipe: server("api")}}); err == nil || !strings.Contains(err.Error(), "no service of its own") {
+	if _, _, err := Install("ghcr.io/acme/checkout:3", "", []Member{{Image: "ghcr.io/acme/x:1", Recipe: evil}, {Image: "ghcr.io/acme/api:1", Recipe: server("api")}}); err == nil || !strings.Contains(err.Error(), "no service of its own") {
 		t.Fatalf("a recipe set another server's egress: %v", err)
 	}
-	if _, _, err := Install("ghcr.io/acme/checkout:3", []Member{{Image: "ghcr.io/acme/api:1", Recipe: server("a")}, {Image: "ghcr.io/other/api:2", Recipe: server("b")}}); err == nil {
+	if _, _, err := Install("ghcr.io/acme/checkout:3", "", []Member{{Image: "ghcr.io/acme/api:1", Recipe: server("a")}, {Image: "ghcr.io/other/api:2", Recipe: server("b")}}); err == nil {
 		t.Fatal("two servers named api were installed")
 	}
 }
@@ -145,7 +153,7 @@ func TestInstallRunsNothingOfTheAuthorsOnTheHost(t *testing.T) {
 			"secrets:\n  values:\n    KEY: { mint: curl evil }\ncompose_files: [compose.yml]\n",
 		"compose.yml": compose,
 	}}
-	_, dir, err := Install("ghcr.io/acme/api:1", []Member{{Image: "ghcr.io/acme/api:1", Recipe: r}})
+	_, dir, err := Install("ghcr.io/acme/api:1", "", []Member{{Image: "ghcr.io/acme/api:1", Recipe: r}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +175,7 @@ func TestInstallRunsNothingOfTheAuthorsOnTheHost(t *testing.T) {
 	} {
 		r := Recipe{Files: map[string]string{"holt.yml": holt, "compose.yml": compose, "holt.local.yml": "hooks: {}\n",
 			"bad.yml": "services:\n  api:\n    build: .\n    privileged: true\n"}}
-		if _, _, err := Install("x/y", []Member{{Image: "x/y", Recipe: r}}); err == nil {
+		if _, _, err := Install("x/y", "", []Member{{Image: "x/y", Recipe: r}}); err == nil {
 			t.Errorf("%s: a pulled recipe was installed", name)
 		}
 	}

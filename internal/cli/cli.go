@@ -346,7 +346,7 @@ func Root() *cobra.Command {
 		},
 	})
 
-	var runPull string
+	var runPull, runName string
 	run := &cobra.Command{
 		Use:   "run <image>",
 		Short: "Run a server someone pushed, from its image, as docker run does",
@@ -356,10 +356,12 @@ func Root() *cobra.Command {
 			"is named with the others before anything starts. Nothing of a recipe runs on the host, and its\n" +
 			"containers reach each other and the hosts the recipe names, nothing else: the first run asks you\n" +
 			"to approve those, and a later one only what is new. The instance keeps the image's digest until a\n" +
-			"run moves it: --pull always, or holt pull first. holt down, logs and destroy take it by --instance.",
+			"run moves it: --pull always, or holt pull first. holt down, logs and destroy take it by --instance.\n" +
+			"--name runs a second copy beside the first, any tag of it: an instance of its own, with its own\n" +
+			"ports, data and pinned images, approved on its own.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			inst, err := runImage(cmd.Context(), o, args[0], runPull)
+			inst, err := runImage(cmd.Context(), o, args[0], runPull, runName)
 			if err != nil {
 				return err
 			}
@@ -374,6 +376,7 @@ func Root() *cobra.Command {
 		},
 	}
 	run.Flags().StringVar(&runPull, "pull", "missing", "as docker run --pull: missing, always or never")
+	run.Flags().StringVar(&runName, "name", "", "as docker run --name: the instance's name instead of the image's last one, for a second copy of it")
 	root.AddCommand(run)
 
 	var startEvery bool
