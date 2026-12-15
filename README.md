@@ -701,7 +701,10 @@ holt runs no such container, as in a checkout outside a workspace, is refused.
 A workspace instance resolves each secret name once, for every member, so
 the workspace file and its members may each define a name only alike: two
 different definitions of one name (a different source, or a literal in one
-member's `holt.local.yml`) make `holt up` refuse, naming both. Define a secret
+member's `holt.local.yml`) make `holt up` refuse, naming both. Each member's
+secrets read through its own backends, then the workspace file's, so two
+repos may each have a `team` backend of their own file: `from: team` in each
+is two definitions, refused if both name one secret. Define a secret
 every member shares once, in the workspace file, and give members' own
 secrets names of their own. A member may still supply a `uses:` credential
 nobody bound.

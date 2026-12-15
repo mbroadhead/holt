@@ -21,6 +21,12 @@ type Config struct {
 	Recipients []string                 `yaml:"recipients"` // who team age files are encrypted to
 	Backends   map[string]BackendConfig `yaml:"backends"`
 	Values     map[string]Value         `yaml:"values"` // by env var name
+	// Layers are the backends of each config a workspace's merged one came
+	// from: "" the workspace file's, else a member's, by its name. A value
+	// reads through its own layer's backends (Value.Layer), then the
+	// workspace's, so two members' backends of one name stay two. Nil for
+	// a config that was never layered: Backends alone.
+	Layers map[string]map[string]BackendConfig `yaml:"-"`
 }
 
 type BackendConfig struct {
@@ -56,6 +62,9 @@ type Value struct {
 	// Guard is a uses: credential's looks_like, checked as well as
 	// LooksLike: no layer's own pattern replaces it.
 	Guard string `yaml:"-"`
+	// Layer is the member whose config defined it, "" the workspace file's;
+	// see Config.Layers.
+	Layer string `yaml:"-"`
 }
 
 // Check refuses a value that does not match looks_like, or the guard.
@@ -146,6 +155,14 @@ func (c Config) Merge(o Config) Config {
 		out.Recipients = o.Recipients
 	}
 	for _, m := range []Config{c, o} {
+		for k, v := range m.Layers {
+			if out.Layers == nil {
+				out.Layers = map[string]map[string]BackendConfig{}
+			}
+			out.Layers[k] = v
+		}
+	}
+	for _, m := range []Config{c, o} {
 		for k, v := range m.Backends {
 			out.Backends[k] = v
 		}
@@ -158,7 +175,8 @@ func (c Config) Merge(o Config) Config {
 
 // Check validates names, references and rules, so mistakes fail before anything runs.
 func (c Config) Check() error {
-	for name, b := range c.Backends {
+	for _, nb := range c.allBackends() {
+		name, b := nb.name, nb.BackendConfig
 		if !nameRE.MatchString(name) {
 			return fmt.Errorf("secrets backend %q: use lowercase letters, digits and dashes", name)
 		}
@@ -173,8 +191,8 @@ func (c Config) Check() error {
 		}
 	}
 	all := slices.Clone(c.Recipients)
-	for _, b := range c.Backends {
-		all = append(all, b.Recipients...)
+	for _, nb := range c.allBackends() {
+		all = append(all, nb.Recipients...)
 	}
 	for _, r := range all {
 		if _, err := ParseRecipient(r); err != nil {
@@ -235,7 +253,7 @@ func (c Config) Check() error {
 // to any of them asks holt approve again. Empty for a builtin used as is.
 func (c Config) Describe(name, spec string) string {
 	bname, _, _ := strings.Cut(spec, ":")
-	b, ok := c.Backends[bname]
+	b, ok := c.lookup(name, bname)
 	if !ok {
 		return ""
 	}
@@ -266,7 +284,7 @@ func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
 	if ref == "" {
 		ref = name
 	}
-	if b, ok := c.Backends[bname]; ok {
+	if b, ok := c.lookup(name, bname); ok {
 		return b, ref, nil
 	}
 	if builtin[bname] {
@@ -275,9 +293,76 @@ func (c Config) backendOf(name, spec string) (BackendConfig, string, error) {
 	return BackendConfig{}, "", fmt.Errorf("no secrets backend %q (secrets.backends names them)", bname)
 }
 
+// lookup finds backend bname as secret name sees it: its own layer's, then
+// the workspace file's, then the merged config's.
+func (c Config) lookup(name, bname string) (BackendConfig, bool) {
+	if c.Layers != nil {
+		layers := []string{""}
+		if v, ok := c.Values[name]; ok && v.Layer != "" {
+			layers = []string{v.Layer, ""}
+		}
+		for _, l := range layers {
+			if b, ok := c.Layers[l][bname]; ok {
+				return b, true
+			}
+		}
+	}
+	b, ok := c.Backends[bname]
+	return b, ok
+}
+
+// namedBackend is one backend with its name.
+type namedBackend struct {
+	name string
+	BackendConfig
+}
+
+// allBackends is every backend, each layer's included: for checks that
+// look at them all.
+func (c Config) allBackends() []namedBackend {
+	var out []namedBackend
+	for n, b := range c.Backends {
+		out = append(out, namedBackend{n, b})
+	}
+	for _, bs := range c.Layers {
+		for n, b := range bs {
+			out = append(out, namedBackend{n, b})
+		}
+	}
+	return out
+}
+
 func short(s string) string {
 	if len(s) > 24 {
 		return s[:24] + "…"
 	}
 	return s
+}
+
+// InLayer is c as member's layer of a workspace's config: its values and
+// team files name the member, and its backends stay its own layer's, so a
+// merge where another member has a backend of the same name keeps both.
+func (c Config) InLayer(member string) Config {
+	out := c
+	out.Values = map[string]Value{}
+	for n, v := range c.Values {
+		v.Layer = member
+		out.Values[n] = v
+	}
+	out.Backends = map[string]BackendConfig{}
+	for n, b := range c.Backends {
+		if b.File != "" {
+			b.Member = member // two members' files of one relative path are not one grant
+		}
+		out.Backends[n] = b
+	}
+	out.Layers = map[string]map[string]BackendConfig{member: out.Backends}
+	return out
+}
+
+// Backend is the backend a spec of secret name resolves to: one of the
+// config's, a builtin's bare type, or zero for none.
+func (c Config) Backend(name, spec string) BackendConfig {
+	b, _, _ := c.backendOf(name, spec)
+	return b
 }
