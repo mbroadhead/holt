@@ -62,12 +62,12 @@ func pushCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			web := plan.WebPort
+			web, key := plan.WebPort, "web" // key: the route's, as plan.Subdomains names it
 			if ws := plan.Workspace; ws != nil {
 				if ws.Scoped || len(ws.Members) != 1 {
 					return fmt.Errorf("%s has %d members, and an image holds one server: push each from a workspace of its own, then list them with holt push <image> --stack", ws.Name, len(ws.Members))
 				}
-				web = plan.MemberWeb[plan.Member]
+				web, key = plan.MemberWeb[plan.Member], plan.Member
 			}
 			// shortcut: one set, as docker compose resolves every file's paths from the first one's folder.
 			if len(plan.ComposeSets) != 1 {
@@ -81,6 +81,9 @@ func pushCmd() *cobra.Command {
 			holt := map[string]any{"project": plan.Project, "services": services, "compose_profiles": plan.ComposeProfiles}
 			if web != "" {
 				holt["web_port"] = web
+			}
+			if plan.Subdomains[key] {
+				holt["web_subdomains"] = true
 			}
 			// No env: the plan's has holt.local.yml's, which may hold a secret.
 			rec, builder, err := recipe.Pack(holt, files)

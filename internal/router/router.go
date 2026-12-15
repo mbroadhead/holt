@@ -31,6 +31,9 @@ type Route struct {
 	ID       string // stable, so upsert and remove are idempotent
 	Host     string
 	Upstream string // 127.0.0.1:<port>
+	// Subdomains sends every <label>.<Host> there too, where no other
+	// route names that host.
+	Subdomains bool
 }
 
 type Router interface {
@@ -57,9 +60,10 @@ func Host(inst *registry.Instance) string {
 // WebRoute is an instance's web route.
 func WebRoute(inst *registry.Instance) Route {
 	return Route{
-		ID:       "holt-" + inst.Name + "-web",
-		Host:     Host(inst),
-		Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports["web"]),
+		ID:         "holt-" + inst.Name + "-web",
+		Host:       Host(inst),
+		Upstream:   fmt.Sprintf("127.0.0.1:%d", inst.Ports["web"]),
+		Subdomains: inst.Subdomains["web"],
 	}
 }
 
@@ -82,9 +86,10 @@ func InstanceRoutes(inst *registry.Instance) []Route {
 	var rs []Route
 	for key, host := range inst.Hosts {
 		rs = append(rs, Route{
-			ID:       "holt-" + inst.Name + "-" + key,
-			Host:     host,
-			Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports[key]),
+			ID:         "holt-" + inst.Name + "-" + key,
+			Host:       host,
+			Upstream:   fmt.Sprintf("127.0.0.1:%d", inst.Ports[key]),
+			Subdomains: inst.Subdomains[key],
 		})
 	}
 	return rs

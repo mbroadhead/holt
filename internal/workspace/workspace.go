@@ -70,6 +70,8 @@ type Member struct {
 	// WebPort is a compose port key that serves the member's web, as
 	// web_port in its holt.yml does; this one wins.
 	WebPort string `yaml:"web_port"`
+	// WebSubdomains is web_subdomains of its holt.yml; either turns it on.
+	WebSubdomains bool `yaml:"web_subdomains"`
 	// The component of the repo it runs; empty: the repo's only one, or the
 	// one named after it (Repo, else the member's own name).
 	Component string `yaml:"component"`

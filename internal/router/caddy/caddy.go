@@ -131,7 +131,21 @@ func (Router) Upsert(ctx context.Context, rt router.Route) error {
 	}
 	body, _ := json.Marshal(caddyRoute(rt))
 	// PUT on an index inserts there, keeping the catch-all last.
-	_, err := call(ctx, http.MethodPut, "/config/apps/http/servers/"+server+"/routes/0", body)
+	at := 0
+	if rt.Subdomains {
+		// After every route there is, so a host another route names stays its own:
+		// a worktree's <branch>.<project>.localhost under *.<project>.localhost.
+		out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/routes", nil)
+		if err != nil {
+			return err
+		}
+		var rs []json.RawMessage
+		if err := json.Unmarshal(out, &rs); err != nil {
+			return err
+		}
+		at = max(len(rs)-1, 0)
+	}
+	_, err := call(ctx, http.MethodPut, fmt.Sprintf("/config/apps/http/servers/%s/routes/%d", server, at), body)
 	return err
 }
 
@@ -207,16 +221,26 @@ func Hosts(ctx context.Context) ([][2]string, error) {
 var loopback = map[string]any{"ranges": []string{"127.0.0.1/32", "::1/128"}}
 
 func caddyRoute(rt router.Route) map[string]any {
+	hosts := []string{rt.Host}
+	if rt.Subdomains {
+		hosts = append(hosts, "*."+rt.Host) // one label: Caddy's * crosses no dot
+	}
 	return map[string]any{
 		"@id":      rt.ID,
-		"match":    []any{map[string]any{"host": []string{rt.Host}, "remote_ip": loopback}},
+		"match":    []any{map[string]any{"host": hosts, "remote_ip": loopback}},
 		"handle":   []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]any{"dial": rt.Upstream}}}},
 		"terminal": true,
 	}
 }
 
 func caddyRoutes(rs []router.Route) []any {
-	sort.Slice(rs, func(i, j int) bool { return rs[i].ID < rs[j].ID })
+	// Routes with subdomains last, as Upsert puts them.
+	sort.Slice(rs, func(i, j int) bool {
+		if rs[i].Subdomains != rs[j].Subdomains {
+			return rs[j].Subdomains
+		}
+		return rs[i].ID < rs[j].ID
+	})
 	out := []any{}
 	for _, r := range rs {
 		out = append(out, caddyRoute(r))

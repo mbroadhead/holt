@@ -55,8 +55,10 @@ type Plan struct {
 	Member    string
 	Members   map[string]registry.Member
 	Hosts     map[string]string
-	Network   *driver.Network   // nil: no policy
-	Policy    map[string]string // per member and service, for status
+	// Subdomains: the port keys (a member's, or web) set web_subdomains.
+	Subdomains map[string]bool
+	Network    *driver.Network   // nil: no policy
+	Policy     map[string]string // per member and service, for status
 
 	Secrets secrets.Config // the workspace's, then the checkout's holt.yml and holt.local.yml
 	Group   string         // the workspace, else the project: names the personal secret store
@@ -185,7 +187,10 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
 		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native,
-		Env: m.Env}
+		Env: m.Env, Subdomains: map[string]bool{}}
+	if m.WebSubdomains {
+		plan.Subdomains["web"] = true
+	}
 	if len(m.ComposeFiles) > 0 {
 		plan.ComposeSets = [][]string{m.ComposeFiles}
 	}
@@ -226,7 +231,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	setBy := map[string]string{}
 	var layers []map[string]manifest.ServiceOpts
 	plan.Secrets = ws.Secrets
-	plan.Members, plan.Hosts = map[string]registry.Member{}, map[string]string{}
+	plan.Members, plan.Hosts, plan.Subdomains = map[string]registry.Member{}, map[string]string{}, map[string]bool{}
 	plan.MemberHooks, plan.MemberLinks = map[string]map[string][]string{}, map[string][]string{}
 	plan.MemberWeb = map[string]string{}
 	plan.ComposeFiles, plan.ComposeSets, plan.ComposeProfiles = nil, nil, nil
@@ -328,6 +333,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		}
 		plan.Members[name] = rec
 		plan.Hosts[name] = ws.Host(name, variant)
+		if mem.WebSubdomains || mm.WebSubdomains {
+			plan.Subdomains[name] = true
+		}
 		plan.ComposeEnv[CheckoutVar(name)] = checkout
 	}
 	if len(ws.ComposeFiles) > 0 {
@@ -735,6 +743,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		root := plan.ID.Root
 		cur.Workspace, cur.Label, cur.Member, cur.Members, cur.Hosts, cur.Env = "", "", plan.Member, plan.Members, plan.Hosts, plan.Env
+		cur.Subdomains = plan.Subdomains
 		cur.Main, cur.Branch, cur.Preset = plan.ID.Main, plan.ID.Branch, plan.Preset.Name
 		if plan.Workspace != nil {
 			// Root anchors the instance to one member checkout, the first to
