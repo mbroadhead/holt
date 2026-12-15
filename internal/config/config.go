@@ -39,7 +39,10 @@ type Config struct {
 	// Clones is where holt clone puts a repo: ~/... or absolute, with
 	// {host}, {owner} and {repo} from the URL. No default.
 	Clones string `yaml:"clones"`
-	GC     struct {
+	// Registry is put before an image named without a /, as in holt run api:
+	// ghcr.io/acme makes that ghcr.io/acme/api. Without it docker decides.
+	Registry string `yaml:"registry"`
+	GC       struct {
 		Idle string `yaml:"idle"` // stop instances idle longer than this; default 12h
 	} `yaml:"gc"`
 }

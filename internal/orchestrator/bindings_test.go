@@ -251,3 +251,21 @@ func TestHoltYmlEnv(t *testing.T) {
 		t.Fatalf("holt env %v", e2)
 	}
 }
+
+// holt edit and holt run point a member at another repo in the workspace
+// file: a binding recorded for the old repo no longer holds the member.
+func TestBoundCheckoutFollowsAMemberToAnotherRepo(t *testing.T) {
+	old, now, wt := t.TempDir(), t.TempDir(), t.TempDir()
+	repo(t, old, map[string]string{"a": "a"})
+	repo(t, now, map[string]string{"a": "a"})
+	cur := &registry.Instance{Members: map[string]registry.Member{"api": {Checkout: old}}}
+	if got, _, conflict := boundCheckout(cur, "api", now, now, true); got != now || conflict {
+		t.Fatalf("bound to %s (conflict %v), want the member's new repo %s", got, conflict, now)
+	}
+	// Another checkout of the same repo is still a binding that stays.
+	git(t, now, "worktree", "add", "-q", "-b", "feat", filepath.Join(wt, "feat"))
+	cur.Members["api"] = registry.Member{Checkout: filepath.Join(wt, "feat")}
+	if got, _, _ := boundCheckout(cur, "api", now, now, false); got != filepath.Join(wt, "feat") {
+		t.Fatalf("bound to %s, want the recorded worktree of the same repo", got)
+	}
+}

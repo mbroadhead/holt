@@ -1,6 +1,6 @@
 // Package recipe carries a server's holt.yml and compose files inside its
 // image, as a label: holt push packs what holt up runs for a checkout, and holt run
-// unpacks a pulled image's into a folder holt up can run.
+// unpacks a pulled image's, or a stack of them, as a workspace holt up can run.
 package recipe
 
 import (
@@ -19,15 +19,22 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/mbroadhead/holt/internal/gitwt"
 	"github.com/mbroadhead/holt/internal/registry"
 )
 
 // Label is the image label that holds an encoded Recipe.
 const Label = "dev.holt.recipe"
 
-// Recipe is a server as its author's repo describes it.
+// Recipe is a server as its author's machine runs it, or a stack: a list of
+// servers' images.
 type Recipe struct {
-	Files map[string]string `json:"files"` // holt.yml and its compose_files, by path from the repo root
+	Files map[string]string `json:"files,omitempty"` // holt.yml and its compose_files, by path
+	// Egress is, per compose service, the hosts it may reach; "*" is any, and
+	// a service left out reaches none.
+	Egress map[string][]string `json:"egress,omitempty"`
+	Source string              `json:"source,omitempty"` // the repo it was built from, for holt edit
+	Stack  []string            `json:"stack,omitempty"`  // a stack's servers; it has no files of its own
 }
 
 // Encode is the recipe as a label value: base64, so compose interpolates
@@ -80,7 +87,7 @@ func Pack(holt map[string]any, files []string) (r Recipe, builder string, err er
 		return r, "", err
 	}
 	r.Files["holt.yml"] = string(data)
-	_, builders, err := r.render("-")
+	_, builders, _, err := r.render("-", "none")
 	if err != nil {
 		return r, "", err
 	}
@@ -90,9 +97,9 @@ func Pack(holt map[string]any, files []string) (r Recipe, builder string, err er
 	return r, builders[0], nil
 }
 
-// Dir is the folder an image's recipe is unpacked to, the same for every
-// tag: <state>/recipes/<registry>/<path>.
-func Dir(image string) (string, error) {
+// Repo is an image's name without its tag or digest, checked to be a path
+// inside a folder.
+func Repo(image string) (string, error) {
 	name, _, _ := strings.Cut(image, "@")
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		name = name[:i]
@@ -100,31 +107,165 @@ func Dir(image string) (string, error) {
 	if !filepath.IsLocal(name) {
 		return "", fmt.Errorf("%q is not an image name such as ghcr.io/acme/api:1.4", image)
 	}
-	return filepath.Join(registry.StateDir(), "recipes", name), nil
+	return name, nil
 }
 
-// Unpack writes the recipe to dir, a git repo of its own so holt up takes
-// it for a checkout, with the service that built bound to image.
-func (r Recipe) Unpack(dir, image string) error {
-	out, _, err := r.render(image)
+// Root is where holt run keeps what it unpacked: <name>.yml, a workspace
+// file holt writes, and <name>/, its members' folders.
+func Root() string { return filepath.Join(registry.StateDir(), "run") }
+
+// Member is one server of a stack on this machine.
+type Member struct {
+	Image  string `json:"image"`            // as holt run pinned it
+	Source string `json:"source,omitempty"` // its repo
+	Recipe Recipe `json:"-"`
+}
+
+// Stack is what holt run recorded of an image it unpacked.
+type Stack struct {
+	Repo    string            `json:"repo"` // the image's name: another image of the same last name is refused
+	Members map[string]Member `json:"members"`
+}
+
+// ReadStack reads a stack holt run unpacked, by its name.
+func ReadStack(name string) (Stack, error) {
+	var st Stack
+	if !filepath.IsLocal(name) {
+		return st, fmt.Errorf("no stack %q", name)
+	}
+	data, err := os.ReadFile(filepath.Join(Root(), name, "stack.json"))
+	if err != nil {
+		return st, fmt.Errorf("no stack %q: holt run <image> makes one: %w", name, err)
+	}
+	return st, json.Unmarshal(data, &st)
+}
+
+// Install unpacks image's servers as a workspace of holt's own, named after
+// the image: a member per server, each in a git repo of its own so holt up
+// takes it for a checkout, with the service that built bound to its image.
+// The workspace has a network policy: a container reaches the others of the
+// stack and the hosts its recipe names, nothing else. dir is a member's
+// folder, to run holt up in.
+func Install(image string, servers []Member) (name, dir string, err error) {
+	repo, err := Repo(image)
+	if err != nil {
+		return "", "", err
+	}
+	if name = gitwt.Slug(filepath.Base(repo)); name == "" {
+		return "", "", fmt.Errorf("%q has no name to call its instance by", image)
+	}
+	root := filepath.Join(Root(), name)
+	if st, err := ReadStack(name); err == nil && st.Repo != repo {
+		return "", "", fmt.Errorf("%s is already the instance of %s: holt destroy --instance %s first, then remove %s", name, st.Repo, name, root)
+	}
+	type rendered struct {
+		files    map[string][]byte
+		services []string
+	}
+	out := map[string]rendered{}
+	st := Stack{Repo: repo, Members: map[string]Member{}}
+	taken := map[string]bool{}
+	for _, sv := range servers {
+		files, _, services, err := sv.Recipe.render(sv.Image, name)
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", sv.Image, err)
+		}
+		for _, s := range services {
+			taken[s] = true
+		}
+		r, err := Repo(sv.Image)
+		if err != nil {
+			return "", "", err
+		}
+		member := gitwt.Slug(filepath.Base(r))
+		if _, dup := out[member]; dup || member == "" {
+			return "", "", fmt.Errorf("%s: two servers of the stack are named %q", sv.Image, member)
+		}
+		out[member], st.Members[member] = rendered{files, services}, sv
+	}
+	members, egress := map[string]any{}, map[string]any{}
+	for _, member := range slices.Sorted(maps.Keys(out)) {
+		r, sv := out[member], st.Members[member]
+		// holt refuses a member named as a service, its own most likely: api's api.
+		id := member
+		if taken[id] || strings.HasPrefix(id, "gw-") || strings.HasPrefix(id, "proxy-") || strings.HasPrefix(id, "holt-") {
+			id += "-img"
+		}
+		if id != member {
+			if _, dup := st.Members[id]; dup || taken[id] {
+				return "", "", fmt.Errorf("%s: no name is free for it beside the stack's services", sv.Image)
+			}
+			st.Members[id] = sv
+			delete(st.Members, member)
+		}
+		mdir := filepath.Join(root, id)
+		for file, data := range r.files {
+			path := filepath.Join(mdir, file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return "", "", err
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return "", "", err
+			}
+		}
+		if _, err := os.Stat(filepath.Join(mdir, ".git")); errors.Is(err, fs.ErrNotExist) {
+			if out, err := exec.Command("git", "-C", mdir, "init", "--quiet").CombinedOutput(); err != nil {
+				return "", "", fmt.Errorf("git init %s: %w: %s", mdir, err, strings.TrimSpace(string(out)))
+			}
+		}
+		members[id] = map[string]string{"path": mdir}
+		if dir == "" {
+			dir = mdir
+		}
+		for svc, hosts := range sv.Recipe.Egress {
+			switch {
+			case !slices.Contains(r.services, svc):
+				return "", "", fmt.Errorf("%s: its recipe sets the egress of %s, which is no service of its own", sv.Image, svc)
+			case slices.Contains(hosts, "*"):
+				egress[svc] = "open"
+			case len(hosts) > 0:
+				egress[svc] = map[string]any{"allow": hosts}
+			}
+		}
+	}
+	if dir == "" {
+		return "", "", fmt.Errorf("%s has no servers", image)
+	}
+	ws, err := yaml.Marshal(map[string]any{"name": name, "members": members,
+		"network": map[string]any{"default": map[string]string{"egress": "deny"}, "egress": egress}})
+	if err != nil {
+		return "", "", err
+	}
+	rec, _ := json.MarshalIndent(st, "", "  ")
+	for file, data := range map[string][]byte{filepath.Join(root, "stack.json"): rec, root + ".yml": append([]byte("# Written by holt run; holt run "+image+" writes it again.\n"), ws...)} {
+		if err := os.WriteFile(file, data, 0o644); err != nil {
+			return "", "", err
+		}
+	}
+	return name, dir, nil
+}
+
+// SetPath has a member of a stack run from a checkout of its repo, for holt
+// edit: the workspace file names that path until holt run writes it again.
+func SetPath(name, member, path string) error {
+	file := filepath.Join(Root(), name+".yml")
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	for name, data := range out {
-		file := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(file, data, 0o644); err != nil {
-			return err
-		}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, fs.ErrNotExist) {
-		if out, err := exec.Command("git", "-C", dir, "init", "--quiet").CombinedOutput(); err != nil {
-			return fmt.Errorf("git init %s: %w: %s", dir, err, strings.TrimSpace(string(out)))
-		}
+	members, _ := doc["members"].(map[string]any)
+	if _, ok := members[member]; !ok {
+		return fmt.Errorf("%s has no member %q", name, member)
 	}
-	return nil
+	members[member] = map[string]string{"path": path}
+	if data, err = yaml.Marshal(doc); err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o644)
 }
 
 // holtKeys are the holt.yml keys a recipe keeps: none runs a command on the
@@ -171,18 +312,19 @@ func composeFiles(holtYML []byte) ([]string, error) {
 }
 
 // render is the recipe's files as holt run writes them: holt.yml cut down
-// to holtKeys with the preset and workspaces off, and each compose file
-// checked, its services that build bound to image. builders names them.
-func (r Recipe) render(image string) (out map[string][]byte, builders []string, err error) {
+// to holtKeys with the preset off and workspace as its workspace, and each
+// compose file checked, its services that build bound to image. builders
+// names those, services every service.
+func (r Recipe) render(image, workspace string) (out map[string][]byte, builders, services []string, err error) {
 	files, err := composeFiles([]byte(r.Files["holt.yml"]))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var hf map[string]any
 	if err := yaml.Unmarshal([]byte(r.Files["holt.yml"]), &hf); err != nil {
-		return nil, nil, fmt.Errorf("holt.yml: %w", err)
+		return nil, nil, nil, fmt.Errorf("holt.yml: %w", err)
 	}
-	safe := map[string]any{"preset": "none", "workspace": "none"}
+	safe := map[string]any{"preset": "none", "workspace": workspace}
 	for _, k := range holtKeys {
 		if v, ok := hf[k]; ok {
 			safe[k] = v
@@ -197,27 +339,29 @@ func (r Recipe) render(image string) (out map[string][]byte, builders []string, 
 	}
 	out = map[string][]byte{}
 	if out["holt.yml"], err = yaml.Marshal(safe); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, f := range files {
 		src, ok := r.Files[f]
 		if !ok {
-			return nil, nil, fmt.Errorf("the recipe lacks its compose file %s", f)
+			return nil, nil, nil, fmt.Errorf("the recipe lacks its compose file %s", f)
 		}
 		var doc map[string]any
 		if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", f, err)
+			return nil, nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
 		b, err := bind(doc, image)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", f, err)
+			return nil, nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
 		builders = append(builders, b...)
+		svcs, _ := doc["services"].(map[string]any)
+		services = append(services, slices.Sorted(maps.Keys(svcs))...)
 		if out[f], err = yaml.Marshal(doc); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return out, builders, nil
+	return out, builders, services, nil
 }
 
 // bind checks one compose file against what a recipe may ask of the

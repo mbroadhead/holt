@@ -405,6 +405,13 @@ func boundCheckout(cur *registry.Instance, name, main, def string, entry bool) (
 	if _, err := os.Stat(rec.Checkout); err != nil {
 		return def, false, false
 	}
+	// The workspace file now names another repo for the member, as holt edit
+	// and holt run write it: a binding to the old repo is no binding of this one.
+	if was, err := gitwt.Identify(rec.Checkout); err == nil {
+		if now, err := gitwt.Identify(main); err == nil && was.CommonDir != now.CommonDir {
+			return def, false, false
+		}
+	}
 	keep := rec.Pinned || rec.Checkout != main
 	if entry {
 		return def, false, keep

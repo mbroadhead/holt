@@ -316,39 +316,83 @@ relative paths resolve from each set's own first file; a service belongs to one
 set. A compose file that reads `HOLT_CHECKOUT_` of no member is refused.
 Scenario files keep compose files in their components' `holt.yml`.
 
-### Sharing a server: push and run
+### Sharing servers: push and run
 
 `holt push <image>` packs what `holt up` runs in a checkout: the services
 and compose files of its `holt.yml`, or of its workspace file when the repo
-holds none. It builds the one compose service that has `build:`, puts them
-in the image as a label, and pushes it with your `docker login`. `holt run
-<image>` pulls it and brings an instance up from the image alone, in any
-folder: no clone, no build. `run` is for images, as `docker run` is; `holt
-start` runs a checkout's own processes.
+holds none, and what its containers may reach. It builds the one compose
+service that has `build:`, puts them in the image as a label, and pushes it
+with your `docker login`. `holt run <image>` pulls it and brings an instance
+up from the image alone, in any folder: no clone, no build. `run` is for
+images, as `docker run` is; `holt start` runs a checkout's own processes.
 
 ```sh
 holt push ghcr.io/acme/api:1.4    # in the api checkout, or in CI on merge
 holt run ghcr.io/acme/api:1.4     # anywhere, by anyone who can pull it
-holt down --instance api          # it is an instance like any other
+holt down --instance api          # an instance like any other, named after the image
 ```
 
 Who can pull the image can run the server; the registry's permissions are
-the access control, and holt stores no token. As `docker run` does, `holt
-run` pulls only an image this machine lacks; `--pull always` fetches a tag
-that moved, and `--pull never` stays off the network. A run of another tag
-updates the same instance.
+the access control, and holt stores no token. `registry: ghcr.io/acme` in
+`config.yml` goes before a name without a `/`, so `holt run api` is enough.
+`holt push --platform linux/amd64,linux/arm64` builds for both, so an image
+CI pushed is not emulated on a laptop.
+
+A **stack** is an image that only lists servers. `holt run` starts each in
+one instance, where a container reaches the others by service name, as in
+any compose project:
+
+```sh
+holt push ghcr.io/acme/checkout:12 --stack ghcr.io/acme/web:3.2,ghcr.io/acme/api:1.4
+holt run ghcr.io/acme/checkout:12
+```
+
+Two servers of a stack may not name a compose service the same. A server you
+cannot pull is named with every other one before anything starts, so you ask
+for all the access you lack at once.
+
+`holt run` writes a workspace of its own for the image, which `holt ws ls`
+lists, with a network policy: a container reaches the stack's other
+containers and the hosts its recipe names, nothing else. Those hosts are what
+the container could reach where it was pushed: its workspace's `network:`
+egress, or any host when there is no policy. The first run asks you to
+approve them in a terminal, and a later one only what is new; without a
+terminal it is refused, as `holt approve` is.
+
+As `docker run` does, `holt run` pulls only an image this machine lacks, and
+the instance is pinned to the digest it had then. `holt pull <image>` fetches
+the newest of it and of a stack's servers, and the next `holt run` moves the
+instance; `holt run --pull always` does both, and `--pull never` stays off
+the network.
+
+`holt edit <instance> <member>` runs one server from a checkout of its repo,
+built from the checkout's own `holt.yml`, in the same instance with the same
+data, while the others stay on their images. It clones the repo the image was
+pushed from to `config.yml`'s `clones` layout when it is not there, or takes
+`--path`. `holt run <image>` returns every member to its image. `holt search
+[term]` lists a ghcr.io registry's images through `gh`.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
-`services`, `compose_files`, `compose_profiles`, `web_port`,
-`provides` and `needs`; hooks, processes, `link_files`, `seed`, secrets, a
-preset and `driver: native` are dropped, and no `env` is packed, as
-`holt.local.yml`'s may hold a secret. A `build:` may read holt's variables,
-such as `HOLT_CHECKOUT_WEB`, since a recipe never builds. Its compose files
-may hold services and option-less named volumes only, with a short list of
-service keys: a bind mount, `privileged`, `env_file`, networks, or a
-`${VARIABLE}` outside `build:` (which would read the env of whoever runs it)
-is refused, at push and again at run. Keep a dev-only mount of the checkout
-in a compose file that neither `holt.yml` nor the workspace file lists.
+`services`, `compose_files`, `compose_profiles`, `web_port`, `provides` and
+`needs`; hooks, processes, `link_files`, `seed`, secrets, a preset and
+`driver: native` are dropped, and no `env` is packed, as `holt.local.yml`'s
+may hold a secret. A `build:` may read holt's variables, such as
+`HOLT_CHECKOUT_WEB`, since a recipe never builds. Its compose files may hold
+services and option-less named volumes only, with a short list of service
+keys: a bind mount, `privileged`, `env_file`, networks, or a `${VARIABLE}`
+outside `build:` (which would read the env of whoever runs it) is refused,
+at push and again at run. Keep a dev-only mount of the checkout in a compose
+file that neither `holt.yml` nor the workspace file lists.
+
+In CI, on GitHub:
+
+```yaml
+permissions: { contents: read, packages: write }
+steps:
+  - uses: actions/checkout@v4
+  - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+  - run: holt push ghcr.io/${{ github.repository }}:${{ github.sha }}
+```
 
 ### Network policy
 
