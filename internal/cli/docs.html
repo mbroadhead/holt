@@ -93,6 +93,7 @@ kbd { font: .8em var(--mono); border: 1px solid var(--rule); border-bottom-width
   <ul>
     <li><a href="#overview">Overview</a></li>
     <li><a href="#quickstart">Quick start</a></li>
+    <li><a href="#walkthrough">Walkthrough</a></li>
     <li><a href="#concepts">How holt thinks</a></li>
     <li><a href="#daily">Day to day</a></li>
   </ul>
@@ -167,6 +168,78 @@ _.file = ".holt/env"</code></pre>
 <pre><code>holt wt new feat/x    <span class="c"># worktree beside the main checkout, linked files, holt up</span>
 cd ../myapp-feat-x
 holt open             <span class="c"># http://feat-x.myapp.localhost</span></code></pre>
+</section>
+
+<section id="walkthrough">
+  <h2 class="sec">Walkthrough</h2>
+  <p>A first session with one repo, from no config to two branches running side by side with their own data. The repo here is a FastAPI app in <code>~/src/notes</code>; the output is what holt prints, with your own ports.</p>
+  <h3>1. Describe the repo</h3>
+<pre><code>cd ~/src/notes
+holt init</code></pre>
+  <p>holt detects the preset and writes a starter <code>holt.yml</code>, with the rest of its keys as comments. Commit it, so every checkout and teammate gets the same services.</p>
+<pre><code>preset: fastapi   <span class="c"># detected; none turns detection off</span>
+services:         <span class="c"># the preset's, at their default versions</span>
+  postgres: { version: "16" }</code></pre>
+  <h3>2. Bring it up</h3>
+<pre><code>$ holt up
+notes is up: postgres:20003 web:20002
+http://notes.localhost</code></pre>
+  <p>The instance <code>notes</code> now has a Postgres container and volume of its own, two ports that stay its own, and a route. <code>web</code> is the port reserved for the app, which is not running yet.</p>
+  <h3>3. Look at what you got</h3>
+<pre><code>$ holt status
+notes  up  ~/src/notes
+web port 20002
+http://notes.localhost
+SERVICE   VERSION  PORT   STATE    HEALTH
+postgres  16       20003  running  healthy
+
+$ holt env
+export HOLT_INSTANCE=notes
+export PORT=20002
+export DATABASE_URL=postgres://postgres:postgres@127.0.0.1:20003/notes_development
+export PGHOST=127.0.0.1
+export PGPORT=20003
+...</code></pre>
+  <p>The same values are in <code>.holt/env</code>. Point mise at that file (see <a href="#quickstart">Quick start</a>) and every shell in the checkout has them.</p>
+  <h3>4. Run the app against it</h3>
+<pre><code>holt start                     <span class="c"># the preset's web process, on $PORT, in the foreground</span>
+holt open                      <span class="c"># in another terminal: the browser at http://notes.localhost</span>
+holt exec -- alembic upgrade head   <span class="c"># any command, with the instance's env</span>
+holt sh postgres               <span class="c"># psql on the app's database</span></code></pre>
+  <h3>5. Save the data as a snapshot</h3>
+  <p>Once the main checkout's database is migrated and seeded, save it, so new instances start from a copy and skip that work.</p>
+<pre><code>$ holt snapshot
+snapshot notes saved from notes: postgres</code></pre>
+  <h3>6. Start a branch beside it</h3>
+<pre><code>$ holt wt new feat/x
+holt: restored postgres from snapshot notes
+notes-feat-x is up in ~/src/notes-feat-x: postgres:20009 web:20008
+http://feat-x.notes.localhost
+
+$ holt wt ls
+BRANCH  INSTANCE      STATE  URL                            PATH
+main    notes         up     http://notes.localhost         ~/src/notes
+feat/x  notes-feat-x  up     http://feat-x.notes.localhost  ~/src/notes-feat-x</code></pre>
+  <p>The worktree has its own Postgres, filled from the snapshot, on its own ports. <code>holt start</code> in each checkout runs both branches at once, and a table dropped in one is still there in the other. Without a snapshot the new instance starts empty, and its <code>after_create</code> hooks prepare it.</p>
+  <h3>7. Stop and come back</h3>
+<pre><code>$ holt down                  <span class="c"># in ~/src/notes-feat-x: containers go, data and ports stay</span>
+notes-feat-x is down
+$ holt up
+notes-feat-x is up: postgres:20009 web:20008</code></pre>
+  <p><code>holt ls</code> shows every instance on the machine, from any folder.</p>
+  <h3>8. Clean up</h3>
+<pre><code>cd ~/src/notes
+holt wt rm feat/x            <span class="c"># asks, then destroys the instance and its data and removes the worktree; the branch stays</span>
+holt destroy                 <span class="c"># asks, then deletes the main instance's data and releases its ports</span>
+holt snapshot rm notes</code></pre>
+  <p>Both take <code>--yes</code> to skip the question.</p>
+  <h3>Where next</h3>
+  <ul>
+    <li>Several repos as one environment: <a href="#workspaces">Workspaces</a>.</li>
+    <li>Compose files the repo already has: <a href="#compose">Existing compose files</a>.</li>
+    <li>Keys and tokens without plain-text files: <a href="#secrets">Secrets</a>.</li>
+    <li>Containers that reach only what you allow: <a href="#policy">Network policy</a>.</li>
+  </ul>
 </section>
 
 <section id="concepts">
@@ -267,7 +340,7 @@ secrets: { ... }          <span class="c"># see Secrets</span></code></pre>
 
 <section id="env">
   <h2 class="sec">Environment</h2>
-  <p><code>holt up</code> writes <code>.holt/env</code>; <code>holt env</code>, <code>exec</code>, <code>run</code> and hooks use the same values.</p>
+  <p><code>holt up</code> writes <code>.holt/env</code>; <code>holt env</code>, <code>exec</code>, <code>start</code> and hooks use the same values.</p>
   <table>
     <tr><th>Variable</th><th>Value</th></tr>
     <tr><td><code>HOLT_INSTANCE</code></td><td>The instance, such as <code>myapp-feat-x</code>.</td></tr>
@@ -354,7 +427,7 @@ bootstrap:                     <span class="c"># after services are up, before a
     in: api
     run: ./bin/load-fixtures
     once: true                 <span class="c"># or done_when: &lt;shell test&gt;</span></code></pre>
-  <p>Templates see <code>.Services.&lt;name&gt;</code> and <code>.Members.&lt;name&gt;</code>, each with <code>.Port</code>, <code>.URL</code>, <code>.Host</code> and <code>.Internal</code> (the address from inside a container). Other members run from a worktree on the same branch when one exists, else from their main checkout. <code>holt env|exec|run --member api</code> acts on another member; <code>holt ws ls</code> lists workspaces, instances and URLs.</p>
+  <p>Templates see <code>.Services.&lt;name&gt;</code> and <code>.Members.&lt;name&gt;</code>, each with <code>.Port</code>, <code>.URL</code>, <code>.Host</code> and <code>.Internal</code> (the address from inside a container). Other members run from a worktree on the same branch when one exists, else from their main checkout. <code>holt env|exec|start --member api</code> acts on another member; <code>holt ws ls</code> lists workspaces, instances and URLs.</p>
   <p>Workspace files can come from a team repo by URL: <code>workspace_dirs: [ { git: git@github.com:acme/holt-workspaces.git, ref: main } ]</code> in <code>config.yml</code>. <code>holt ws pull</code> fetches it into holt's state dir with your git credentials; <code>holt up</code> never reaches the network, skips a source never fetched, and refuses edits in the clone. A local file of the same name wins. Members there name a <code>repos.yml</code> entry (<code>repo: web</code>) or an absolute or <code>~</code> path, and <code>repos: { web: { path: ~/work/web } }</code> in <code>config.yml</code> moves a checkout on your machine. Each bootstrap command and dataset (with the member it runs in, and the secret a dataset is decrypted with) and each compose file folder is a grant, so a pull that changes one asks <code>holt approve</code> again, with the <code>git diff</code> since the last approval. holt never writes into its clone: <code>holt secret set</code>, <code>secret rekey</code>, <code>dataset keygen</code> and <code>dataset rotate</code> refuse a team store there. Make the change in your own checkout of the repo, named under <code>workspace_dirs</code> as a local folder, then push and <code>holt ws pull</code>. A <code>keep:</code> copy in such a store is skipped, with a warning.</p>
 </section>
 
@@ -459,7 +532,7 @@ uses: { billing: sandbox }</code></pre>
 
 <section id="approval">
   <h2 class="sec">Approval and the audit log</h2>
-  <p>What a config grants (container egress, links between containers, intercepted hosts, each secret's source, and compose volumes in snapshots) is approved per project or workspace. Narrowing passes silently. Widening makes <code>holt up</code>, <code>exec</code>, <code>run</code> and hooks refuse until a person runs <code>holt approve</code> in a terminal, or answers holt's prompt in one. Agents and CI have no terminal, so they cannot approve their own widening.</p>
+  <p>What a config grants (container egress, links between containers, intercepted hosts, each secret's source, and compose volumes in snapshots) is approved per project or workspace. Narrowing passes silently. Widening makes <code>holt up</code>, <code>exec</code>, <code>start</code> and hooks refuse until a person runs <code>holt approve</code> in a terminal, or answers holt's prompt in one. Agents and CI have no terminal, so they cannot approve their own widening.</p>
   <div class="note"><p>This guards against unreviewed widening, not a determined process: anything running as you can fake a terminal or edit the approval file.</p></div>
   <p>Every secret holt resolves is logged to <code>audit.jsonl</code> in the state dir: time, instance, secret, source, what asked and the pid, never the value.</p>
 </section>
@@ -472,7 +545,7 @@ holt du [--all]              <span class="c"># disk: volumes, containers, built 
 holt gc [--yes]              <span class="c"># stop instances idle longer than gc.idle (default 12h); data stays</span>
 holt gc --destroy-after 14d --yes   <span class="c"># also destroy worktree instances down that long</span>
 holt prune [--yes]           <span class="c"># instances whose checkout is gone, orphaned containers and state</span></code></pre>
-  <p>An instance is idle when no <code>up</code>, <code>down</code>, <code>exec</code> or <code>run</code> has touched it and no process those started is still running. <code>gc</code> never destroys a main checkout's instance. <code>prune</code> and <code>gc</code> only show what they would do until <code>--yes</code>.</p>
+  <p>An instance is idle when no <code>up</code>, <code>down</code>, <code>exec</code> or <code>start</code> has touched it and no process those started is still running. <code>gc</code> never destroys a main checkout's instance. <code>prune</code> and <code>gc</code> only show what they would do until <code>--yes</code>.</p>
 <pre><code><span class="c"># ~/.config/holt/config.yml</span>
 gc:
   idle: 12h   <span class="c"># or 90m, 2d</span></code></pre>
