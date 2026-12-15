@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/recipe"
 )
 
@@ -19,21 +18,46 @@ func pushCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "push <image>",
 		Short: "Build this checkout's image with its recipe inside and push it; holt run <image> then runs it anywhere",
-		Long: "Builds the one compose_files service that has build:, labels the image with holt.yml and\n" +
-			"its compose files, and pushes it as <image>, such as ghcr.io/acme/api:1.4, with your docker login.\n" +
-			"holt.local.yml is never included. A recipe runs in containers only: bind mounts, host variables\n" +
-			"and anything else that reaches the host are refused here, as holt run would refuse them.",
+		Long: "Packs what holt up runs here: the services and compose files of this checkout's holt.yml, or of\n" +
+			"its workspace file when the repo holds none. Builds the one compose service that has build:, labels\n" +
+			"the image with them, and pushes it as <image>, such as ghcr.io/acme/api:1.4, with your docker login.\n" +
+			"A recipe runs in containers only: bind mounts, host variables and anything else that reaches the\n" +
+			"host are refused here, as holt run would refuse them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			image := args[0]
 			if _, err := recipe.Dir(image); err != nil {
 				return err
 			}
-			id, err := gitwt.Identify(cwd())
+			// What holt up would run here, so the files may be the checkout's own
+			// or its workspace's, and the repo may hold none.
+			plan, err := orchestrator.Resolve(cwd())
 			if err != nil {
 				return err
 			}
-			rec, files, builder, err := recipe.Pack(id.Root)
+			web := plan.WebPort
+			if ws := plan.Workspace; ws != nil {
+				// shortcut: one server; a workspace of several is a stack, which holt run cannot start yet.
+				if ws.Scoped || len(ws.Members) != 1 {
+					return fmt.Errorf("%s has %d members, and holt push shares one server", ws.Name, len(ws.Members))
+				}
+				web = plan.MemberWeb[plan.Member]
+			}
+			// shortcut: one set, as docker compose resolves every file's paths from the first one's folder.
+			if len(plan.ComposeSets) != 1 {
+				return fmt.Errorf("holt push takes the compose files of holt.yml or of the workspace file, and found %d sets", len(plan.ComposeSets))
+			}
+			files := plan.ComposeSets[0]
+			services := map[string]string{}
+			for _, s := range plan.Services {
+				services[s.Name] = s.Version
+			}
+			holt := map[string]any{"project": plan.Project, "services": services, "compose_profiles": plan.ComposeProfiles}
+			if web != "" {
+				holt["web_port"] = web
+			}
+			// No env: the plan's has holt.local.yml's, which may hold a secret.
+			rec, builder, err := recipe.Pack(holt, files)
 			if err != nil {
 				return err
 			}
@@ -56,13 +80,20 @@ func pushCmd() *cobra.Command {
 			if err := tmp.Close(); err != nil {
 				return err
 			}
+			// Without a terminal, bake refuses a Dockerfile outside the build
+			// context, where a workspace keeps one, unless its file check is off.
+			env := append(os.Environ(), "BUILDX_BAKE_ENTITLEMENTS_FS=0")
+			// What the files' build reads: HOLT_CHECKOUT_<MEMBER>, HOLT_WORKSPACE_DIR.
+			for k, v := range plan.ComposeEnv {
+				env = append(env, k+"="+v)
+			}
 			base := []string{"compose", "-p", "holt-push"}
 			for _, f := range files {
-				base = append(base, "-f", filepath.Join(id.Root, f))
+				base = append(base, "-f", f)
 			}
 			base = append(base, "-f", tmp.Name())
 			for _, verb := range []string{"build", "push"} {
-				if err := docker(cmd.Context(), append(base, verb, builder)...); err != nil {
+				if err := docker(cmd.Context(), env, append(base, verb, builder)...); err != nil {
 					return fmt.Errorf("%s of %s as %s: %w", verb, builder, image, err)
 				}
 			}
@@ -86,7 +117,7 @@ func pullRecipe(ctx context.Context, image, pull string) (dir string, err error)
 	case pull == "never" && !have:
 		return "", fmt.Errorf("%s is not on this machine, and --pull never", image)
 	case pull == "always" || pull == "missing" && !have:
-		if err := docker(ctx, "pull", image); err != nil {
+		if err := docker(ctx, nil, "pull", image); err != nil {
 			host, _, _ := strings.Cut(image, "/")
 			return "", fmt.Errorf("%w; a private image needs docker login %s first, and read access to it", err, host)
 		}
@@ -106,9 +137,10 @@ func pullRecipe(ctx context.Context, image, pull string) (dir string, err error)
 	return dir, rec.Unpack(dir, image)
 }
 
-// docker runs docker with its output on stderr.
-func docker(ctx context.Context, args ...string) error {
+// docker runs docker with its output on stderr; a nil env is holt's own.
+func docker(ctx context.Context, env []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("docker %s: %w", args[0], err)

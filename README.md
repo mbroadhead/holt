@@ -318,11 +318,13 @@ Scenario files keep compose files in their components' `holt.yml`.
 
 ### Sharing a server: push and run
 
-`holt push <image>` builds the one `compose_files` service that has `build:`,
-puts `holt.yml` and its compose files in the image as a label, and pushes it
-with your `docker login`. `holt run <image>` pulls it and brings an instance
-up from the image alone, in any folder: no clone, no build. `run` is for
-images, as `docker run` is; `holt start` runs a checkout's own processes.
+`holt push <image>` packs what `holt up` runs in a checkout: the services
+and compose files of its `holt.yml`, or of its workspace file when the repo
+holds none. It builds the one compose service that has `build:`, puts them
+in the image as a label, and pushes it with your `docker login`. `holt run
+<image>` pulls it and brings an instance up from the image alone, in any
+folder: no clone, no build. `run` is for images, as `docker run` is; `holt
+start` runs a checkout's own processes.
 
 ```sh
 holt push ghcr.io/acme/api:1.4    # in the api checkout, or in CI on merge
@@ -337,14 +339,16 @@ that moved, and `--pull never` stays off the network. A run of another tag
 updates the same instance.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
-`services`, `env`, `compose_files`, `compose_profiles`, `web_port`,
+`services`, `compose_files`, `compose_profiles`, `web_port`,
 `provides` and `needs`; hooks, processes, `link_files`, `seed`, secrets, a
-preset and `driver: native` are dropped, and `holt.local.yml` is never
-packed. Its compose files may hold services and option-less named volumes
-only, with a short list of service keys: a bind mount, `privileged`,
-`env_file`, networks, or a `${VARIABLE}` (which would read the env of whoever
-runs it) is refused, at push and again at run. Keep a dev-only mount of the
-checkout in a compose file `holt.yml` does not list.
+preset and `driver: native` are dropped, and no `env` is packed, as
+`holt.local.yml`'s may hold a secret. A `build:` may read holt's variables,
+such as `HOLT_CHECKOUT_WEB`, since a recipe never builds. Its compose files
+may hold services and option-less named volumes only, with a short list of
+service keys: a bind mount, `privileged`, `env_file`, networks, or a
+`${VARIABLE}` outside `build:` (which would read the env of whoever runs it)
+is refused, at push and again at run. Keep a dev-only mount of the checkout
+in a compose file that neither `holt.yml` nor the workspace file lists.
 
 ### Network policy
 
