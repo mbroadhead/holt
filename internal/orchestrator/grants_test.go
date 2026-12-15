@@ -274,9 +274,54 @@ func TestTeamFileGrantNamesItsMember(t *testing.T) {
 		return Grants(plan)
 	}
 	before := grants()
+	if !slices.ContainsFunc(before, func(g string) bool { return strings.Contains(g, "file secrets.age of member api") }) {
+		t.Fatalf("api's team file grant does not name api: %q", before)
+	}
+	// web's own team file, of the same backend name and path, is web's:
+	// api's KEY still reads api's, so nothing new is granted.
 	os.WriteFile(filepath.Join(web, "holt.yml"), []byte(team), 0o644)
-	if after := grants(); slices.Equal(before, after) {
-		t.Fatalf("web's team file took api's grant: %q", after)
+	if after := grants(); !slices.Equal(before, after) {
+		t.Fatalf("web's team file took api's secret: %q, was %q", after, before)
+	}
+}
+
+// Two members' team files of one backend name each serve their own
+// member's secrets, rather than the last member's serving both.
+func TestEachMembersSecretsReadItsOwnTeamFile(t *testing.T) {
+	web, api := shop(t)
+	t.Setenv("HOME", t.TempDir())
+	recipient, _, _, err := secrets.Keygen(config.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := "secrets:\n  recipients: [" + recipient + "]\n  backends:\n    team: { type: age, file: secrets.age }\n"
+	os.WriteFile(filepath.Join(api, "holt.yml"), []byte(team+"  values:\n    API_KEY: { from: team }\n"), 0o644)
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte(team+"  values:\n    WEB_KEY: { from: team }\n"), 0o644)
+	plan, err := Resolve(api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := plan.Resolver()
+	for name, val := range map[string]string{"API_KEY": "api-value", "WEB_KEY": "web-value"} {
+		if err := r.Set(name, "team", []byte(val)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, name := range map[string]string{api: "API_KEY", web: "WEB_KEY"} {
+		if _, err := os.Stat(filepath.Join(dir, "secrets.age")); err != nil {
+			t.Fatalf("%s went elsewhere: %v", name, err)
+		}
+	}
+	for name, want := range map[string]string{"API_KEY": "api-value", "WEB_KEY": "web-value"} {
+		got, err := plan.Resolver().Value(context.Background(), name)
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: %q %v", name, got, err)
+		}
+	}
+	// Alike in text, they read different files: two definitions, refused.
+	os.WriteFile(filepath.Join(web, "holt.yml"), []byte(team+"  values:\n    API_KEY: { from: team }\n"), 0o644)
+	if _, err := Resolve(api); err == nil || !strings.Contains(err.Error(), "both define secret API_KEY") {
+		t.Fatalf("got %v", err)
 	}
 }
 

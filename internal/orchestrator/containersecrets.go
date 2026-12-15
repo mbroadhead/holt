@@ -123,25 +123,48 @@ func dropSecretFiles(inst *registry.Instance) error {
 // secretDefs is who defined each secret of a workspace instance so far. An
 // instance resolves each name once, for every member, so two different
 // definitions of one name would hand one member's secret to the others.
-type secretDefs map[string]secretDef
-
-type secretDef struct {
-	by  string
-	def secrets.Value
+// Two alike in text that read through different backends of one name, as
+// two repos' own team files, differ too.
+type secretDefs struct {
+	ws   map[string]secrets.BackendConfig // the workspace file's backends
+	defs map[string]secretDef
 }
 
-// add records layer's definitions, refusing one that differs from an
-// earlier layer's. The same definition twice, as two components of one
-// repo give, is fine.
-// shortcut: backends of one name stay last-wins, as upstream chose for
-// two members' team files; a value from one may then be read from the other.
-func (d secretDefs) add(layer string, c secrets.Config) error {
+type secretDef struct {
+	by         string
+	def        secrets.Value
+	from, keep backendID
+}
+
+// backendID is what makes two backends the same one.
+type backendID struct{ Type, File, Project, Account string }
+
+func idOf(b secrets.BackendConfig) backendID {
+	return backendID{b.Type, b.File, b.Project, b.Account}
+}
+
+// add records the definitions of one layer ("" the workspace file's, else
+// a member's), refusing one that differs from an earlier layer's. The same
+// definition twice, as two components of one repo give, is fine.
+func (d *secretDefs) add(by, layer string, c secrets.Config) error {
+	if d.defs == nil {
+		d.defs = map[string]secretDef{}
+	}
+	// As the merged config will see it: the layer's backends, then the workspace's.
+	seen := c
+	seen.Layers = map[string]map[string]secrets.BackendConfig{"": d.ws, layer: c.Backends}
 	for _, n := range slices.Sorted(maps.Keys(c.Values)) {
 		v := c.Values[n]
-		if prev, ok := d[n]; ok && prev.def != v {
-			return fmt.Errorf("%s and %s both define secret %s, differently; a workspace instance resolves a name once, so every member would get one of them. Define it once, in the workspace file for a secret every member shares, or rename one", prev.by, layer, n)
+		def := secretDef{by: by, from: idOf(seen.Backend(n, v.From))}
+		if v.Keep != "" {
+			def.keep = idOf(seen.Backend(n, v.Keep))
 		}
-		d[n] = secretDef{layer, v}
+		v.Layer = ""
+		def.def = v
+		if prev, ok := d.defs[n]; ok && (prev.def != def.def || prev.from != def.from || prev.keep != def.keep) {
+			return fmt.Errorf("%s and %s both define secret %s, differently; a workspace instance resolves a name once, so every member would get one of them. Define it once, in the workspace file for a secret every member shares, or rename one", prev.by, by, n)
+		}
+		d.defs[n] = def
 	}
 	return nil
 }

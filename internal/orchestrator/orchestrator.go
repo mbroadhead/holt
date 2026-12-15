@@ -239,8 +239,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	setBy := map[string]string{}
 	var layers []map[string]manifest.ServiceOpts
 	plan.Secrets = ws.Secrets
-	defs := secretDefs{}
-	if err := defs.add("the workspace file", ws.Secrets); err != nil {
+	plan.Secrets.Layers = map[string]map[string]secrets.BackendConfig{"": ws.Secrets.Backends}
+	defs := secretDefs{ws: ws.Secrets.Backends}
+	if err := defs.add("the workspace file", "", ws.Secrets); err != nil {
 		return Plan{}, err
 	}
 	plan.Members, plan.Hosts, plan.Subdomains = map[string]registry.Member{}, map[string]string{}, map[string]bool{}
@@ -313,16 +314,13 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 			}
 		}
 		layers = append(layers, mm.Services)
-		if err := defs.add("member "+name, mm.Secrets); err != nil {
+		// Its values read through its own backends, whatever another
+		// member names a backend of its own.
+		layer := mm.Secrets.InLayer(name)
+		if err := defs.add("member "+name, name, layer); err != nil {
 			return Plan{}, err
 		}
-		plan.Secrets = plan.Secrets.Merge(mm.Secrets)
-		for n, b := range mm.Secrets.Backends { // won the merge: last wins
-			if b.File != "" {
-				b.Member = name
-				plan.Secrets.Backends[n] = b
-			}
-		}
+		plan.Secrets = plan.Secrets.Merge(layer)
 		// Its containers get its own secrets and the workspace's.
 		own := slices.Sorted(maps.Keys(ws.Secrets.Merge(mm.Secrets).Values))
 		switch {
