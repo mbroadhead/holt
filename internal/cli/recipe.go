@@ -16,6 +16,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/gitwt"
+	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 	"github.com/mbroadhead/holt/internal/recipe"
 	"github.com/mbroadhead/holt/internal/registry"
@@ -33,6 +34,18 @@ func imageName(arg string) (string, error) {
 	}
 	_, err = recipe.Repo(arg)
 	return arg, err
+}
+
+// serviceOutputs are the outputs of provides a recipe can serve: a compose
+// service's, as it runs no process on the host.
+func serviceOutputs(provides map[string]manifest.Provide) map[string]manifest.Provide {
+	out := map[string]manifest.Provide{}
+	for name, p := range provides {
+		if p.Process == "" {
+			out[name] = p
+		}
+	}
+	return out
 }
 
 func pushCmd() *cobra.Command {
@@ -84,6 +97,21 @@ func pushCmd() *cobra.Command {
 			}
 			if plan.Subdomains[key] {
 				holt["web_subdomains"] = true
+			}
+			// What a scenario wires: the repo's own holt.yml's, or the one member's.
+			provides, needs := plan.Provides[plan.Member], plan.Needs[plan.Member]
+			if plan.Workspace == nil {
+				m, err := manifest.Load(plan.ID.Root)
+				if err != nil {
+					return err
+				}
+				provides, needs = m.Provides, m.Needs
+			}
+			if out := serviceOutputs(provides); len(out) > 0 {
+				holt["provides"] = out
+			}
+			if len(needs) > 0 {
+				holt["needs"] = needs
 			}
 			// No env: the plan's has holt.local.yml's, which may hold a secret.
 			rec, builder, err := recipe.Pack(holt, files)
