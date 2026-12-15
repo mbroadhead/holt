@@ -1,5 +1,5 @@
 // Package recipe carries a server's holt.yml and compose files inside its
-// image, as a label: holt push packs them from a checkout, and holt run
+// image, as a label: holt push packs what holt up runs for a checkout, and holt run
 // unpacks a pulled image's into a folder holt up can run.
 package recipe
 
@@ -50,35 +50,44 @@ func Decode(label string) (Recipe, error) {
 	return r, nil
 }
 
-// Pack reads the recipe of the checkout at root: holt.yml, never
-// holt.local.yml, and the compose files it lists. It refuses what Unpack
-// would, so an author learns at push what nobody could run. files are the
-// compose files in holt.yml's order, and builder the one service that
-// builds, whose image carries the recipe.
-func Pack(root string) (r Recipe, files []string, builder string, err error) {
-	data, err := os.ReadFile(filepath.Join(root, "holt.yml"))
-	if err != nil {
-		return r, nil, "", fmt.Errorf("a recipe is a checkout's holt.yml: %w", err)
+// Pack makes a recipe of what holt up would run for a checkout, wherever it
+// is written down: holt holds holt.yml's keys as the checkout's own file or
+// its workspace's give them, and files are the compose files, anywhere on
+// disk. It refuses what Unpack would, so an author learns at push what
+// nobody could run. builder is the one service that builds, whose image
+// carries the recipe.
+func Pack(holt map[string]any, files []string) (r Recipe, builder string, err error) {
+	if len(files) == 0 {
+		return r, "", errors.New("no compose files: a recipe is a server that runs in a container")
 	}
-	r.Files = map[string]string{"holt.yml": string(data)}
-	if files, err = composeFiles(data); err != nil {
-		return r, nil, "", err
-	}
-	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(root, f))
+	r.Files = map[string]string{}
+	var names []string
+	for i, f := range files {
+		data, err := os.ReadFile(f)
 		if err != nil {
-			return r, nil, "", fmt.Errorf("compose_files: %w", err)
+			return r, "", fmt.Errorf("compose_files: %w", err)
 		}
-		r.Files[f] = string(data)
+		// A name of the recipe's own: nothing in a recipe's compose file is a
+		// path beside it, once build is gone.
+		name := fmt.Sprintf("%d-%s", i, filepath.Base(f))
+		names = append(names, name)
+		r.Files[name] = string(data)
 	}
+	doc := maps.Clone(holt)
+	doc["compose_files"] = names
+	data, err := yaml.Marshal(doc)
+	if err != nil {
+		return r, "", err
+	}
+	r.Files["holt.yml"] = string(data)
 	_, builders, err := r.render("-")
 	if err != nil {
-		return r, nil, "", err
+		return r, "", err
 	}
 	if len(builders) != 1 {
-		return r, nil, "", fmt.Errorf("a recipe's image is built by one compose_files service with build:, and these have %d", len(builders))
+		return r, "", fmt.Errorf("a recipe's image is built by one compose service with build:, and these files have %d", len(builders))
 	}
-	return r, files, builders[0], nil
+	return r, builders[0], nil
 }
 
 // Dir is the folder an image's recipe is unpacked to, the same for every
@@ -131,7 +140,7 @@ var holtKeys = []string{"project", "services", "env", "compose_files", "compose_
 // outright; when a recipe needs one, list it for a person to approve.
 var serviceKeys = []string{"image", "build", "command", "entrypoint", "environment", "ports", "expose", "depends_on",
 	"healthcheck", "volumes", "working_dir", "user", "init", "restart", "stop_grace_period", "stop_signal", "labels",
-	"profiles", "platform", "tty", "stdin_open"}
+	"profiles", "platform", "tty", "stdin_open", "pull_policy"}
 
 // A named volume or an anonymous one, never a path of the host.
 var volumeRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*:)?/[^:]*(:(ro|rw))?$`)
@@ -214,6 +223,16 @@ func (r Recipe) render(image string) (out map[string][]byte, builders []string, 
 // bind checks one compose file against what a recipe may ask of the
 // machine it runs on, and points each service that builds at image.
 func bind(doc map[string]any, image string) (builders []string, err error) {
+	svcs, _ := doc["services"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(svcs)) {
+		// Before the variables are looked for: build reads holt's own, such
+		// as HOLT_CHECKOUT_WEB, and a recipe never builds.
+		if svc, ok := svcs[name].(map[string]any); ok && svc["build"] != nil {
+			delete(svc, "build")
+			svc["image"], svc["pull_policy"] = image, "missing" // holt run has it by now
+			builders = append(builders, name)
+		}
+	}
 	if s := variable(doc); s != "" {
 		// docker compose would fill it from the env of whoever runs the recipe.
 		return nil, fmt.Errorf("%q reads a variable: a recipe's compose files read none of the machine they run on; write the value, or $$ for a literal $", s)
@@ -232,7 +251,6 @@ func bind(doc map[string]any, image string) (builders []string, err error) {
 			return nil, fmt.Errorf("top-level %s: a recipe's compose files have services and volumes only", k)
 		}
 	}
-	svcs, _ := doc["services"].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(svcs)) {
 		svc, ok := svcs[name].(map[string]any)
 		if !ok {
@@ -251,11 +269,6 @@ func bind(doc map[string]any, image string) (builders []string, err error) {
 			if s, ok := v.(string); !ok || !volumeRE.MatchString(s) {
 				return nil, fmt.Errorf("service %s: volume %v: a recipe mounts named volumes only, as data:/var/lib/data; keep a mount of the checkout in a compose file holt.yml does not list", name, v)
 			}
-		}
-		if svc["build"] != nil {
-			delete(svc, "build")
-			svc["image"], svc["pull_policy"] = image, "missing" // holt run pulled it
-			builders = append(builders, name)
 		}
 	}
 	return builders, nil

@@ -81,3 +81,38 @@ func TestPushThenRunFromTheImageAlone(t *testing.T) {
 		t.Fatalf("run of a plain image: %v", err)
 	}
 }
+
+// A repo that holds no holt file and no Dockerfile is pushed from its
+// workspace's files, as holt up runs it, and runs from the image alone.
+func TestPushPacksAWorkspacesFiles(t *testing.T) {
+	image := localRegistry(t) + "/e2e/wsrecipe:1"
+	t.Cleanup(func() { exec.Command("docker", "rmi", "-f", image).Run() })
+	r := newHolt(t)
+	src := repo(t, map[string]string{"marker.txt": "from the checkout\n"})
+	ws := filepath.Join(r.config, "workspaces")
+	if err := os.MkdirAll(filepath.Join(ws, "e2ewsrecipe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"e2ewsrecipe.yml":         "name: e2ewsrecipe\nmembers:\n  app: { path: " + src + " }\ncompose_files: [e2ewsrecipe/compose.yml]\n",
+		"e2ewsrecipe/Dockerfile":  "FROM alpine\nCOPY marker.txt /marker\nCMD [\"sleep\", \"3000\"]\n",
+		"e2ewsrecipe/compose.yml": "services:\n  box:\n    build:\n      context: ${HOLT_CHECKOUT_APP}\n      dockerfile: ${HOLT_WORKSPACE_DIR}/e2ewsrecipe/Dockerfile\n    init: true\n",
+	} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.must(src, "push", image)
+	if out, err := exec.Command("docker", "rmi", "-f", image).CombinedOutput(); err != nil {
+		t.Fatalf("removing the local image, so run must pull: %v\n%s", err, out)
+	}
+	// Another machine: no workspace file, no checkout.
+	other := newHolt(t)
+	if out := other.must(t.TempDir(), "run", image); !strings.Contains(out, "e2ewsrecipe is up") {
+		t.Fatalf("run printed %q", out)
+	}
+	got, err := exec.Command("docker", "exec", "holt-e2ewsrecipe-box-1", "cat", "/marker").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(got)) != "from the checkout" {
+		t.Fatalf("the container does not run the pushed image: %v\n%s", err, got)
+	}
+}
