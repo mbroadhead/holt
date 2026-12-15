@@ -126,7 +126,8 @@ that name or adds a new one, for every project on the machine. An executable
 the checkout's instance env and `HOLT_BIN` (secrets are not passed).
 
 `--instance <name>` makes `up`, `down`, `destroy`, `status`, `env`, `exec` and
-`open` act on any instance, including one whose checkout was deleted.
+`open` act on any instance. All but `up` and `exec`, which read the checkout's
+config, also work on one whose checkout was deleted.
 
 `holt up` writes each instance's env to `.holt/instances/<instance>.env` in
 every checkout it runs from, and points `.holt/env` at one of them: a
@@ -231,8 +232,8 @@ idempotent. Only host members get `.holt/env`.
 ```sh
 holt up --label demo        # a second instance of this branch: shop-demo, web.demo.shop.localhost
 holt up --instance shop-demo  # bring a recorded instance up from anywhere
-holt start --all            # every host member's web process at once, output prefixed by member
-holt up --start             # holt up, then holt start --all
+holt start --all            # every process of every host member at once, output prefixed; --all web: only web
+holt up --start             # holt up, then holt start --all web
 holt bind web=<path>        # run a member from another checkout of its repo
 ```
 
@@ -381,10 +382,10 @@ pushed from to `config.yml`'s `clones` layout when it is not there, or takes
 [term]` lists a ghcr.io registry's images through `gh`.
 
 Nothing of a recipe runs on the host. From `holt.yml` it keeps `project`,
-`services`, `compose_files`, `compose_profiles`, `web_port`, `web_subdomains`, `provides` and
-`needs`; hooks, processes, `link_files`, `seed`, secrets, a preset and
-`driver: native` are dropped, and no `env` is packed, as `holt.local.yml`'s
-may hold a secret. A `build:` may read holt's variables, such as
+`services` with their versions, `compose_files`, `compose_profiles`, `web_port`
+and `web_subdomains`; hooks, processes, `link_files`, `seed`, secrets, a preset,
+`provides`, `needs`, and a service's `isolation` and `driver` are dropped, and
+no `env` is packed, as `holt.local.yml`'s may hold a secret. A `build:` may read holt's variables, such as
 `HOLT_CHECKOUT_WEB`, since a recipe never builds. Its compose files may hold
 services and option-less named volumes only, with a short list of service
 keys: a bind mount, `privileged`, `env_file`, networks, or a `${VARIABLE}`
@@ -689,8 +690,8 @@ A native service runs as a host process from the mise-installed tool
 bound to 127.0.0.1 on its allocated port. Its data, pidfile and log live in
 the instance's state dir; Postgres is initialized once with trust auth.
 `holt up` starts only what is not running, `holt down` stops the processes and
-keeps the data, `holt destroy` deletes it. Snapshots copy the data dir with
-`cp -c` (APFS clones on macOS, reflinks on Linux), so restores take a second
+keeps the data, `holt destroy` deletes it. Snapshots copy the data dir as
+APFS clones on macOS (`cp -c`) or reflinks on Linux (`cp --reflink=auto`), so restores take a second
 and share blocks until written. An instance whose services are all native
 runs with Docker stopped. Services can mix drivers; `holt logs` then needs
 services of one kind. Not combinable with `isolation: shared`, a network
@@ -884,8 +885,8 @@ holt dataset rotate DATA_KEY --dir out        # a new key; every dataset with ke
 
 `rotate` puts a new key in the secret's age store, encrypted to its current
 recipients, and writes each dataset that uses the key into `--dir`, decrypted
-and encrypted again without being written in clear, named with its new
-sha256. It prints each new `url` and `sha256`, and the `gcloud storage cp`
+and encrypted again without being written in clear, named with the first 12
+digits of its new sha256. It prints each new `url` and `sha256`, and the `gcloud storage cp`
 for a `gs://` one. Upload the files, put those values in `datasets:` and
 commit them with the store together: until then a new instance cannot open
 the old files. Each instance loads a rotated file again, since its sha256 is
@@ -932,9 +933,10 @@ bootstrap:
 What a config grants (container egress, links between containers, each
 secret's source and each container a secret goes to; no `network:` section
 counts as `egress * open`) is approved
-per workspace or project. Narrowing passes silently; widening makes `holt up`,
-`exec`, `start` and hooks refuse until a person runs `holt approve` in a terminal,
-or answers holt's prompt in one. Agents and CI have no terminal. This guards
+per workspace or project. Narrowing passes silently; widening makes `holt up`
+refuse, and `exec`, `start` and hooks too where the config has secrets, until a
+person runs `holt approve` in a terminal, or answers holt's prompt in one. A
+`before_down` hook is skipped with a warning instead, so services still stop. Agents and CI have no terminal. This guards
 against unreviewed widening, not a determined process: an agent runs as the
 same user and can fake a terminal (`script`) or edit the approval file.
 
@@ -1024,7 +1026,7 @@ is treated as the default state dir's.
 `just release` tags the next version from the conventional commits since the
 last tag (`feat` minor, `fix` patch; a breaking change is minor before 1.0)
 and pushes it; `release.yml` publishes. It refuses off a clean, pushed `main`,
-before CI passed on it, or with only `docs`/`ci`/`test`/`chore` commits.
+before CI passed on it, or with only `docs`/`ci`/`test`/`chore`/`build`/`style`/`refactor` commits.
 `just release patch|minor|major` forces the bump. Needs `git-cliff`.
 
 ## License

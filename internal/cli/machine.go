@@ -66,7 +66,7 @@ func machineCmds(o orchestrator.Orchestrator) []*cobra.Command {
 	gc := &cobra.Command{
 		Use:   "gc",
 		Short: "Stop instances idle longer than gc.idle (default 12h); data is kept",
-		Long: "Idle means no holt up, down, exec or run in the instance for that long, and no process\n" +
+		Long: "Idle means no holt up, down, exec or start in the instance for that long, and no process\n" +
 			"holt exec or holt start started there still running. Shows what it would do; nothing\n" +
 			"happens without --yes. gc.idle is set in " + config.Dir() + "/config.yml.",
 		Args: cobra.NoArgs,

@@ -74,7 +74,7 @@ func Root() *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 
-	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for up, run and start)")
+	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for run and start)")
 	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec, start, secret and dataset: another member of this workspace instance")
 	var setup string
 	root.PersistentFlags().StringVar(&setup, "setup", "", "use this named setup (as HOLT_SETUP does): its own state, config, Docker names, and no router")
@@ -113,7 +113,7 @@ func Root() *cobra.Command {
 	}
 	up.Flags().StringVar(&from, "from", "", "a new instance's data from the workspace's snapshot of this name")
 	up.Flags().StringVar(&label, "label", "", "a workspace instance of this label (<workspace>-<label>) instead of the branch's")
-	up.Flags().BoolVar(&upStart, "start", false, "then start every host member's web process, as holt start --all")
+	up.Flags().BoolVar(&upStart, "start", false, "then start every host member's web process, as holt start --all web")
 	up.Flags().BoolVar(&upCapture, "capture", false, "capture this run: log every outbound lookup and connection, refuse them; see holt capture")
 	root.AddCommand(up)
 
