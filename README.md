@@ -43,6 +43,7 @@ seed: { strategy: clone }  # new worktrees copy the main checkout's postgres dat
 YML
 holt up          # adopt, allocate ports, start, wait for health, write .holt/env
 holt status      # this instance
+holt status -a   # the whole machine: workspaces, scenarios, instances, services, health
 holt ls          # every instance on the machine
 holt env         # --format sh|dotenv|json
 holt config      # what holt up would run: the env, then the compose file; allocates ports, starts nothing

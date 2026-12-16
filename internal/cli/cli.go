@@ -164,12 +164,32 @@ func Root() *cobra.Command {
 	destroy.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask first")
 	root.AddCommand(destroy)
 
-	var statusJSON bool
+	var statusJSON, statusAll bool
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "This checkout's instance: services, ports, health",
+		Short: "This checkout's instance: services, ports, health; --all: every workspace, scenario and instance",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if statusAll {
+				ov, err := o.Overview(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if statusJSON {
+					return printJSON(ov)
+				}
+				return printOverview(os.Stdout, ov, func(inst *registry.Instance, key string) string {
+					if inst.State != "up" {
+						return ""
+					}
+					host := inst.Hosts[key]
+					if key == "web" {
+						host = router.Host(inst)
+					}
+					url, _ := hostURL(cmd.Context(), inst, host)
+					return url
+				})
+			}
 			inst, sts, err := o.Status(cmd.Context(), target())
 			if err != nil {
 				return err
@@ -223,6 +243,7 @@ func Root() *cobra.Command {
 		},
 	}
 	status.Flags().BoolVar(&statusJSON, "json", false, "print JSON")
+	status.Flags().BoolVarP(&statusAll, "all", "a", false, "the whole machine: every workspace and scenario, its instances, their services, shared servers and snapshots")
 	root.AddCommand(status)
 
 	var lsJSON bool

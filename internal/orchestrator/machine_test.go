@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -197,5 +198,36 @@ func TestTreeUsageSumsDescendants(t *testing.T) {
 	}
 	if _, err := processes(context.Background()); err != nil || os.Getpid() == 0 {
 		t.Fatal(err)
+	}
+}
+
+// Overview groups instances by workspace or project, and lists a workspace
+// file that has no instance.
+func TestOverviewGroupsInstancesAndListsIdleWorkspaces(t *testing.T) {
+	main, wt := setup(t)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	ctx := context.Background()
+	for _, dir := range []string{main, wt} {
+		if _, _, err := o.Up(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "shop.yml"), []byte("name: shop\nmembers:\n  api: { path: "+t.TempDir()+" }\n"), 0o644)
+
+	ov, err := o.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Groups) != 2 {
+		t.Fatalf("groups: %+v", ov.Groups)
+	}
+	app, shop := ov.Groups[0], ov.Groups[1]
+	if app.Name != "myapp" || app.Kind != "project" || len(app.Instances) != 2 {
+		t.Errorf("project group: %+v", app)
+	}
+	if shop.Name != "shop" || shop.Kind != "workspace" || len(shop.Instances) != 0 || len(shop.Members) != 1 {
+		t.Errorf("workspace group: %+v", shop)
 	}
 }

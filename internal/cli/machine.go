@@ -2,9 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/config"
 	"github.com/mbroadhead/holt/internal/orchestrator"
+	"github.com/mbroadhead/holt/internal/registry"
 )
 
 // machineCmds are top, du and gc: every instance on the machine, narrowed by
@@ -264,4 +267,55 @@ func snapshotCmd(o orchestrator.Orchestrator) *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// printOverview is holt status --all: a row per service, and per member or
+// web port with url's URL for it, under its instance and workspace.
+func printOverview(out io.Writer, ov orchestrator.Overview, url func(inst *registry.Instance, key string) string) error {
+	port := func(p int) string { // 0: a container that publishes nothing
+		if p == 0 {
+			return ""
+		}
+		return strconv.Itoa(p)
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "WORKSPACE\tKIND\tINSTANCE\tSTATE\tSERVICE\tPORT\tSTATUS\tHEALTH\tURL")
+	for _, g := range ov.Groups {
+		head := g.Name + "\t" + g.Kind
+		row := func(inst, state, rest string) {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", head, inst, state, rest)
+			head = "\t"
+		}
+		for _, oi := range g.Instances {
+			inst := oi.Instance
+			name, state := inst.Name, inst.State
+			line := func(rest string) {
+				row(name, state, rest)
+				name, state = "", ""
+			}
+			keys := slices.Sorted(maps.Keys(inst.Members))
+			if len(keys) == 0 {
+				keys = []string{"web"}
+			}
+			for _, k := range keys {
+				line(fmt.Sprintf("%s\t%s\t\t\t%s", k, port(inst.Ports[k]), url(inst, k)))
+			}
+			for _, s := range oi.Services {
+				line(fmt.Sprintf("%s\t%s\t%s\t%s\t", s.Service, port(inst.Ports[s.Service]), s.State, s.Health))
+			}
+		}
+		for _, s := range g.Servers {
+			row(s.Name, "shared", fmt.Sprintf("%s\t%d\t\t\t", s.Service, s.Port))
+		}
+		for _, label := range g.Snapshots {
+			if label == "" {
+				label = "(default)"
+			}
+			row(label, "snapshot", "\t\t\t\t")
+		}
+		if head != "\t" {
+			row("-", "", "\t\t\t\t")
+		}
+	}
+	return w.Flush()
 }

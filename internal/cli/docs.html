@@ -272,6 +272,7 @@ each instance:  its own containers (compose project holt-&lt;instance&gt;)
 <section id="daily">
   <h2 class="sec">Day to day</h2>
 <pre><code>holt status                  <span class="c"># this instance: services, ports, health</span>
+holt status --all            <span class="c"># the whole machine: workspaces, scenarios, instances, services, health</span>
 holt env                     <span class="c"># its env; --format sh|dotenv|json</span>
 holt start [process]         <span class="c"># a preset or holt.yml process, default web, with the env</span>
 holt start -d [process]      <span class="c"># the same in the background, output in a log file; with --all, every process</span>
