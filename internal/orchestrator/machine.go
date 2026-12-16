@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/workspace"
 )
 
 // Scope narrows the machine view to a workspace (or project) or one instance.
@@ -385,4 +388,80 @@ func gcAction(inst *registry.Instance, now time.Time, idle, destroyAfter time.Du
 		return "destroy"
 	}
 	return ""
+}
+
+// Overview is the machine at a glance: every workspace and scenario file,
+// and every instance with its services' health.
+type Overview struct {
+	Groups []*OverviewGroup `json:"groups"`
+}
+
+// OverviewGroup is a workspace, a scenario, or a project: the instances of a
+// repo that no workspace file names.
+type OverviewGroup struct {
+	Name      string             `json:"name"`
+	Kind      string             `json:"kind"` // workspace, scenario, project
+	File      string             `json:"file,omitempty"`
+	Members   []string           `json:"members,omitempty"`
+	Instances []OverviewInstance `json:"instances,omitempty"`
+	Servers   []*registry.Server `json:"servers,omitempty"`   // shared servers
+	Snapshots []string           `json:"snapshots,omitempty"` // labels; "" is the default one
+}
+
+type OverviewInstance struct {
+	Instance *registry.Instance     `json:"instance"`
+	Services []driver.ServiceStatus `json:"services"` // asked of the driver only while the instance is up
+}
+
+// Overview reads every workspace file and the registry, and asks the driver
+// for the services of each instance that is up.
+func (o Orchestrator) Overview(ctx context.Context) (Overview, error) {
+	all, err := workspace.All()
+	if err != nil {
+		return Overview{}, err
+	}
+	reg, err := registry.Read()
+	if err != nil {
+		return Overview{}, err
+	}
+	groups := map[string]*OverviewGroup{}
+	group := func(name string) *OverviewGroup {
+		if groups[name] == nil {
+			groups[name] = &OverviewGroup{Name: name, Kind: "project"}
+		}
+		return groups[name]
+	}
+	for _, ws := range all {
+		g := group(ws.Name)
+		g.Kind, g.File, g.Members = "workspace", ws.File, slices.Sorted(maps.Keys(ws.Members))
+		if ws.Scoped {
+			g.Kind = "scenario"
+		}
+	}
+	// shortcut: one driver call per up instance, in turn; run them at once if a machine holds dozens.
+	for _, name := range slices.Sorted(maps.Keys(reg.Instances)) {
+		inst := reg.Instances[name]
+		var sts []driver.ServiceStatus
+		if inst.State == "up" {
+			if sts, err = o.Driver.Status(ctx, inst); err != nil {
+				return Overview{}, fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		g := group(Group(inst))
+		g.Instances = append(g.Instances, OverviewInstance{Instance: inst, Services: sts})
+	}
+	for _, name := range slices.Sorted(maps.Keys(reg.Servers)) {
+		g := group(reg.Servers[name].Group)
+		g.Servers = append(g.Servers, reg.Servers[name])
+	}
+	for _, id := range slices.Sorted(maps.Keys(reg.Snapshots)) {
+		name, label := SnapshotGroup(reg.Snapshots[id].Name)
+		g := group(name)
+		g.Snapshots = append(g.Snapshots, label)
+	}
+	var out Overview
+	for _, name := range slices.Sorted(maps.Keys(groups)) {
+		out.Groups = append(out.Groups, groups[name])
+	}
+	return out, nil
 }
