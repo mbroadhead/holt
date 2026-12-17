@@ -262,6 +262,7 @@ holt up --label demo        # a second instance of this branch: shop-demo, web.d
 holt up --instance shop-demo  # bring a recorded instance up from anywhere
 holt start --all            # every process of every host member at once, output prefixed; --all web: only web
 holt up --start             # holt up, then holt start --all web
+holt up --only a,b          # a scenario's components a and b, in place of its start: auto ones
 holt bind web=<path>        # run a member from another checkout of its repo
 ```
 
@@ -609,6 +610,32 @@ every container. `open` allows all of it, and `capture` records what apps call
 `network: { default: { egress: deny }, egress: { api: open } }`. Egress is
 enforced for containers. For host processes, it is advisory.
 
+**Starting some components.** A component with `start: manual` is off until
+asked for. `holt up` starts the others; `holt up --only <a>,<b>` starts the
+ones named in their place. Neither stops a component already running, so a
+later plain `holt up` keeps one started by name. `holt down` stops them all,
+and `holt down --only <a>` stops one and leaves the rest running.
+
+```yaml
+components:
+  shop:    { from: shop }
+  staging: { from: shop, compose_files: [staging/compose.yml], start: manual }
+```
+
+```sh
+holt up                     # shop
+holt up --only staging      # staging too; shop keeps running
+holt down --only staging    # shop alone again
+holt down && holt up --only staging   # staging alone
+```
+
+A component that is off has no containers, ports or route, and `holt status`
+lists it as `off`. Its datasets and bootstrap steps (`in:` it, a dataset's
+`service:` of it, or `after:` such a dataset) are skipped, so their secrets are
+never read, and its egress and intercepts are left out. A component that is on
+and wired to one that is off is refused, naming both, unless the need is
+`optional: true`.
+
 **Data.** `data: { class: production }` marks a scenario that runs on production
 data. holt then refuses `capture` with `forward:`, which would carry that data to
 the real host.
@@ -901,7 +928,8 @@ and `holt destroy` delete the files. Each secret delivered to each container
 is a grant, `secret NAME to <container>`, so a new container that would read
 one makes `holt up` ask for `holt approve`. A minted secret is minted on that
 `holt up`, and still revoked on `holt destroy`. Catalog services and
-`compose_files` services get no secrets.
+`compose_files` services get no secrets. A secret a dataset decrypts with
+(its `key:`) is holt's alone: no container gets it, nor any process's env.
 
 ```yaml
 # holt.yml of a scenario component, or of a member with compose:

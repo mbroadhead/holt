@@ -112,6 +112,37 @@ func (p Plan) deliverSecrets(ctx context.Context, inst *registry.Instance, vars 
 	return out, nil
 }
 
+// secretFiles is deliverSecrets for containers that already have their
+// files: their paths, without reading any secret. Files no container gets
+// any more, as a component's turned off, are removed.
+func (p Plan) secretFiles(inst *registry.Instance) (map[string]driver.Delivery, error) {
+	dir := SecretsDir(inst.Name)
+	if len(p.Deliver) == 0 {
+		return nil, os.RemoveAll(dir)
+	}
+	used := map[string]bool{}
+	out := map[string]driver.Delivery{}
+	for c, d := range p.Deliver {
+		del := driver.Delivery{Files: map[string]string{}, Env: d.Env}
+		for _, n := range d.Names {
+			del.Files[n], used[n] = filepath.Join(dir, n), true
+		}
+		out[c] = del
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !used[e.Name()] {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
 // dropSecretFiles deletes the instance's secret files, once its containers are gone.
 func dropSecretFiles(inst *registry.Instance) error {
 	if err := os.RemoveAll(SecretsDir(inst.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {

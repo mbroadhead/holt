@@ -92,6 +92,17 @@ type Plan struct {
 	Processes     map[string]map[string]catalog.Process  // each component's host processes
 	Expose        map[string][]int                       // container ports outputs need published, by <component>--<service>
 	Wires         []registry.Wire
+	Off           []string             // components left off: start: manual ones not asked for
+	Whole         *workspace.Workspace // the scenario file with every component, on or off: for what spans them all, as rotate
+	DatasetKeys   map[string]bool      // secrets only datasets decrypt with: never a container's or a process's
+}
+
+// selection is which components of a scenario holt up turns on: the ones
+// named (holt up --only), else the start: auto ones, and in either case the
+// ones already running, unless exact (holt down --only: these and no more).
+type selection struct {
+	only  []string
+	exact bool
 }
 
 // ComposeSet is one component's compose files, and the secrets their
@@ -134,7 +145,7 @@ func Use(t Target, profiles []string) (*registry.Instance, error) {
 	})
 }
 
-func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "", false) }
+func Resolve(dir string) (Plan, error) { return resolve(dir, "", false, "", false, selection{}) }
 
 // ResolveFor is Resolve for a command's target: the plan of the instance it
 // names, else of its checkout.
@@ -151,7 +162,9 @@ func ResolveFor(t Target) (Plan, error) {
 
 // ResolveNamed is Resolve in the workspace or scenario of that name, for a
 // repo in several, before any instance of it exists.
-func ResolveNamed(dir, name string) (Plan, error) { return resolve(dir, "", false, name, false) }
+func ResolveNamed(dir, name string) (Plan, error) {
+	return resolve(dir, "", false, name, false, selection{})
+}
 
 // workspaceFor is workspace.For, and for a repo in several workspaces with
 // none named, the one of the instance the checkout's .holt/env focuses: the
@@ -176,7 +189,7 @@ func workspaceFor(id gitwt.Identity, name string) (*workspace.Workspace, []strin
 // and, in a workspace, its own label ("" for the main one), wherever the
 // command runs.
 func ResolveInstance(inst *registry.Instance) (Plan, error) {
-	return resolve(inst.Root, inst.Label, inst.Workspace != "", inst.Workspace, false)
+	return resolve(inst.Root, inst.Label, inst.Workspace != "", inst.Workspace, false, selection{})
 }
 
 // ResolveAs is Resolve for a workspace instance with a label of its own
@@ -184,13 +197,15 @@ func ResolveInstance(inst *registry.Instance) (Plan, error) {
 // instance-wide from the checkout it starts in: the project is the
 // workspace, the services are every member's, and an instance that exists
 // keeps the checkouts its members are bound to.
-func ResolveAs(dir, label string) (Plan, error) { return resolve(dir, label, label != "", "", false) }
+func ResolveAs(dir, label string) (Plan, error) {
+	return resolve(dir, label, label != "", "", false, selection{})
+}
 
 // resolve is ResolveAs; labeled says label is the instance's, even "" (the
 // main one), rather than left to the checkout's branch. scenario names the
 // workspace or scenario when the repo is in several. up says holt up asks:
 // only then does a ref binding's worktree move to the ref as it is now.
-func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, error) {
+func resolve(dir, label string, labeled bool, scenario string, up bool, sel selection) (Plan, error) {
 	id, err := gitwt.Identify(dir)
 	if err != nil {
 		return Plan{}, err
@@ -275,6 +290,9 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		return Plan{}, err
 	}
 
+	if len(sel.only) > 0 && (ws == nil || !ws.Scoped) {
+		return Plan{}, fmt.Errorf("--only picks components of a scenario, and %s runs in none", id.Root)
+	}
 	if ws == nil {
 		if m.SecretsEnv {
 			return Plan{}, errSecretsEnv("")
@@ -294,17 +312,44 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 	if variant != "" {
 		plan.Instance = ws.Name + "-" + variant
 	}
-	entry := map[string]bool{}
-	for _, name := range members {
-		entry[name] = true
-	}
-	plan.Workspace, plan.Member, plan.Group = ws, members[0], ws.Name
 	var cur *registry.Instance
 	if reg, err := registry.Read(); err == nil {
 		if c := reg.Instances[plan.Instance]; c != nil && c.Workspace == ws.Name {
 			cur = c
 		}
 	}
+	noEntry := false                    // no component of the checkout holt runs in is on
+	plan.DatasetKeys = ws.DatasetKeys() // of every dataset, so a key stays holt's while its component is off
+	if ws.Scoped {
+		on, err := componentsOn(ws, cur, up, sel)
+		if err != nil {
+			return Plan{}, err
+		}
+		for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+			if !on[name] {
+				plan.Off = append(plan.Off, name)
+			}
+		}
+		mine := members
+		members = slices.DeleteFunc(slices.Clone(members), func(n string) bool { return !on[n] })
+		if len(members) == 0 {
+			if len(sel.only) == 0 {
+				return Plan{}, fmt.Errorf("%s runs as %s of scenario %s, which is off (start: manual): holt up --only %s",
+					id.Root, plural("component", mine), ws.Name, strings.Join(mine, ","))
+			}
+			// Components named from another member's checkout: none runs from this
+			// one, so the first of them stands for the checkout holt up ran in.
+			members = []string{slices.Sorted(maps.Keys(on))[0]}
+			noEntry = true
+		}
+		plan.Whole = ws
+		ws = ws.Only(on)
+	}
+	entry := map[string]bool{}
+	for _, name := range members {
+		entry[name] = !noEntry
+	}
+	plan.Workspace, plan.Member, plan.Group = ws, members[0], ws.Name
 
 	// Every member's services, presets, hooks, links and secrets, read from
 	// the checkout it is bound to, in name order.
@@ -413,7 +458,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		}
 		plan.Secrets = plan.Secrets.Merge(layer)
 		// Its containers get its own secrets and the workspace's.
-		own := slices.Sorted(maps.Keys(ws.Secrets.Merge(mm.Secrets).Values))
+		own := slices.DeleteFunc(slices.Sorted(maps.Keys(ws.Secrets.Merge(mm.Secrets).Values)), func(n string) bool { return plan.DatasetKeys[n] })
 		switch {
 		case mem.Compose != nil:
 			plan.deliverTo(name, own, mm.SecretsEnv)
@@ -508,6 +553,56 @@ func resolve(dir, label string, labeled bool, scenario string, up bool) (Plan, e
 		return Plan{}, err
 	}
 	return plan, nil
+}
+
+// componentsOn is which components of scenario ws run; see selection. Off
+// holt up, they are the ones the instance runs, else the start: auto ones.
+func componentsOn(ws *workspace.Workspace, cur *registry.Instance, up bool, sel selection) (map[string]bool, error) {
+	on := map[string]bool{}
+	for _, name := range sel.only {
+		if _, ok := ws.Members[name]; !ok {
+			return nil, fmt.Errorf("--only %s: scenario %s has components %s", name, ws.Name, strings.Join(slices.Sorted(maps.Keys(ws.Members)), ", "))
+		}
+		on[name] = true
+	}
+	if sel.exact {
+		return on, nil
+	}
+	if cur != nil && (!up || cur.State == "up") {
+		for name := range cur.Members {
+			if _, ok := ws.Members[name]; ok {
+				on[name] = true
+			}
+		}
+		if !up && len(on) > 0 {
+			return on, nil
+		}
+	}
+	if len(sel.only) == 0 {
+		for name, m := range ws.Members {
+			if !m.Manual {
+				on[name] = true
+			}
+		}
+	}
+	if len(on) == 0 && !up {
+		// Nothing runs and nothing starts by default: a command other than up
+		// (holt dataset, holt ws) still reads the scenario as a whole.
+		for name := range ws.Members {
+			on[name] = true
+		}
+	}
+	if len(on) == 0 {
+		return nil, fmt.Errorf("every component of scenario %s is start: manual: holt up --only <component>, of %s", ws.Name, strings.Join(slices.Sorted(maps.Keys(ws.Members)), ", "))
+	}
+	return on, nil
+}
+
+func plural(word string, names []string) string {
+	if len(names) == 1 {
+		return word + " " + names[0]
+	}
+	return word + "s " + strings.Join(names, ", ")
 }
 
 // boundCheckout is where a member of an existing workspace instance runs.
@@ -792,6 +887,14 @@ type UpOptions struct {
 	Instance string // this recorded instance, from its own checkout and label
 	Scenario string // this scenario's instance, whatever repo dir is in
 	Capture  bool   // capture this run (refuse), whatever the config says
+	// Only turns on these components of a scenario as well as the ones
+	// running, in place of its start: auto ones; with Exact, these alone.
+	Only  []string
+	Exact bool
+	// Prune, with Exact, only takes away what Only leaves out: it rewrites
+	// the instance's files and removes those containers, and starts, runs and
+	// loads nothing (holt down --only).
+	Prune bool
 	// Config, when set, gets the compose file holt up would run, and up stops
 	// there: ports are allocated and recorded, and nothing starts, links or runs.
 	Config *[]byte
@@ -814,7 +917,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	if err := approveTrust(dir, opts.Scenario); err != nil {
 		return nil, nil, err
 	}
-	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, true)
+	plan, err := resolve(dir, opts.Label, opts.Label != "" || opts.Instance != "", opts.Scenario, true, selection{only: opts.Only, exact: opts.Exact})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -864,6 +967,8 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	}
 
 	var inst registry.Instance
+	var gone []string           // components on before and off now: their routes go
+	goneAt := map[string]bool{} // and the checkouts they ran from
 	err = registry.Update(func(r *registry.Registry) error {
 		cur := r.Instances[plan.Instance]
 		if cur == nil {
@@ -880,6 +985,13 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			cur.Project = plan.Project
 		}
 		root := plan.ID.Root
+		for name := range cur.Members {
+			if _, ok := plan.Members[name]; !ok {
+				gone = append(gone, name)
+				goneAt[cur.Members[name].Checkout] = true
+			}
+		}
+		cur.Off = plan.Off
 		cur.Workspace, cur.Label, cur.Member, cur.Members, cur.Hosts, cur.Env = "", "", plan.Member, plan.Members, plan.Hosts, plan.Env
 		cur.Subdomains = plan.Subdomains
 		cur.Profiles = plan.ComposeProfiles
@@ -894,6 +1006,8 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			// come up, for as long as a member still runs from it.
 			if anchor := memberAt(plan.Members, cur.Root); anchor != "" {
 				root = cur.Root
+			} else if memberAt(plan.Members, root) == "" {
+				root = plan.Members[plan.Member].Checkout // holt up ran where no component that is on runs
 			}
 			cur.Workspace, cur.Label, cur.Main, cur.Env = plan.Workspace.Name, plan.Label, plan.Label == "", nil
 			cur.Member = memberAt(plan.Members, root)
@@ -1058,6 +1172,9 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		}
 		return &inst, vars, nil
 	}
+	if opts.Prune {
+		return &inst, vars, o.prune(ctx, plan, &inst, vars, gone, goneAt)
+	}
 	runs, err := hookRuns(ctx, plan, &inst, vars)
 	if err != nil {
 		return nil, nil, err
@@ -1153,6 +1270,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if err := o.Driver.Up(ctx, &inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Restore: restore, Files: plan.ComposeSets, Profiles: plan.ComposeProfiles, Env: plan.ComposeEnv, Components: comps, Secrets: deliver}); err != nil {
 			return nil, nil, err
 		}
+	} else if len(gone) > 0 {
+		// The components turned off ran the only containers: stop them all.
+		if err := o.Driver.Down(ctx, &inst); err != nil {
+			return nil, nil, err
+		}
 	}
 	if restore != nil {
 		restored(restore)
@@ -1172,13 +1294,8 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			restore = &driver.Restore{Name: snap} // so seed and setup treat it as restored
 		}
 	}
-	for _, r := range runs {
-		if r.app {
-			continue
-		}
-		if err := envgen.Write(r.dir, inst.Name, r.vars, r.own); err != nil {
-			return nil, nil, err
-		}
+	if err := writeEnvs(&inst, runs, goneAt); err != nil {
+		return nil, nil, err
 	}
 	if err := setState(inst.Name, "up"); err != nil {
 		return nil, nil, err
@@ -1194,6 +1311,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 					warn("no route for %s: %v", rt.Host, err)
 				}
 			}
+			o.unrouteGone(ctx, &inst, gone)
 		}
 	}
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
@@ -1213,6 +1331,86 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		return nil, nil, err
 	}
 	return &inst, vars, runEach(runs, "after_up")
+}
+
+// prune is UpWith's end for holt down --only: the instance's compose file,
+// secret files, env files and routes without the components gone, whose
+// containers the driver removes. No hook, dataset or bootstrap step runs,
+// no secret is read, and nothing else starts or restarts.
+func (o Orchestrator) prune(ctx context.Context, plan Plan, inst *registry.Instance, vars []envgen.Var, gone []string, goneAt map[string]bool) error {
+	apps, err := appsOf(plan, inst)
+	if err != nil {
+		return err
+	}
+	var dedicated []catalog.Resolved
+	for _, s := range plan.Services {
+		if inst.Shared[s.Name] == "" {
+			dedicated = append(dedicated, s)
+		}
+	}
+	if plan.Network != nil {
+		for _, w := range inst.Wires {
+			if r, ok := plan.Network.Relays[w.Provider]; ok && w.Service == "" && w.Port == 0 {
+				r.Port = envgen.HostPort(inst, w)
+				plan.Network.Relays[w.Provider] = r
+			}
+		}
+	}
+	deliver, err := plan.secretFiles(inst)
+	if err != nil {
+		return err
+	}
+	comps := plan.components(inst)
+	if len(dedicated) > 0 || len(apps) > 0 || len(plan.ComposeFiles) > 0 || len(comps) > 0 {
+		err = o.Driver.Up(ctx, inst, driver.Spec{Services: dedicated, Apps: apps, Network: plan.Network, Files: plan.ComposeSets,
+			Profiles: plan.ComposeProfiles, Env: plan.ComposeEnv, Components: comps, Secrets: deliver, Prune: true})
+	} else {
+		err = o.Driver.Down(ctx, inst) // the components gone ran the only containers
+	}
+	if err != nil {
+		return err
+	}
+	runs, err := hookRuns(ctx, plan, inst, vars)
+	if err != nil {
+		return err
+	}
+	if err := writeEnvs(inst, runs, goneAt); err != nil {
+		return err
+	}
+	if o.Router != nil {
+		o.unrouteGone(ctx, inst, gone)
+	}
+	return nil
+}
+
+// writeEnvs writes each checkout's env file of the instance, and removes it
+// from the checkouts only components now off ran from.
+func writeEnvs(inst *registry.Instance, runs []hookRun, goneAt map[string]bool) error {
+	for _, r := range runs {
+		if r.app {
+			continue
+		}
+		if err := envgen.Write(r.dir, inst.Name, r.vars, r.own); err != nil {
+			return err
+		}
+	}
+	for dir := range goneAt {
+		if !slices.Contains(Checkouts(inst), dir) {
+			if err := envgen.Unwrite(dir, inst.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// unrouteGone removes the routes of components turned off.
+func (o Orchestrator) unrouteGone(ctx context.Context, inst *registry.Instance, gone []string) {
+	for _, name := range gone {
+		if err := o.Router.Remove(ctx, "holt-"+inst.Name+"-"+name); err != nil {
+			warn("route of %s, now off, not removed: %v", name, err)
+		}
+	}
 }
 
 // memberAt is the member bound to checkout, else "".
@@ -1336,6 +1534,33 @@ func afterCreate(inst *registry.Instance, runs []hookRun) error {
 }
 
 // Down stops services and keeps their data.
+// DownOnly stops these components of a scenario instance and leaves the
+// rest running as they are; with none left, it is Down.
+func (o Orchestrator) DownOnly(ctx context.Context, t Target, names []string) (*registry.Instance, error) {
+	inst, err := Find(t)
+	if err != nil {
+		return nil, err
+	}
+	if !inst.Scoped {
+		return nil, fmt.Errorf("--only picks components of a scenario, and %s is no scenario's instance", inst.Name)
+	}
+	for _, n := range names {
+		if _, ok := inst.Members[n]; !ok {
+			return nil, fmt.Errorf("component %s of %s is not running; running: %s", n, inst.Name, strings.Join(slices.Sorted(maps.Keys(inst.Members)), ", "))
+		}
+	}
+	rest := slices.DeleteFunc(slices.Sorted(maps.Keys(inst.Members)), func(n string) bool { return slices.Contains(names, n) })
+	if len(rest) == 0 || inst.State != "up" {
+		down, err := o.Down(ctx, t)
+		if down != nil {
+			down.State = "down"
+		}
+		return down, err
+	}
+	up, _, err := o.UpWith(ctx, inst.Root, UpOptions{Instance: inst.Name, Only: rest, Exact: true, Prune: true})
+	return up, err
+}
+
 func (o Orchestrator) Down(ctx context.Context, t Target) (*registry.Instance, error) {
 	inst, err := Find(t)
 	if err != nil {
@@ -1608,6 +1833,11 @@ func (p Plan) SecretVars(ctx context.Context, purpose string, vars []envgen.Var)
 	// Before the empty case: a config with no secrets may still have widened, as its network.
 	if err := approve(p, false); err != nil {
 		return nil, err
+	}
+	if len(p.DatasetKeys) > 0 {
+		// A dataset key is holt's, for loading datasets: no process gets it.
+		p.Secrets.Values = maps.Clone(p.Secrets.Values)
+		maps.DeleteFunc(p.Secrets.Values, func(n string, _ secrets.Value) bool { return p.DatasetKeys[n] })
 	}
 	if len(p.Secrets.Values) == 0 {
 		return nil, nil

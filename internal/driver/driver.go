@@ -40,6 +40,9 @@ type Spec struct {
 	Secrets map[string]Delivery
 	// Config, when set, gets the rendered compose file, and Up does nothing else.
 	Config *[]byte
+	// Prune writes the compose file and removes the containers it no longer
+	// has, and nothing else: it builds, starts and recreates nothing.
+	Prune bool
 }
 
 // SecretDir is where a container finds the secrets holt delivers to it.

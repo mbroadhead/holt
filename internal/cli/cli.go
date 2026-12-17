@@ -87,12 +87,15 @@ func Root() *cobra.Command {
 
 	var from, label string
 	var upStart, upCapture bool
+	var upOnly, downOnly []string
 	up := &cobra.Command{
 		Use:   "up [WORKSPACE]",
 		Short: "Start this checkout's services and write .holt/env",
 		Long: "Starts the instance of this checkout: in a workspace, the one of its branch (or of --label),\n" +
 			"with every member. WORKSPACE names the workspace or scenario when the repo is in several,\n" +
-			"over holt.local.yml's workspace:. --instance starts a recorded instance from anywhere.",
+			"over holt.local.yml's workspace:. --instance starts a recorded instance from anywhere.\n" +
+			"In a scenario, it starts the start: auto components; --only names the ones to start in\n" +
+			"their place. Either way, components already running keep running: holt down --only stops one.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if instanceFlag != "" && label != "" {
@@ -105,11 +108,14 @@ func Root() *cobra.Command {
 				}
 				scenario = args[0]
 			}
-			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag, Scenario: scenario, Capture: upCapture})
+			inst, _, err := o.UpWith(cmd.Context(), cwd(), orchestrator.UpOptions{From: from, Label: label, Instance: instanceFlag, Scenario: scenario, Capture: upCapture, Only: upOnly})
 			if err != nil {
 				return err
 			}
 			fmt.Printf("%s is up: %s\n", inst.Name, portList(inst))
+			if len(inst.Off) > 0 {
+				fmt.Printf("off: %s (holt up --only %s starts them)\n", strings.Join(inst.Off, ", "), strings.Join(inst.Off, ","))
+			}
 			if url, err := webURL(cmd.Context(), seenFrom(inst, cwd())); err == nil {
 				fmt.Println(url)
 			}
@@ -123,13 +129,28 @@ func Root() *cobra.Command {
 	up.Flags().StringVar(&label, "label", "", "a workspace instance of this label (<workspace>-<label>) instead of the branch's")
 	up.Flags().BoolVar(&upStart, "start", false, "then start every host member's web process, as holt start --all web")
 	up.Flags().BoolVar(&upCapture, "capture", false, "capture this run: log every outbound lookup and connection, refuse them; see holt capture")
+	up.Flags().StringSliceVar(&upOnly, "only", nil, "a scenario's components to start, in place of its start: auto ones (a,b)")
 	root.AddCommand(up)
 
-	root.AddCommand(&cobra.Command{
+	down := &cobra.Command{
 		Use:   "down",
 		Short: "Stop this checkout's services; data is kept",
+		Long:  "Stops every service of the instance. In a scenario, --only stops those components and leaves the rest running.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if len(downOnly) > 0 {
+				inst, err := o.DownOnly(cmd.Context(), target(), downOnly)
+				if err != nil {
+					return err
+				}
+				if inst.State != "up" {
+					stopStarted(inst.Name, "")
+					fmt.Printf("%s is down\n", inst.Name)
+					return nil
+				}
+				fmt.Printf("%s: %s off; still up: %s\n", inst.Name, strings.Join(downOnly, ", "), strings.Join(slices.Sorted(maps.Keys(inst.Members)), ", "))
+				return nil
+			}
 			inst, err := o.Down(cmd.Context(), target())
 			if err != nil {
 				return err
@@ -138,7 +159,9 @@ func Root() *cobra.Command {
 			fmt.Printf("%s is down\n", inst.Name)
 			return nil
 		},
-	})
+	}
+	down.Flags().StringSliceVar(&downOnly, "only", nil, "a scenario's components to stop, leaving the rest running (a,b)")
+	root.AddCommand(down)
 
 	var yes bool
 	destroy := &cobra.Command{
@@ -209,6 +232,9 @@ func Root() *cobra.Command {
 			fmt.Fprintln(w, "SERVICE\tVERSION\tPORT\tSTATE\tHEALTH")
 			for _, s := range sts {
 				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", s.Service, inst.Services[s.Service], inst.Ports[s.Service], s.State, s.Health)
+			}
+			for _, c := range inst.Off {
+				fmt.Fprintf(w, "%s\t\t\toff\t\n", c) // a start: manual component left off: holt up --only starts it
 			}
 			if err := w.Flush(); err != nil {
 				return err

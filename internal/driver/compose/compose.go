@@ -202,6 +202,9 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err = os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
 		return err
 	}
+	if spec.Prune {
+		return prune(ctx, inst, doc, spec)
+	}
 	if gainsSubnet(inst, doc) {
 		// Compose moves such a network under running containers and reconnects
 		// them without their aliases, so names stop resolving. Volumes stay.
@@ -340,6 +343,42 @@ func Watch(ctx context.Context, inst *registry.Instance, services []string) erro
 	cmd := command(ctx, inst, append([]string{"watch", "--no-up"}, services...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// prune writes doc, the instance without what was turned off, and removes
+// the containers no longer in it, their sidecars included. --no-recreate
+// leaves every other container as it runs, with the config it started with.
+func prune(ctx context.Context, inst *registry.Instance, doc map[string]any, spec driver.Spec) error {
+	if err := applySecrets(doc, spec.Secrets, nil, ""); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file(inst), data, 0o644); err != nil {
+		return err
+	}
+	if err := run(ctx, inst, "up", "--no-start", "--no-recreate", "--no-build", "--remove-orphans"); err != nil {
+		return err
+	}
+	// up removes orphan containers, not networks: those of what was turned off go here.
+	nets, _ := doc["networks"].(map[string]any)
+	out, err := exec.CommandContext(ctx, "docker", "network", "ls", "--filter", "label=com.docker.compose.project="+Project(inst),
+		"--format", `{{.Label "com.docker.compose.network"}} {{.Name}}`).Output()
+	if err != nil {
+		return fmt.Errorf("docker network ls for %s: %w", inst.Name, err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		key, name, ok := strings.Cut(line, " ")
+		if _, kept := nets[key]; !ok || kept || key == "default" {
+			continue
+		}
+		if out, err := exec.CommandContext(ctx, "docker", "network", "rm", name).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "holt: network %s, no longer used, not removed: %s\n", name, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 // Down stops and removes containers; named volumes, and so data, stay.
