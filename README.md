@@ -43,7 +43,7 @@ seed: { strategy: clone }  # new worktrees copy the main checkout's postgres dat
 YML
 holt up          # adopt, allocate ports, start, wait for health, write .holt/env
 holt status      # this instance
-holt status -a   # the whole machine: workspaces, scenarios, instances, services, health
+holt status -a   # the whole machine: workspaces, scenarios, instances, services, health; flags idle and left-over instances
 holt ls          # every instance on the machine
 holt env         # --format sh|dotenv|json
 holt config      # what holt up would run: the env, then the compose file; allocates ports, starts nothing
@@ -59,7 +59,7 @@ holt sh postgres              # psql on the database DATABASE_URL names (the ser
 holt sh redis -- redis-cli info   # or any command there; exit status passes through
 holt down        # stop, keep data
 holt destroy     # stop, delete data, release ports
-holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale instances, env loading
+holt doctor      # Docker, Caddy, port 80, *.localhost DNS, stale, idle and left-over instances, routes that answer 502, env loading
 holt docs        # this guide and a command reference from the binary, in the browser
 holt clone <url>     # clone to config.yml's clones, e.g. ~/src/{host}/{owner}/{repo}
 holt migrate         # move this repo's main checkout to its clones path; worktrees and instances follow

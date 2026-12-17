@@ -980,6 +980,10 @@ func Root() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			checks := doctor.Run(cmd.Context(), cwd())
+			// Without Docker there is no overview; the docker engine check says why.
+			if ov, err := o.Overview(cmd.Context()); err == nil {
+				checks = append(checks, doctor.Instances(ov)...)
+			}
 			failed := 0
 			for _, c := range checks {
 				if c.Status == doctor.Fail {

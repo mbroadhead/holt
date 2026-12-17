@@ -278,3 +278,48 @@ func foreignFix(e caddy.ForeignError) string {
 	}
 	return fmt.Sprintf("use that state dir (HOLT_STATE_DIR=%s), or stop its router first: HOLT_STATE_DIR=%s holt router down", e.Owner, e.Owner)
 }
+
+// Instances flags, from holt status --all's overview, what is likely left
+// over: an idle instance, a project instance a workspace instance supersedes,
+// and a route of a running instance that nothing serves (it answers 502).
+func Instances(ov orchestrator.Overview) []Check {
+	var out []Check
+	for _, g := range ov.Groups {
+		for _, oi := range g.Instances {
+			inst := oi.Instance
+			left := "holt destroy --instance " + inst.Name + " removes it and its data; holt down --instance " + inst.Name + " only stops it"
+			switch {
+			case oi.Idle && len(oi.RunsIn) > 0:
+				out = append(out, Check{"instance " + inst.Name, Warn,
+					"up, but nothing runs; its checkout runs in " + strings.Join(oi.RunsIn, ", "), left})
+				continue
+			case oi.Idle:
+				out = append(out, Check{"instance " + inst.Name, Warn, "up, but no container runs and nothing serves its ports", left})
+				continue
+			case len(oi.RunsIn) > 0:
+				out = append(out, Check{"instance " + inst.Name, Warn,
+					"its checkout also runs in " + strings.Join(oi.RunsIn, ", "), "if it is left over: " + left})
+			}
+			for _, k := range orchestrator.HostKeys(inst) {
+				if oi.Hosts[k] != orchestrator.HostStopped || inst.Ports[k] == 0 {
+					continue
+				}
+				out = append(out, Check{"route " + inst.Name + " " + k, Warn,
+					fmt.Sprintf("nothing listens on port %d, so its URL answers 502", inst.Ports[k]),
+					"holt start in " + memberRoot(inst, k) + ", or holt status --all to see what runs"})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []Check{{"instances", OK, "every instance that is up serves its ports", ""}}
+	}
+	return out
+}
+
+// memberRoot is the checkout that serves inst's port key.
+func memberRoot(inst *registry.Instance, key string) string {
+	if m, ok := inst.Members[key]; ok && m.Checkout != "" {
+		return m.Checkout
+	}
+	return inst.Root
+}

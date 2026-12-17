@@ -289,16 +289,15 @@ func printOverview(out io.Writer, ov orchestrator.Overview, url func(inst *regis
 		for _, oi := range g.Instances {
 			inst := oi.Instance
 			name, state := inst.Name, inst.State
+			if oi.Idle {
+				state = "idle"
+			}
 			line := func(rest string) {
 				row(name, state, rest)
 				name, state = "", ""
 			}
-			keys := slices.Sorted(maps.Keys(inst.Members))
-			if len(keys) == 0 {
-				keys = []string{"web"}
-			}
-			for _, k := range keys {
-				line(fmt.Sprintf("%s\t%s\t\t\t%s", k, port(inst.Ports[k]), url(inst, k)))
+			for _, k := range orchestrator.HostKeys(inst) {
+				line(fmt.Sprintf("%s\t%s\t%s\t\t%s", k, port(inst.Ports[k]), oi.Hosts[k], url(inst, k)))
 			}
 			for _, s := range oi.Services {
 				line(fmt.Sprintf("%s\t%s\t%s\t%s\t", s.Service, port(inst.Ports[s.Service]), s.State, s.Health))
@@ -317,5 +316,47 @@ func printOverview(out io.Writer, ov orchestrator.Overview, url func(inst *regis
 			row("-", "", "\t\t\t\t")
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, n := range OverviewNotes(ov) {
+		fmt.Fprintf(out, "\n%s", n)
+	}
+	return nil
+}
+
+// OverviewNotes explain the instances that are likely left over: idle ones,
+// and project instances whose checkout a workspace instance runs.
+func OverviewNotes(ov orchestrator.Overview) []string {
+	var notes []string
+	for _, g := range ov.Groups {
+		for _, oi := range g.Instances {
+			inst := oi.Instance
+			var why []string
+			if oi.Idle {
+				var ps []string
+				for _, k := range orchestrator.HostKeys(inst) {
+					if p := inst.Ports[k]; p != 0 {
+						ps = append(ps, strconv.Itoa(p))
+					}
+				}
+				why = append(why, "is up, but no container runs and nothing listens on port "+strings.Join(ps, ", ")+", so its URL answers 502.")
+			}
+			if len(oi.RunsIn) > 0 {
+				why = append(why, "Its checkout also runs in "+strings.Join(oi.RunsIn, ", ")+".")
+			}
+			if len(why) == 0 {
+				continue
+			}
+			if !oi.Idle {
+				why[0] = "is up. " + why[0]
+			}
+			fix := "holt destroy --instance " + inst.Name + " removes it and its data; holt down --instance " + inst.Name + " only stops it."
+			if !oi.Idle {
+				fix = "If it is left over: " + fix
+			}
+			notes = append(notes, fmt.Sprintf("%s %s\n  %s\n", inst.Name, strings.Join(why, " "), fix))
+		}
+	}
+	return notes
 }
