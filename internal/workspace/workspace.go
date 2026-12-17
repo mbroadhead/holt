@@ -63,6 +63,8 @@ type Workspace struct {
 	Scoped bool   `yaml:"-"` // compose services are named per component
 	Wires  []Wire `yaml:"-"`
 	Data   Data   `yaml:"-"`
+	// Dropped are wires to a component that is off, set by Only.
+	Dropped []Wire `yaml:"-"`
 }
 
 // Member is one repo of the workspace. Without compose it runs on the host,
@@ -93,6 +95,8 @@ type Member struct {
 	Preset    string                      `yaml:"preset"`
 	Processes map[string]manifest.Process `yaml:"processes"`
 	LinkFiles []string                    `yaml:"link_files"`
+	// Manual: a scenario component that only holt up --only starts.
+	Manual bool `yaml:"-"`
 }
 
 // Implicit is the name of the component a repo without components: is.

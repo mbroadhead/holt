@@ -55,6 +55,9 @@ type scenarioComponent struct {
 	Preset    string                      `yaml:"preset"`
 	Processes map[string]manifest.Process `yaml:"processes"`
 	LinkFiles []string                    `yaml:"link_files"`
+	// Start is auto (the default): holt up starts it; or manual: only
+	// holt up --only <component> does.
+	Start string `yaml:"start"`
 }
 
 // Data is a scenario's data policy.
@@ -184,6 +187,11 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 		if c.Compose != nil && len(c.ComposeFiles) > 0 {
 			return nil, fmt.Errorf("%s: component %s: compose builds one container and compose_files brings its own; keep one", file, name)
 		}
+		switch c.Start {
+		case "", "auto", "manual":
+		default:
+			return nil, fmt.Errorf("%s: component %s: start %q: use auto or manual", file, name, c.Start)
+		}
 		var files []string
 		for _, f := range c.ComposeFiles {
 			f = expand(f, filepath.Dir(file))
@@ -193,7 +201,7 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 			files = append(files, f)
 		}
 		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL, Preset: c.Preset, Processes: c.Processes, LinkFiles: c.LinkFiles,
-			ComposeFiles: files, Provides: c.Provides}
+			ComposeFiles: files, Provides: c.Provides, Manual: c.Start == "manual"}
 	}
 	for _, k := range slices.Sorted(maps.Keys(sf.Wire)) {
 		cm, pm := wireEnd.FindStringSubmatch(k), wireOutput.FindStringSubmatch(sf.Wire[k])
@@ -224,4 +232,71 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 // its component is named open or given an allow list.
 func (ws *Workspace) Sealed() bool {
 	return ws.Network != nil && ws.Network.Default.Egress.Mode == "deny"
+}
+
+// Only is the scenario with just the components on: its members, and the
+// wires, datasets, bootstrap steps and egress of components that are off
+// left out. A wire from a component that is on to one that is off goes to
+// Dropped, for the error that names it.
+func (ws *Workspace) Only(on map[string]bool) *Workspace {
+	out := *ws
+	out.Members, out.Datasets, out.Bootstrap, out.Wires, out.Dropped = map[string]Member{}, map[string]dataset.Dataset{}, nil, nil, nil
+	for name, m := range ws.Members {
+		if on[name] {
+			out.Members[name] = m
+		}
+	}
+	for _, w := range ws.Wires {
+		switch {
+		case !on[w.Consumer]:
+		case !on[w.Provider]:
+			out.Dropped = append(out.Dropped, w)
+		default:
+			out.Wires = append(out.Wires, w)
+		}
+	}
+	offData := map[string]bool{}
+	for name, d := range ws.Datasets {
+		comp, _, scoped := strings.Cut(d.Service, "--")
+		if d.In != "" && !on[d.In] || scoped && !on[comp] {
+			offData[name] = true
+			continue
+		}
+		out.Datasets[name] = d
+	}
+	for _, s := range ws.Bootstrap {
+		if s.In != "" && !on[s.In] || offData[s.After] {
+			continue
+		}
+		out.Bootstrap = append(out.Bootstrap, s)
+	}
+	if ws.Network != nil {
+		nw := *ws.Network
+		nw.Egress = map[string]Egress{}
+		for name, e := range ws.Network.Egress {
+			if _, comp := ws.Members[name]; !comp || on[name] {
+				nw.Egress[name] = e // a catalog service's, or an on component's
+			}
+		}
+		// <component>--<service> containers of a component that is off are not there to answer.
+		offContainer := func(c string) bool { comp, _, ok := strings.Cut(c, "--"); return ok && !on[comp] }
+		nw.Intercept = maps.Clone(ws.Network.Intercept)
+		maps.DeleteFunc(nw.Intercept, func(_ string, i Intercept) bool { return offContainer(i.To) })
+		nw.CABundle = maps.Clone(ws.Network.CABundle)
+		maps.DeleteFunc(nw.CABundle, func(c string, _ bool) bool { return offContainer(c) })
+		out.Network = &nw
+	}
+	return &out
+}
+
+// DatasetKeys are the secrets its datasets decrypt with: holt's own, for
+// loading them, never a container's or a process's.
+func (ws *Workspace) DatasetKeys() map[string]bool {
+	keys := map[string]bool{}
+	for _, d := range ws.Datasets {
+		if d.Key != "" {
+			keys[d.Key] = true
+		}
+	}
+	return keys
 }

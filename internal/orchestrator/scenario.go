@@ -435,6 +435,12 @@ func (p *Plan) wires() ([]registry.Wire, error) {
 			}
 		}
 	}
+	for _, w := range p.Workspace.Dropped {
+		if need, ok := p.Needs[w.Consumer][w.Need]; ok && !need.Optional || !ok && len(p.Needs[w.Consumer]) == 0 {
+			return nil, fmt.Errorf("component %s needs %s from %s, which is off: holt up --only %s,%s, or make the need optional: true",
+				w.Consumer, w.Need, w.Provider, w.Consumer, w.Provider)
+		}
+	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("scenario %s does not wire %s: add wire: { %s: <component>.<output> }", p.Workspace.Name, strings.Join(missing, ", "), missing[0])
 	}

@@ -302,6 +302,9 @@ func printOverview(out io.Writer, ov orchestrator.Overview, url func(inst *regis
 			for _, s := range oi.Services {
 				line(fmt.Sprintf("%s\t%s\t%s\t%s\t", s.Service, port(inst.Ports[s.Service]), s.State, s.Health))
 			}
+			for _, c := range inst.Off {
+				line(fmt.Sprintf("%s\t\toff\t\t", c))
+			}
 		}
 		for _, s := range g.Servers {
 			row(s.Name, "shared", fmt.Sprintf("%s\t%d\t\t\t", s.Service, s.Port))

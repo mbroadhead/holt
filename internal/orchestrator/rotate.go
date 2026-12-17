@@ -44,9 +44,13 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	if p.Workspace == nil {
 		return nil, errors.New("datasets are in workspace files, and this checkout is in none")
 	}
+	sets := p.Workspace.Datasets
+	if p.Whole != nil {
+		sets = p.Whole.Datasets // a component that is off still has its files encrypted to the key
+	}
 	var names []string
-	for _, n := range slices.Sorted(maps.Keys(p.Workspace.Datasets)) {
-		if p.Workspace.Datasets[n].Key == name {
+	for _, n := range slices.Sorted(maps.Keys(sets)) {
+		if sets[n].Key == name {
 			names = append(names, n)
 		}
 	}
@@ -96,7 +100,7 @@ func (p Plan) RotateKey(ctx context.Context, name, dir string) ([]Rotated, error
 	}
 	var out []Rotated
 	for _, n := range names {
-		d := p.Workspace.Datasets[n]
+		d := sets[n]
 		src, err := dataset.Fetch(ctx, d.URL, d.SHA256, downloads())
 		if err != nil {
 			return nil, fmt.Errorf("dataset %s: %w", n, err)

@@ -85,6 +85,7 @@ type Instance struct {
 	Wires     []Wire            `json:"wires,omitempty"`
 	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
+	Off       []string          `json:"off,omitempty"`     // a scenario's components left off (start: manual)
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	// Subdomains names the port keys (a member's, or web) whose route takes
 	// every <label>.<host> too.
