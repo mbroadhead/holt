@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os/exec"
 	"slices"
 	"sort"
@@ -411,6 +412,98 @@ type OverviewGroup struct {
 type OverviewInstance struct {
 	Instance *registry.Instance     `json:"instance"`
 	Services []driver.ServiceStatus `json:"services"` // asked of the driver only while the instance is up
+	// Hosts is, while the instance is up, what serves each of its web or
+	// member ports: listening (something answers), running (a process holt
+	// started is alive but nothing answers yet), stopped (its route answers
+	// 502), or "" for a key with neither a port nor a process.
+	Hosts map[string]string `json:"hosts,omitempty"`
+	// Idle: up, yet no container runs and nothing serves its ports. Its ports
+	// and routes are held for nothing.
+	Idle bool `json:"idle,omitempty"`
+	// RunsIn names the workspace instances that run this project instance's
+	// checkout as a member: the project instance is likely left over.
+	RunsIn []string `json:"runs_in,omitempty"`
+}
+
+// Host states of OverviewInstance.Hosts.
+const (
+	HostListening = "listening"
+	HostRunning   = "running"
+	HostStopped   = "stopped"
+)
+
+// HostKeys are an instance's web or member port keys, as holt status lists them.
+func HostKeys(inst *registry.Instance) []string {
+	if len(inst.Members) == 0 {
+		return []string{"web"}
+	}
+	return slices.Sorted(maps.Keys(inst.Members))
+}
+
+// answers reports whether something accepts connections on a loopback port.
+var answers = func(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// hostState is what serves inst's port key: see OverviewInstance.Hosts.
+func hostState(inst *registry.Instance, key string) string {
+	if p := inst.Ports[key]; p != 0 && answers(p) {
+		return HostListening
+	}
+	for _, p := range slices.Concat(inst.Procs, inst.Started) {
+		mine := p.Member == key || p.Member == "" && (key == "web" || key == inst.Member)
+		if mine && registry.Alive(p.Pid) {
+			return HostRunning
+		}
+	}
+	if inst.Ports[key] == 0 {
+		return "" // nothing to serve: no port, no process
+	}
+	return HostStopped
+}
+
+// annotate fills oi's Hosts and Idle.
+func (oi *OverviewInstance) annotate() {
+	inst := oi.Instance
+	if inst.State != "up" {
+		return
+	}
+	oi.Hosts = map[string]string{}
+	oi.Idle = true
+	for _, k := range HostKeys(inst) {
+		oi.Hosts[k] = hostState(inst, k)
+		if oi.Hosts[k] == HostListening || oi.Hosts[k] == HostRunning {
+			oi.Idle = false
+		}
+	}
+	for _, s := range oi.Services {
+		if s.State == "running" {
+			oi.Idle = false
+		}
+	}
+}
+
+// runsIn names the workspace instances of reg with a member checked out at root.
+func runsIn(reg *registry.Registry, root string) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(reg.Instances)) {
+		inst := reg.Instances[name]
+		if inst.Workspace == "" {
+			continue
+		}
+		for _, m := range inst.Members {
+			if m.Checkout == root {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Overview reads every workspace file and the registry, and asks the driver
@@ -447,8 +540,13 @@ func (o Orchestrator) Overview(ctx context.Context) (Overview, error) {
 				return Overview{}, fmt.Errorf("%s: %w", name, err)
 			}
 		}
+		oi := OverviewInstance{Instance: inst, Services: sts}
+		oi.annotate()
+		if inst.Workspace == "" {
+			oi.RunsIn = runsIn(reg, inst.Root)
+		}
 		g := group(Group(inst))
-		g.Instances = append(g.Instances, OverviewInstance{Instance: inst, Services: sts})
+		g.Instances = append(g.Instances, oi)
 	}
 	for _, name := range slices.Sorted(maps.Keys(reg.Servers)) {
 		g := group(reg.Servers[name].Group)

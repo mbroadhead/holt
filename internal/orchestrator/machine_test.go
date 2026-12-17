@@ -231,3 +231,46 @@ func TestOverviewGroupsInstancesAndListsIdleWorkspaces(t *testing.T) {
 		t.Errorf("workspace group: %+v", shop)
 	}
 }
+
+// An up instance with no running container and nothing on its port is idle;
+// one whose port answers, or whose holt start process lives, is not. A
+// project instance whose checkout a workspace instance runs names it.
+func TestOverviewFlagsIdleAndSupersededInstances(t *testing.T) {
+	listening := map[int]bool{20012: true}
+	orig := answers
+	answers = func(p int) bool { return listening[p] }
+	t.Cleanup(func() { answers = orig })
+	orphan := &registry.Instance{Name: "plugin", Project: "plugin", Root: "/src/plugin", State: "up", Ports: map[string]int{"web": 20003}}
+	ws := &registry.Instance{Name: "shop", Workspace: "shop", State: "up", Ports: map[string]int{"storefront": 20012, "proxy": 20012},
+		Members: map[string]registry.Member{"storefront": {Checkout: "/src/plugin"}}}
+	starting := &registry.Instance{Name: "api", Project: "api", Root: "/src/api", State: "up", Ports: map[string]int{"web": 20000},
+		Started: []registry.Proc{{Pid: os.Getpid(), Command: "web"}}}
+	down := &registry.Instance{Name: "old", Project: "old", Root: "/src/old", State: "down", Ports: map[string]int{"web": 20020}}
+	exited := &registry.Instance{Name: "billing", Project: "billing", Root: "/src/billing", State: "up", Ports: map[string]int{"web": 20004}}
+	reg := &registry.Registry{Instances: map[string]*registry.Instance{"plugin": orphan, "shop": ws, "api": starting, "old": down, "billing": exited}}
+
+	check := func(inst *registry.Instance, sts []driver.ServiceStatus, idle bool, host string) OverviewInstance {
+		t.Helper()
+		oi := OverviewInstance{Instance: inst, Services: sts}
+		oi.annotate()
+		if oi.Idle != idle || oi.Hosts[HostKeys(inst)[0]] != host {
+			t.Errorf("%s: idle %v hosts %v, want idle %v and %q", inst.Name, oi.Idle, oi.Hosts, idle, host)
+		}
+		return oi
+	}
+	check(orphan, nil, true, HostStopped)
+	check(ws, []driver.ServiceStatus{{Service: "proxy", State: "running"}}, false, HostListening)
+	check(starting, nil, false, HostRunning)
+	check(down, nil, false, "")
+	// A container that ran and exited keeps nothing up.
+	check(exited, []driver.ServiceStatus{{Service: "init", State: "exited"}}, true, HostStopped)
+	// Up containers with a stopped host process: not idle, but its port is reported stopped.
+	check(exited, []driver.ServiceStatus{{Service: "db", State: "running"}}, false, HostStopped)
+
+	if got := runsIn(reg, "/src/plugin"); len(got) != 1 || got[0] != "shop" {
+		t.Errorf("runsIn: %v", got)
+	}
+	if got := runsIn(reg, "/src/api"); len(got) != 0 {
+		t.Errorf("runsIn api: %v", got)
+	}
+}
