@@ -91,7 +91,7 @@ type Plan struct {
 	Provides      map[string]map[string]manifest.Provide // each component's outputs
 	Needs         map[string]map[string]manifest.Need    // each component's inputs
 	Processes     map[string]map[string]catalog.Process  // each component's host processes
-	Scripts       map[string]map[string]string           // each member's scripts
+	Scripts       map[string]map[string]string           // each member's scripts; "": a single checkout's
 	Expose        map[string][]int                       // container ports outputs need published, by <component>--<service>
 	Wires         []registry.Wire
 	Off           []string             // components left off: start: manual ones not asked for
@@ -286,7 +286,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
 		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native,
-		Env: m.Env, Subdomains: map[string]bool{}}
+		Env: m.Env, Subdomains: map[string]bool{}, Scripts: map[string]map[string]string{"": m.Scripts}}
 	if m.WebSubdomains {
 		plan.Subdomains["web"] = true
 	}
@@ -1816,8 +1816,8 @@ func ProcessOf(inst *registry.Instance, member, name string) (catalog.Process, e
 // its holt.yml and workspace file define them.
 func Scripts(inst *registry.Instance, member string) (map[string]string, error) {
 	if inst.Workspace == "" {
-		m, err := manifest.Load(inst.Root)
-		return m.Scripts, err
+		plan, err := Resolve(inst.Root) // the component it runs, as ProcessOf reads processes
+		return plan.Scripts[""], err
 	}
 	plan, err := ResolveInstance(inst)
 	if err != nil {

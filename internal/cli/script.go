@@ -72,11 +72,30 @@ func scriptCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// "$@" hands the script the arguments after its name, as they were typed.
-			argv := append([]string{"sh", "-c", line + ` "$@"`, name}, args[1:]...)
+			argv, err := scriptArgv(name, line, args[1:])
+			if err != nil {
+				return err
+			}
 			return syscall.Exec(sh, argv, hooks.Environ(vars)) // with HOLT_BIN, as a hook gets
 		},
 	}
 	cmd.Flags().SetInterspersed(false) // flags after the name are the script's
 	return cmd
+}
+
+// scriptArgv is sh running a script with args: appended to a one-line
+// command, as "$@" ($1...) of a multi-line one.
+func scriptArgv(name, line string, args []string) ([]string, error) {
+	line = strings.TrimSpace(line)
+	if !strings.Contains(line, "\n") {
+		// What would cut the appended arguments off the command.
+		switch {
+		case strings.Contains(line, " #") || strings.Contains(line, "\t#"):
+			return nil, fmt.Errorf("script %s: a # comment would swallow its arguments; move it out of the command, or write the script over several lines and use \"$@\"", name)
+		case strings.HasSuffix(line, "&") || strings.HasSuffix(line, ";"):
+			return nil, fmt.Errorf("script %s ends in %s, which would split its arguments off the command; drop it", name, line[len(line)-1:])
+		}
+		line += ` "$@"`
+	}
+	return append([]string{"sh", "-c", line, name}, args...), nil
 }

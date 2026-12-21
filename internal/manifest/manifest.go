@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -188,6 +190,14 @@ func Load(root string) (Manifest, error) {
 			}
 			m.Processes[k] = v
 		}
+		if err := CheckScripts(part.Scripts); err != nil {
+			return m, fmt.Errorf("%s: %w", filepath.Join(root, name), err)
+		}
+		for _, c := range part.Components {
+			if err := CheckScripts(c.Scripts); err != nil {
+				return m, fmt.Errorf("%s: %w", filepath.Join(root, name), err)
+			}
+		}
 		for k, v := range part.Scripts {
 			if m.Scripts == nil {
 				m.Scripts = map[string]string{}
@@ -240,6 +250,17 @@ func Load(root string) (Manifest, error) {
 		m.Secrets = m.Secrets.Merge(part.Secrets.InCheckout(root))
 	}
 	return m, nil
+}
+
+// CheckScripts refuses a script with no command: holt script would run its
+// first argument in its place.
+func CheckScripts(scripts map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(scripts)) {
+		if strings.TrimSpace(scripts[name]) == "" {
+			return fmt.Errorf("script %s has no command", name)
+		}
+	}
+	return nil
 }
 
 func read(path string, into *Manifest) (bool, error) {

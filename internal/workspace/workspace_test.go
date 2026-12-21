@@ -258,36 +258,49 @@ bootstrap:
 	}
 }
 
-// A script naming a file beside the workspace file runs that file, and a
+// A script starting ./ runs the file beside the workspace file, and a
 // remote source's trust names its blob: a pull changing the file asks again.
+// Any other command is the checkout's, even where the folder has that file.
 func TestScriptBesideWorkspaceFile(t *testing.T) {
 	src, _ := filepath.EvalSymlinks(t.TempDir())
 	gitInit(t, src)
 	os.MkdirAll(filepath.Join(src, "ach", "bin"), 0o755)
 	login := filepath.Join(src, "ach", "bin", "login")
-	if got := besideFile("ach/bin/login admin", src); got != "ach/bin/login admin" {
-		t.Fatalf("a missing file resolved: %s", got)
+	if _, err := besideFile("./ach/bin/login admin", src); err == nil {
+		t.Fatal("a missing file resolved")
 	}
 	os.WriteFile(login, []byte("#!/bin/sh\necho v1\n"), 0o755)
+	os.Symlink(login, filepath.Join(src, "link"))
 	for cmd, want := range map[string]string{
-		"ach/bin/login admin": "'" + login + "' admin",
-		"ach/bin/login":       "'" + login + "'",
-		"bin/login":           "bin/login", // the checkout's
-		"/usr/bin/true":       "/usr/bin/true",
-		"echo hi":             "echo hi",
+		"./ach/bin/login admin": "'" + login + "' admin",
+		"./ach/bin/login":       "'" + login + "'",
+		"ach/bin/login":         "ach/bin/login", // the checkout's, though the folder has one
+		"/usr/bin/true":         "/usr/bin/true",
+		"echo hi":               "echo hi",
 	} {
-		if got := besideFile(cmd, src); got != want {
-			t.Fatalf("besideFile(%q) = %q, want %q", cmd, got, want)
+		if got, err := besideFile(cmd, src); err != nil || got != want {
+			t.Fatalf("besideFile(%q) = %q %v, want %q", cmd, got, err, want)
 		}
 	}
+	for cmd, want := range map[string]string{
+		"./../etc/passwd": "leaves the workspace file's folder",
+		"./link":          "symlink",
+		"./ach/bin":       "no regular file",
+	} {
+		if _, err := besideFile(cmd, src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("besideFile(%q): %v, want %q", cmd, err, want)
+		}
+	}
+	os.Remove(filepath.Join(src, "link"))
 	lineAt := func() string {
 		exec.Command("git", "-C", src, "add", "-A").Run()
 		if out, err := exec.Command("git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x").CombinedOutput(); err != nil {
 			t.Fatalf("commit: %v %s", err, out)
 		}
+		cmd, _ := besideFile("./ach/bin/login", src)
 		got, err := trust(&Workspace{
 			Source:  &config.Source{Path: src},
-			Members: map[string]Member{"achsite": {Scripts: map[string]string{"login": besideFile("ach/bin/login", src)}}},
+			Members: map[string]Member{"achsite": {Scripts: map[string]string{"login": cmd}}},
 		})
 		if err != nil || len(got) != 1 {
 			t.Fatalf("trust %q %v", got, err)

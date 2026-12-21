@@ -320,19 +320,37 @@ func within(p, dir string) bool {
 	}
 }
 
-// besideFile is a script's command with its first word, when that is a
-// relative path to a file in dir (the workspace file's folder), made
-// absolute and single-quoted; any other command as it is, run from the checkout.
-func besideFile(cmd, dir string) string {
+// besideFile is a script's command with its first word, when that starts
+// ./, made the absolute path of that file in dir (the workspace file's
+// folder), single-quoted; any other command as it is, run from the checkout.
+// The file must be a regular file inside dir, reached through no symlink, so
+// the git blob trust pins is what runs.
+func besideFile(cmd, dir string) (string, error) {
 	first, rest, _ := strings.Cut(strings.TrimLeft(cmd, " \t"), " ")
-	if !strings.Contains(first, "/") || !relative(first) {
-		return cmd
+	rel, ok := strings.CutPrefix(first, "./")
+	if !ok {
+		return cmd, nil
 	}
-	p := filepath.Join(dir, first)
-	if fi, err := os.Stat(p); err != nil || fi.IsDir() || strings.Contains(p, "'") {
-		return cmd
+	if !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leaves the workspace file's folder", first)
 	}
-	return strings.TrimSpace("'" + p + "' " + rest)
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(root, rel)
+	if real, err := filepath.EvalSymlinks(p); err != nil {
+		return "", fmt.Errorf("%s: no such file beside the workspace file", first)
+	} else if real != p {
+		return "", fmt.Errorf("%s is or passes through a symlink; name the file itself", first)
+	}
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is no regular file", first)
+	}
+	if strings.Contains(p, "'") {
+		return "", fmt.Errorf("%s: a path with ' in it", p)
+	}
+	return strings.TrimSpace("'" + p + "' " + rest), nil
 }
 
 // scriptFile is the file besideFile made a script's command start with, if any.
@@ -701,7 +719,13 @@ func (ws *Workspace) check() error {
 			if !nameRE.MatchString(s) {
 				return fmt.Errorf("member %s script %q: use lowercase letters, digits and dashes", name, s)
 			}
-			m.Scripts[s] = besideFile(c, filepath.Dir(ws.File))
+			if strings.TrimSpace(c) == "" {
+				return fmt.Errorf("member %s script %s has no command", name, s)
+			}
+			var err error
+			if m.Scripts[s], err = besideFile(c, filepath.Dir(ws.File)); err != nil {
+				return fmt.Errorf("member %s script %s: %w", name, s, err)
+			}
 		}
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
