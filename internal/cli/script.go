@@ -64,9 +64,6 @@ func scriptCmd() *cobra.Command {
 			if err := os.Chdir(dir); err != nil {
 				return err
 			}
-			if err := orchestrator.Attach(inst.Name, seen.Self(), os.Getpid(), line); err != nil {
-				return err
-			}
 			sv, err := orchestrator.SecretEnv(cmd.Context(), orchestrator.Target{Instance: inst.Name, Member: member}, "script "+name)
 			if err != nil {
 				return err
