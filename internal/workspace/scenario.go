@@ -278,8 +278,12 @@ func (ws *Workspace) Only(on map[string]bool) *Workspace {
 				nw.Egress[name] = e // a catalog service's, or an on component's
 			}
 		}
-		// <component>--<service> containers of a component that is off are not there to answer.
-		offContainer := func(c string) bool { comp, _, ok := strings.Cut(c, "--"); return ok && !on[comp] }
+		// Containers of a component that is off, <component>--<service> or its own compose: one, are not there to answer.
+		offContainer := func(c string) bool {
+			comp, _, scoped := strings.Cut(c, "--")
+			_, own := ws.Members[c]
+			return (scoped || own) && !on[comp]
+		}
 		nw.Intercept = maps.Clone(ws.Network.Intercept)
 		maps.DeleteFunc(nw.Intercept, func(_ string, i Intercept) bool { return offContainer(i.To) })
 		nw.CABundle = maps.Clone(ws.Network.CABundle)

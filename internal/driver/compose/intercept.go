@@ -105,13 +105,23 @@ func captureNet(base uint32, i int) (subnet, ipRange, ip string) {
 	return ipv4(base) + "/28", ipv4(base) + "/29", ipv4(base + 14)
 }
 
-// smallSubnets gives each policy network that has no subnet yet a /27 from
-// the top of the instance's block. Docker's own pools hold about 31
+// smallSubnets gives each policy network that has no subnet yet a /27 of the
+// instance's block, from its top. Docker's own pools hold about 31
 // networks on a default install, and a policy takes one per container and
 // more, so a few instances would use them up. reserved is how much of the
-// block's bottom capture's networks hold. A network with more containers
-// than a /27 holds keeps Docker's choice, as all do once the block is full.
+// block's bottom capture's networks hold. A network keeps the subnet of the
+// file the instance last ran from, since Compose stops the containers of one
+// that moves; a new network takes none that file used, as Docker may still
+// hold it. A network with more containers than a /27 holds keeps Docker's
+// choice, as all do once the block is full.
 func smallSubnets(inst *registry.Instance, services, networks map[string]any, reserved uint32) {
+	base := netBase(inst)
+	held, slot := map[uint32]bool{}, map[string]uint32{}
+	for name, conf := range last(inst).Networks {
+		if at, ok := slotOf(conf, base); ok {
+			held[at], slot[name] = true, at
+		}
+	}
 	members := map[string]int{}
 	for _, raw := range services {
 		svc, _ := raw.(map[string]any)
@@ -138,18 +148,39 @@ func smallSubnets(inst *registry.Instance, services, networks map[string]any, re
 		if conf == nil {
 			conf = map[string]any{}
 		}
-		if top < reserved+32 {
-			return
-		}
-		// Every network holds a slot, taken or not: turning capture on moves the
-		// ingress networks to its own subnets, and the others must stay where they are.
-		top -= 32
 		if _, set := conf["ipam"]; set || members[name] > 28 { // 30 addresses, less the gateway and one to spare
 			continue
 		}
-		conf["ipam"] = map[string]any{"config": []any{map[string]any{"subnet": ipv4(netBase(inst)+top) + "/27"}}}
+		at, ok := slot[name]
+		if !ok || at < reserved {
+			for top -= 32; held[top]; top -= 32 {
+			}
+			if top < reserved || top >= 1024 { // below the block: the uint wrapped
+				continue // full; one named later may still have its slot
+			}
+			at = top
+		}
+		conf["ipam"] = map[string]any{"config": []any{map[string]any{"subnet": ipv4(base+at) + "/27"}}}
 		networks[name] = conf
 	}
+}
+
+// slotOf is where in the block at base a network's own /27 starts.
+func slotOf(conf map[string]any, base uint32) (uint32, bool) {
+	ipam, _ := conf["ipam"].(map[string]any)
+	list, _ := ipam["config"].([]any)
+	if len(list) != 1 {
+		return 0, false
+	}
+	first, _ := list[0].(map[string]any)
+	subnet, _ := first["subnet"].(string)
+	ip, n, err := net.ParseCIDR(subnet)
+	if err != nil || ip.To4() == nil {
+		return 0, false
+	}
+	at := binary.BigEndian.Uint32(ip.To4()) - base // wraps far past 1024 below base
+	ones, _ := n.Mask.Size()
+	return at, ones == 27 && at < 1024
 }
 
 // applyTrust adds the CA bundle, the intercept front end and the capture

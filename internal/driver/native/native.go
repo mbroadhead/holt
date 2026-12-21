@@ -244,6 +244,16 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if len(spec.Apps) > 0 || len(spec.Files) > 0 || spec.Network != nil {
 		return errors.New("the native driver runs catalog services only")
 	}
+	if spec.Prune {
+		for _, svc := range running(inst.Name) {
+			if !slices.ContainsFunc(spec.Services, func(s catalog.Resolved) bool { return s.Name == svc }) {
+				if err := stop(inst.Name, svc); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	for _, s := range spec.Services {
 		p, err := prepare(inst, s)
 		if err != nil {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/mbroadhead/holt/internal/driver"
 )
 
@@ -167,5 +169,30 @@ func TestSecretsEnvWhereHoltCannotRunFailsTheUp(t *testing.T) {
 	spec.Secrets["api"] = driver.Delivery{Files: spec.Secrets["api"].Files}
 	if _, _, err := envWraps(context.Background(), inst, doc, spec.Secrets); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// What keeps running keeps the secrets_env entrypoint of the last file.
+func TestLastWraps(t *testing.T) {
+	doc := func() map[string]any {
+		return map[string]any{"services": map[string]any{"api": map[string]any{"image": "x", "command": []any{"serve"}}, "db": map[string]any{"image": "y"}}}
+	}
+	deliver := map[string]driver.Delivery{"api": {Files: map[string]string{"KEY": "/s/KEY"}, Env: true}}
+	was := doc()
+	if err := applySecrets(was, deliver, map[string][]string{"api": {"/entry", "serve"}}, "/bin/holt"); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := yaml.Marshal(was)
+	var old lastDoc
+	if err := yaml.Unmarshal(want, &old); err != nil {
+		t.Fatal(err)
+	}
+	now := doc()
+	wrap, bin := lastWraps(old)
+	if err := applySecrets(now, deliver, wrap, bin); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := yaml.Marshal(now); string(got) != string(want) {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }

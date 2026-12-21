@@ -151,6 +151,44 @@ func TestManualComponentStartsOnlyWhenNamed(t *testing.T) {
 	}
 }
 
+// holt config changes nothing of what is recorded as running, and a holt
+// down --only that fails can be run again.
+func TestConfigAndFailedPruneKeepTheRecord(t *testing.T) {
+	shopDir, f, rt := manualFiles(t, true)
+	o := Orchestrator{Driver: f, Router: rt}
+	ctx := context.Background()
+	if _, _, err := o.UpWith(ctx, shopDir, UpOptions{Only: []string{"files"}}); err != nil {
+		t.Fatal(err)
+	}
+	var doc []byte
+	inst, _, err := o.UpWith(ctx, shopDir, UpOptions{Config: &doc})
+	if err != nil || len(members(inst)) != 3 {
+		t.Fatalf("config shows %v: %v", members(inst), err)
+	}
+	rec, _ := Find(Target{Instance: "market"})
+	if got := members(rec); !slices.Equal(got, []string{"files"}) || rec.State != "up" || !slices.Equal(rec.Off, []string{"api", "web"}) {
+		t.Fatalf("after holt config: %s members %v off %v", rec.State, got, rec.Off)
+	}
+	if rec.Ports["web"] == 0 || rec.Ports["web"] != inst.Ports["web"] {
+		t.Fatalf("the port config printed is not held: %v, printed %v", rec.Ports, inst.Ports)
+	}
+
+	if _, _, err := o.Up(ctx, shopDir); err != nil {
+		t.Fatal(err)
+	}
+	f.fail = fmt.Errorf("docker is down")
+	if _, err := o.DownOnly(ctx, Target{Dir: shopDir}, []string{"web"}); err == nil {
+		t.Fatal("a failed prune passed")
+	}
+	f.fail = nil
+	if inst, err = o.DownOnly(ctx, Target{Dir: shopDir}, []string{"web"}); err != nil || !slices.Equal(members(inst), []string{"api", "files"}) {
+		t.Fatalf("again: members %v: %v", members(inst), err)
+	}
+	if _, ok := rt.routes["holt-market-web"]; ok {
+		t.Fatal("web is still routed")
+	}
+}
+
 // A need wired to a component that is off is refused, naming how to start
 // both; the bootstrap steps of the component, and after its dataset, are left out.
 func TestManualComponentWiredFromAutoOne(t *testing.T) {

@@ -291,6 +291,7 @@ func toStrings(v any) []string {
 // Each policy network without a subnet gets its own /27 of the instance's
 // block, above what capture holds; one too large for a /27 is left to Docker.
 func TestSmallSubnets(t *testing.T) {
+	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	inst := &registry.Instance{Name: "shop", Net: 3}
 	many := map[string]any{}
 	services := map[string]any{"web": map[string]any{"networks": []string{"mesh", "ingress-web"}}}
@@ -307,9 +308,8 @@ func TestSmallSubnets(t *testing.T) {
 		}
 		return ipam["config"].([]any)[0].(map[string]any)["subnet"].(string)
 	}
-	// Block 3 counted from 1 is 10.128.8.0/22; sorted names hold /27 slots from its top,
-	// crowd and ingress-web theirs too, though neither takes its subnet.
-	if subnet("mesh") != "10.128.11.160/27" || subnet("outside") != "10.128.11.128/27" {
+	// Block 3 counted from 1 is 10.128.8.0/22; sorted names take /27 slots from its top.
+	if subnet("mesh") != "10.128.11.224/27" || subnet("outside") != "10.128.11.192/27" {
 		t.Fatalf("mesh %s outside %s", subnet("mesh"), subnet("outside"))
 	}
 	if networks["mesh"].(map[string]any)["internal"] != true || kept["ipam"] != "capture's" || subnet("crowd") != "" {
@@ -318,23 +318,60 @@ func TestSmallSubnets(t *testing.T) {
 	if a, b := netBase(inst), netBase(&registry.Instance{Name: "shop", Net: 4}); a == b {
 		t.Fatal("two blocks share a base")
 	}
+
+	// A network added or gone moves no other, and a new one takes no subnet the last file used.
+	os.MkdirAll(filepath.Dir(file(inst)), 0o755)
+	os.WriteFile(file(inst), []byte("networks:\n  gone: { ipam: { config: [ { subnet: 10.128.11.224/27 } ] } }\n"+
+		"  mesh: { ipam: { config: [ { subnet: 10.128.11.192/27 } ] } }\n  outside: { ipam: { config: [ { subnet: 10.128.8.0/27 } ] } }\n"), 0o644)
+	networks = map[string]any{"added": nil, "mesh": nil, "outside": nil}
+	smallSubnets(inst, nil, networks, 16)
+	if subnet("added") != "10.128.11.160/27" || subnet("mesh") != "10.128.11.192/27" || subnet("outside") != "10.128.11.128/27" {
+		t.Fatalf("added %s mesh %s outside %s (whose old subnet capture's networks need)", subnet("added"), subnet("mesh"), subnet("outside"))
+	}
+
+	// A full block leaves new networks to Docker, and the ones it holds in place.
+	var full strings.Builder
+	full.WriteString("networks:\n")
+	networks = map[string]any{"a-new": nil}
+	for i := range 32 {
+		fmt.Fprintf(&full, "  n%02d: { ipam: { config: [ { subnet: %s/27 } ] } }\n", i, ipv4(netBase(inst)+uint32(i)*32))
+		networks[fmt.Sprintf("n%02d", i)] = map[string]any{}
+	}
+	os.WriteFile(file(inst), []byte(full.String()), 0o644)
+	smallSubnets(inst, nil, networks, 0)
+	if networks["a-new"] != nil || subnet("n00") != "10.128.8.0/27" || subnet("n31") != "10.128.11.224/27" {
+		t.Fatalf("full block: a-new %v n00 %s n31 %s", networks["a-new"], subnet("n00"), subnet("n31"))
+	}
 }
 
-// Only an instance whose last file left a network to Docker is stopped first.
-func TestGainsSubnet(t *testing.T) {
+// Only an instance with a network that gets a subnet, or another one, is stopped first.
+func TestMovesNetwork(t *testing.T) {
 	t.Setenv("HOLT_STATE_DIR", t.TempDir())
 	inst := &registry.Instance{Name: "shop"}
-	doc := map[string]any{"networks": map[string]any{"mesh": map[string]any{"ipam": map[string]any{}}}}
-	if gainsSubnet(inst, doc) {
+	doc := map[string]any{"networks": map[string]any{"new": nil, "mesh": map[string]any{
+		"ipam": map[string]any{"config": []any{map[string]any{"subnet": "10.128.0.0/27"}}}}}}
+	if movesNetwork(inst, doc) {
 		t.Fatal("an instance with no file yet")
 	}
 	os.MkdirAll(filepath.Dir(file(inst)), 0o755)
 	os.WriteFile(file(inst), []byte("networks:\n  mesh: { internal: true }\n"), 0o644)
-	if !gainsSubnet(inst, doc) {
+	if !movesNetwork(inst, doc) {
 		t.Fatal("mesh had no subnet and gets one")
 	}
 	os.WriteFile(file(inst), []byte("networks:\n  mesh: { ipam: { config: [ { subnet: 10.128.0.0/27 } ] } }\n"), 0o644)
-	if gainsSubnet(inst, doc) {
-		t.Fatal("mesh already had a subnet")
+	if movesNetwork(inst, doc) {
+		t.Fatal("mesh already had that subnet")
+	}
+	os.WriteFile(file(inst), []byte("networks:\n  mesh: { ipam: { config: [ { subnet: 10.128.0.32/27 } ] } }\n"), 0o644)
+	if !movesNetwork(inst, doc) {
+		t.Fatal("mesh moves to another subnet")
+	}
+}
+
+// An intercept whose container is in a profile that is off is left out.
+func TestInterceptToAnAbsentContainer(t *testing.T) {
+	inst, spec := shopSpec(&driver.Network{Egress: map[string]driver.Egress{}, Intercept: []driver.Intercept{{Host: "api.example.com", To: "absent", Port: 80}}})
+	if doc := renderDoc(t, inst, spec); svcOf(doc, interceptSvc) != nil {
+		t.Fatal("the front end runs for a container that is not there")
 	}
 }

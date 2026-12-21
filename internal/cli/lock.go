@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/mbroadhead/holt/internal/registry"
 	"golang.org/x/sys/unix"
@@ -58,7 +57,7 @@ func checkoutLock(checkout, process, instance string, pid int) (*os.File, error)
 	data, _ := os.ReadFile(file)
 	st, _ := f.Stat()
 	if fields := strings.Fields(string(data)); len(fields) > 2 && st != nil {
-		if child, err := strconv.Atoi(fields[2]); err == nil && child > 0 && registry.Alive(child) && startedBy(child, st.ModTime()) {
+		if child, err := strconv.Atoi(fields[2]); err == nil && child > 0 && registry.Alive(child) && registry.StartedBy(child, st.ModTime()) {
 			f.Close()
 			return nil, fmt.Errorf("%s runs once per checkout, and pid %d runs it in %s (if that pid is not %s, remove %s)", process, child, checkout, process, file)
 		}
@@ -68,34 +67,6 @@ func checkoutLock(checkout, process, instance string, pid int) (*os.File, error)
 	// The file stays: removing it would let a second claimant lock a new one
 	// while a third still holds the old.
 	return f, nil
-}
-
-// startedBy reports whether pid started by t, give or take ps's one-second
-// resolution; false when ps cannot tell.
-func startedBy(pid int, t time.Time) bool {
-	out, err := exec.Command("ps", "-o", "etime=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return false
-	}
-	// [[dd-]hh:]mm:ss
-	etime := strings.TrimSpace(string(out))
-	var secs int
-	if d, rest, ok := strings.Cut(etime, "-"); ok {
-		n, err := strconv.Atoi(d)
-		if err != nil {
-			return false
-		}
-		secs, etime = n*86400, rest
-	}
-	var hms int
-	for _, p := range strings.Split(etime, ":") {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return false
-		}
-		hms = hms*60 + n
-	}
-	return !time.Now().Add(-time.Duration(secs+hms) * time.Second).After(t.Add(2 * time.Second))
 }
 
 // recordChild adds the pid of the process holt runs to the claim's file.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,13 +169,25 @@ func pending(plan Plan, snapshot bool) (pending, record []string, a *approval, e
 		have = a.Grants
 	}
 	cur, snaps := Grants(plan), SnapshotGrants(plan)
+	if len(plan.Also) > 0 {
+		cur = append(cur, plan.Also...)
+		slices.Sort(cur)
+		cur = slices.Compact(cur)
+	}
 	record = slices.Clone(cur)
 	for _, g := range snaps {
 		if slices.Contains(have, g) || snapshot {
 			record = append(record, g)
 		}
 	}
+	// The scenario's approval is one for all its instances: what a component
+	// that is off here needs stays approved, for when it is on, here or elsewhere.
+	if gone := slices.DeleteFunc(slices.Clone(have), func(g string) bool { return slices.Contains(record, g) }); len(gone) > 0 && len(plan.Off) > 0 {
+		still := plan.offGrants(true)
+		record = append(record, slices.DeleteFunc(gone, func(g string) bool { return !slices.Contains(still, g) })...)
+	}
 	slices.Sort(record)
+	record = slices.Compact(record)
 	want := cur
 	if a == nil && slices.Equal(cur, []string{defaultGrant}) {
 		want = nil // a plain project's first use asks nothing
@@ -188,6 +201,36 @@ func pending(plan Plan, snapshot bool) (pending, record []string, a *approval, e
 		}
 	}
 	return pending, record, a, nil
+}
+
+// offGrants is what the components that are off here need, all on at once,
+// else each beside the ones on, as for two that exclude each other. One that
+// cannot be read is left out, so it asks again: held, which makes no worktree,
+// also one at a ref that runs nowhere; otherwise with a warning.
+func (p Plan) offGrants(held bool) []string {
+	grants := func(sel selection) ([]string, error) {
+		sel.named, sel.held = true, held
+		w, err := resolve(p.ID.Root, p.Label, true, p.Workspace.Name, false, sel)
+		if err != nil {
+			return nil, err
+		}
+		return append(Grants(w), SnapshotGrants(w)...), nil
+	}
+	if len(p.Off) == 0 {
+		return nil
+	}
+	if g, err := grants(selection{all: true}); err == nil {
+		return g
+	}
+	var out []string
+	for _, name := range p.Off {
+		g, err := grants(selection{only: append(slices.Collect(maps.Keys(p.Members)), name), exact: true})
+		if err != nil && !held {
+			warn("what component %s, which is off, needs is not asked for: %v", name, err)
+		}
+		out = append(out, g...)
+	}
+	return out
 }
 
 // Pending is the plan's grants that were never approved, or were removed since.
@@ -294,6 +337,7 @@ func Approve(dir, name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan.Also = plan.offGrants(false) // what holt up --only will need, too
 	pend, _, _, err := pending(plan, true)
 	if err != nil || len(pend) == 0 {
 		return nil, err

@@ -28,6 +28,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	type proc struct {
 		name, member, process, dir, line string
 		perCheckout                      bool
+		shares                           []string // the other members a per-checkout process runs for
 		vars                             []envgen.Var
 	}
 	var procs []proc
@@ -35,7 +36,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	if inst.Workspace != "" {
 		members = slices.Sorted(maps.Keys(inst.Members))
 	}
-	claimed := map[string]bool{} // checkout/process of scope: checkout ones started
+	claimed := map[string]int{} // checkout/process of scope: checkout ones -> its index in procs
 	for _, name := range members {
 		m, dir := inst.Members[name], inst.Root
 		if name != "" {
@@ -61,10 +62,11 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 				return err
 			}
 			if p.Scope == "checkout" {
-				if claimed[dir+"/"+pn] {
+				if i, ok := claimed[dir+"/"+pn]; ok {
+					procs[i].shares = append(procs[i].shares, name)
 					continue
 				}
-				claimed[dir+"/"+pn] = true
+				claimed[dir+"/"+pn] = len(procs)
 			}
 			_, vars, err := orchestrator.Env(orchestrator.Target{Instance: inst.Name, Member: name})
 			if err != nil {
@@ -74,7 +76,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			if process == "" {
 				label += "/" + pn
 			}
-			procs = append(procs, proc{label, name, pn, dir, p.Cmd, p.Scope == "checkout", vars})
+			procs = append(procs, proc{label, name, pn, dir, p.Cmd, p.Scope == "checkout", nil, vars})
 		}
 	}
 	if len(procs) == 0 {
@@ -119,7 +121,7 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 		if lock != nil {
 			recordChild(lock, cmd.Process.Pid)
 		}
-		if err := orchestrator.Attach(inst.Name, strings.SplitN(p.name, "/", 2)[0], cmd.Process.Pid, p.line); err != nil {
+		if err := orchestrator.Attach(inst.Name, strings.SplitN(p.name, "/", 2)[0], cmd.Process.Pid, p.line, p.shares...); err != nil {
 			fmt.Fprintf(os.Stderr, "holt: %s: %v\n", p.name, err)
 		}
 		prefix := fmt.Sprintf("%-*s | ", width, p.name)
@@ -141,12 +143,16 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	type exit struct {
-		name string
-		err  error
+		name    string
+		members []string
+		dir     string
+		err     error
 	}
 	exits := make(chan exit, len(cmds))
 	for i, cmd := range cmds {
-		go func(name string, cmd *exec.Cmd) { exits <- exit{name, cmd.Wait()} }(procs[i].name, cmd)
+		go func(p proc, cmd *exec.Cmd) {
+			exits <- exit{p.name, append([]string{p.member}, p.shares...), p.dir, cmd.Wait()}
+		}(procs[i], cmd)
 	}
 	var first *exit
 	for left := len(cmds); left > 0; {
@@ -155,6 +161,10 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 			stopAll(cmds, sig.(syscall.Signal))
 		case e := <-exits:
 			left--
+			if first == nil && turnedOff(inst.Name, e.dir, e.members...) {
+				fmt.Fprintf(os.Stderr, "holt: %s is off or moved now; the rest runs on\n", e.name)
+				continue
+			}
 			if first == nil {
 				first = &e
 				if left > 0 {
@@ -165,11 +175,28 @@ func runAll(ctx context.Context, inst *registry.Instance, process string) error 
 		}
 	}
 	pipes.Wait()
+	if first == nil {
+		return nil // every one was turned off
+	}
 	var ee *exec.ExitError
 	if first.err != nil && errors.As(first.err, &ee) {
 		return fmt.Errorf("%s exited with status %d", first.name, ee.ExitCode())
 	}
 	return first.err
+}
+
+// turnedOff reports whether every one of members no longer runs from dir:
+// holt down --only took it off, or holt wt rm moved it off the running instance.
+func turnedOff(instance, dir string, members ...string) bool {
+	reg, err := registry.Read()
+	if err != nil || reg.Instances[instance] == nil {
+		return false
+	}
+	inst := reg.Instances[instance]
+	return !slices.ContainsFunc(members, func(m string) bool {
+		now, on := inst.Members[m]
+		return !slices.Contains(inst.Off, m) && (!on || now.Checkout == dir)
+	})
 }
 
 // stopAll signals every started process group; one that is gone already

@@ -49,7 +49,7 @@ func Idle(inst *registry.Instance, now time.Time) time.Duration {
 
 // Attach records pid, about to become command, as a host process of the
 // instance, drops dead ones, and marks the instance used now.
-func Attach(name, member string, pid int, command string) error {
+func Attach(name, member string, pid int, command string, shares ...string) error {
 	return registry.Update(func(r *registry.Registry) error {
 		inst := r.Instances[name]
 		if inst == nil {
@@ -62,7 +62,7 @@ func Attach(name, member string, pid int, command string) error {
 			}
 		}
 		now := time.Now()
-		inst.Procs = append(live, registry.Proc{Pid: pid, Member: member, Command: command, Started: now})
+		inst.Procs = append(live, registry.Proc{Pid: pid, Member: member, Command: command, Started: now, Shares: shares})
 		inst.Updated = now
 		return nil
 	})
@@ -474,7 +474,7 @@ func (oi *OverviewInstance) annotate() {
 		return
 	}
 	oi.Hosts = map[string]string{}
-	oi.Idle = true
+	oi.Idle = len(inst.Shared) == 0 // its shared servers hold its databases
 	for _, k := range HostKeys(inst) {
 		oi.Hosts[k] = hostState(inst, k)
 		if oi.Hosts[k] == HostListening || oi.Hosts[k] == HostRunning {
@@ -482,18 +482,18 @@ func (oi *OverviewInstance) annotate() {
 		}
 	}
 	for _, s := range oi.Services {
-		if s.State == "running" {
+		if s.State == "running" || s.State == "restarting" || s.State == "paused" {
 			oi.Idle = false
 		}
 	}
 }
 
-// runsIn names the workspace instances of reg with a member checked out at root.
+// runsIn names the workspace instances of reg that are up with a member checked out at root.
 func runsIn(reg *registry.Registry, root string) []string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(reg.Instances)) {
 		inst := reg.Instances[name]
-		if inst.Workspace == "" {
+		if inst.Workspace == "" || inst.State != "up" {
 			continue
 		}
 		for _, m := range inst.Members {
@@ -542,7 +542,7 @@ func (o Orchestrator) Overview(ctx context.Context) (Overview, error) {
 		}
 		oi := OverviewInstance{Instance: inst, Services: sts}
 		oi.annotate()
-		if inst.Workspace == "" {
+		if inst.Workspace == "" && inst.State == "up" {
 			oi.RunsIn = runsIn(reg, inst.Root)
 		}
 		g := group(Group(inst))
