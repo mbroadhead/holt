@@ -95,6 +95,9 @@ type Member struct {
 	Preset    string                      `yaml:"preset"`
 	Processes map[string]manifest.Process `yaml:"processes"`
 	LinkFiles []string                    `yaml:"link_files"`
+	// Scripts are commands holt script runs in the member's checkout, with
+	// arguments; one starting with a file beside the workspace file runs it.
+	Scripts map[string]string `yaml:"scripts"`
 	// Manual: a scenario component that only holt up --only starts.
 	Manual bool `yaml:"-"`
 }
@@ -317,6 +320,31 @@ func within(p, dir string) bool {
 	}
 }
 
+// besideFile is a script's command with its first word, when that is a
+// relative path to a file in dir (the workspace file's folder), made
+// absolute and single-quoted; any other command as it is, run from the checkout.
+func besideFile(cmd, dir string) string {
+	first, rest, _ := strings.Cut(strings.TrimLeft(cmd, " \t"), " ")
+	if !strings.Contains(first, "/") || !relative(first) {
+		return cmd
+	}
+	p := filepath.Join(dir, first)
+	if fi, err := os.Stat(p); err != nil || fi.IsDir() || strings.Contains(p, "'") {
+		return cmd
+	}
+	return strings.TrimSpace("'" + p + "' " + rest)
+}
+
+// scriptFile is the file besideFile made a script's command start with, if any.
+func scriptFile(cmd string) string {
+	if q, ok := strings.CutPrefix(cmd, "'"); ok {
+		if p, _, ok := strings.Cut(q, "'"); ok {
+			return p
+		}
+	}
+	return ""
+}
+
 // relative reports whether p is neither absolute nor ~/....
 func relative(p string) bool {
 	return !filepath.IsAbs(p) && p != "~" && !strings.HasPrefix(p, "~/")
@@ -375,6 +403,23 @@ func trust(ws *Workspace) ([]string, error) {
 			return "", "", fmt.Errorf("%s: %w", rel, err)
 		}
 		return rel, strings.TrimSpace(string(out)), nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		scripts := ws.Members[name].Scripts
+		for _, s := range slices.Sorted(maps.Keys(scripts)) {
+			line := fmt.Sprintf("member %s script %s runs %s", name, s, scripts[s])
+			// A file of the source it runs: a pull changing it asks again.
+			if f := scriptFile(scripts[s]); f != "" {
+				rel, obj, err := object(f)
+				if err != nil {
+					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
+				}
+				if obj != "" {
+					line = fmt.Sprintf("member %s script %s runs %s, file at blob %.12s", name, s, rel+strings.TrimPrefix(scripts[s], "'"+f+"'"), obj)
+				}
+			}
+			t = append(t, line)
+		}
 	}
 	members := map[string]string{} // what holt sets each member's HOLT_CHECKOUT_ to
 	for name, m := range ws.Members {
@@ -651,6 +696,12 @@ func (ws *Workspace) check() error {
 			if inSource && (within(m.Path, d) || within(d, m.Path)) {
 				return fmt.Errorf("member %s: path %s is inside or holds holt's clones of remote sources at %s; check the repo out elsewhere", name, m.Path, d)
 			}
+		}
+		for s, c := range m.Scripts {
+			if !nameRE.MatchString(s) {
+				return fmt.Errorf("member %s script %q: use lowercase letters, digits and dashes", name, s)
+			}
+			m.Scripts[s] = besideFile(c, filepath.Dir(ws.File))
 		}
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {

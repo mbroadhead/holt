@@ -522,7 +522,7 @@ func Root() *cobra.Command {
 	}
 	start.Flags().BoolVar(&startEvery, "all", false, "start it in every host member of the instance at once, output prefixed; with no process, start every process of every member")
 	start.Flags().BoolVarP(&startDetach, "detach", "d", false, "run it in the background, its output in a log file; holt stop ends it")
-	root.AddCommand(start, stopCmd(), useCmd(o), configCmd(o), watchCmd())
+	root.AddCommand(start, scriptCmd(), stopCmd(), useCmd(o), configCmd(o), watchCmd())
 	root.AddCommand(pushCmd())
 	root.AddCommand(pullCmd(), editCmd(o), searchCmd())
 

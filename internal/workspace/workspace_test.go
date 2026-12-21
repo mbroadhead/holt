@@ -257,3 +257,49 @@ bootstrap:
 		t.Fatal("an include outside the folder loaded")
 	}
 }
+
+// A script naming a file beside the workspace file runs that file, and a
+// remote source's trust names its blob: a pull changing the file asks again.
+func TestScriptBesideWorkspaceFile(t *testing.T) {
+	src, _ := filepath.EvalSymlinks(t.TempDir())
+	gitInit(t, src)
+	os.MkdirAll(filepath.Join(src, "ach", "bin"), 0o755)
+	login := filepath.Join(src, "ach", "bin", "login")
+	if got := besideFile("ach/bin/login admin", src); got != "ach/bin/login admin" {
+		t.Fatalf("a missing file resolved: %s", got)
+	}
+	os.WriteFile(login, []byte("#!/bin/sh\necho v1\n"), 0o755)
+	for cmd, want := range map[string]string{
+		"ach/bin/login admin": "'" + login + "' admin",
+		"ach/bin/login":       "'" + login + "'",
+		"bin/login":           "bin/login", // the checkout's
+		"/usr/bin/true":       "/usr/bin/true",
+		"echo hi":             "echo hi",
+	} {
+		if got := besideFile(cmd, src); got != want {
+			t.Fatalf("besideFile(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+	lineAt := func() string {
+		exec.Command("git", "-C", src, "add", "-A").Run()
+		if out, err := exec.Command("git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x").CombinedOutput(); err != nil {
+			t.Fatalf("commit: %v %s", err, out)
+		}
+		got, err := trust(&Workspace{
+			Source:  &config.Source{Path: src},
+			Members: map[string]Member{"achsite": {Scripts: map[string]string{"login": besideFile("ach/bin/login", src)}}},
+		})
+		if err != nil || len(got) != 1 {
+			t.Fatalf("trust %q %v", got, err)
+		}
+		return got[0]
+	}
+	v1 := lineAt()
+	if !strings.HasPrefix(v1, "member achsite script login runs ach/bin/login, file at blob ") {
+		t.Fatalf("trust line %q", v1)
+	}
+	os.WriteFile(login, []byte("#!/bin/sh\necho v2\n"), 0o755)
+	if lineAt() == v1 {
+		t.Fatal("a changed script file kept the same trust")
+	}
+}

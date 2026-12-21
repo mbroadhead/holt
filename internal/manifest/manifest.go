@@ -25,6 +25,7 @@ type Manifest struct {
 	Services  map[string]ServiceOpts `yaml:"services"`
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
 	Processes map[string]Process     `yaml:"processes"`  // replaces the preset's per process
+	Scripts   map[string]string      `yaml:"scripts"`    // commands holt script runs, with arguments; no PORT
 	Env       map[string]string      `yaml:"env"`        // templated as a preset's env, over it
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
@@ -95,6 +96,7 @@ type Component struct {
 	Services        map[string]ServiceOpts `yaml:"services"`
 	Hooks           map[string][]string    `yaml:"hooks"`
 	Processes       map[string]Process     `yaml:"processes"`
+	Scripts         map[string]string      `yaml:"scripts"`
 	Env             map[string]string      `yaml:"env"`
 	LinkFiles       []string               `yaml:"link_files"`
 	Compose         []string               `yaml:"compose"` // compose files, relative to the repo
@@ -185,6 +187,12 @@ func Load(root string) (Manifest, error) {
 				m.Processes = map[string]Process{}
 			}
 			m.Processes[k] = v
+		}
+		for k, v := range part.Scripts {
+			if m.Scripts == nil {
+				m.Scripts = map[string]string{}
+			}
+			m.Scripts[k] = v
 		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
 		m.ComposeProfiles = append(m.ComposeProfiles, part.ComposeProfiles...)
@@ -285,7 +293,7 @@ func (m Manifest) Component(name, implicit string) (Manifest, string, error) {
 	}
 	out := m
 	out.Components = nil
-	out.Preset, out.Hooks, out.Processes, out.Env, out.LinkFiles = c.Preset, c.Hooks, c.Processes, c.Env, c.LinkFiles
+	out.Preset, out.Hooks, out.Processes, out.Scripts, out.Env, out.LinkFiles = c.Preset, c.Hooks, c.Processes, c.Scripts, c.Env, c.LinkFiles
 	out.Services = c.Services
 	if out.Services == nil {
 		out.Services = map[string]ServiceOpts{}
