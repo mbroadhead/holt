@@ -43,6 +43,10 @@ type Workspace struct {
 	// ComposeProfiles turns on these profiles of the compose files, as a
 	// holt.yml's does; holt use picks others for one instance.
 	ComposeProfiles []string `yaml:"compose_profiles"`
+	// Routes are services of the compose files or catalog that serve HTTP,
+	// each routed at <service>.<variant>.<workspace>.localhost, as a
+	// holt.yml's routes: are.
+	Routes map[string]manifest.RoutePorts `yaml:"routes"`
 	// Uses picks an environment of each integration: { billing: sandbox }.
 	Uses map[string]string `yaml:"uses"`
 	File string            `yaml:"-"`

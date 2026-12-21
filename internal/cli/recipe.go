@@ -98,6 +98,9 @@ func pushCmd() *cobra.Command {
 			if plan.Subdomains[key] {
 				holt["web_subdomains"] = true
 			}
+			if len(plan.Routes) > 0 {
+				holt["routes"] = plan.Routes // names only ports the recipe publishes
+			}
 			// What a scenario wires: the repo's own holt.yml's, or the one member's.
 			provides, needs := plan.Provides[plan.Member], plan.Needs[plan.Member]
 			if plan.Workspace == nil {

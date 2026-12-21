@@ -91,6 +91,9 @@ type Instance struct {
 	Ran       []string          `json:"ran,omitempty"`     // every component of it that ever ran here, for destroy
 	Capture   bool              `json:"capture,omitempty"` // the last holt up had --capture
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
+	// Routes are routes: entries by hostname label, each the port key it
+	// goes to; router.RouteHost names the host.
+	Routes map[string]string `json:"routes,omitempty"`
 	// Subdomains names the port keys (a member's, or web) whose route takes
 	// every <label>.<host> too.
 	Subdomains map[string]bool   `json:"subdomains,omitempty"`

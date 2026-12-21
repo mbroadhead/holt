@@ -1,0 +1,124 @@
+package orchestrator
+
+import (
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mbroadhead/holt/internal/catalog"
+	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/registry"
+)
+
+// routeKeys resolves plan's routes: entries to the port keys they go to, by
+// hostname label: a service's first listed port is labeled with the
+// service's name, the rest <service>-<port>. published is the compose
+// files' services and the container ports each publishes.
+func routeKeys(plan Plan, published map[string][]int) (map[string]string, error) {
+	if len(plan.Routes) == 0 {
+		return nil, nil
+	}
+	// Each service's container ports, and the port key each has.
+	keyOf := map[string]map[int]string{}
+	for svc, targets := range published {
+		keyOf[svc] = map[int]string{}
+		for i, t := range targets {
+			keyOf[svc][t] = driver.PortKey(svc, i, t)
+		}
+	}
+	for _, s := range plan.Services {
+		if _, ok := keyOf[s.Name]; ok {
+			continue // a compose_files service of that name publishes these
+		}
+		keyOf[s.Name] = map[int]string{}
+		if s.Compose.ContainerPort != 0 {
+			keyOf[s.Name][s.Compose.ContainerPort] = s.Name
+		}
+		if plan.Shared[s.Name] {
+			continue // a shared server publishes its main port only
+		}
+		for n, p := range s.Compose.ExtraPorts {
+			keyOf[s.Name][p] = catalog.ExtraKey(s.Name, n)
+		}
+	}
+	webKeys := map[string]string{} // port key -> the member whose web it is
+	for m, k := range plan.MemberWeb {
+		webKeys[k] = m
+	}
+	if plan.WebPort != "" {
+		webKeys[plan.WebPort] = "this checkout"
+	}
+	out := map[string]string{}
+	for _, svc := range slices.Sorted(maps.Keys(plan.Routes)) {
+		have, ok := keyOf[svc]
+		if !ok {
+			return nil, fmt.Errorf("routes: no compose or catalog service named %s (there are: %s)", svc, or(strings.Join(slices.Sorted(maps.Keys(keyOf)), ", "), "none"))
+		}
+		for i, port := range plan.Routes[svc] {
+			key, ok := have[port]
+			if !ok {
+				if len(have) == 0 {
+					return nil, fmt.Errorf("routes: %s publishes no port; add one to its ports:", svc)
+				}
+				return nil, fmt.Errorf("routes: %s publishes container port %s, not %d", svc, joinPorts(have), port)
+			}
+			if m := webKeys[key]; m != "" {
+				return nil, fmt.Errorf("routes: %s:%d is the web_port of %s, which is routed already", svc, port, m)
+			}
+			label := svc
+			if i > 0 {
+				label = fmt.Sprintf("%s-%d", svc, port)
+			}
+			if _, clash := plan.Members[label]; clash {
+				return nil, fmt.Errorf("routes: %s would get the hostname of member %s; rename the service", label, label)
+			}
+			if _, clash := out[label]; clash {
+				return nil, fmt.Errorf("routes: two routes would be named %s", label)
+			}
+			out[label] = key
+		}
+	}
+	return out, nil
+}
+
+func joinPorts(have map[int]string) string {
+	var s []string
+	for _, p := range slices.Sorted(maps.Keys(have)) {
+		s = append(s, fmt.Sprint(p))
+	}
+	if len(s) > 1 {
+		return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
+	}
+	return s[0]
+}
+
+// probeRoutes warns of each route whose port does not answer HTTP, as a
+// routes: entry naming an SMTP or database port would not: its route would
+// only ever return 502. A warning, since an app may be slow to answer first.
+func probeRoutes(inst *registry.Instance) {
+	client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, label := range slices.Sorted(maps.Keys(inst.Routes)) {
+		url := fmt.Sprintf("http://127.0.0.1:%d/", inst.Ports[inst.Routes[label]])
+		var err error
+		for deadline := time.Now().Add(routeProbeFor); ; time.Sleep(250 * time.Millisecond) {
+			var resp *http.Response
+			if resp, err = client.Get(url); err == nil {
+				resp.Body.Close()
+				break
+			}
+			// Something answered, and not in HTTP: waiting will not change that.
+			if strings.Contains(err.Error(), "malformed HTTP") || time.Now().After(deadline) {
+				break
+			}
+		}
+		if err != nil {
+			warn("routes: %s did not answer HTTP on %s (%v); its route will return 502", label, url, err)
+		}
+	}
+}
+
+// routeProbeFor is how long probeRoutes waits for a route's port to answer.
+var routeProbeFor = 5 * time.Second

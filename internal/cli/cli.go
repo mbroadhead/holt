@@ -236,6 +236,16 @@ func Root() *cobra.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
+			if len(inst.Routes) > 0 && inst.State == "up" {
+				fmt.Println("\nROUTES")
+				for _, label := range slices.Sorted(maps.Keys(inst.Routes)) {
+					url, err := hostURL(cmd.Context(), inst, router.RouteHost(inst, label))
+					if err != nil {
+						url = err.Error()
+					}
+					fmt.Printf("  %-12s %s\n", label, url)
+				}
+			}
 			if len(inst.Policy) > 0 {
 				names := make([]string, 0, len(inst.Policy))
 				for n := range inst.Policy {
@@ -604,15 +614,25 @@ func Root() *cobra.Command {
 
 	var openHTTPS bool
 	open := &cobra.Command{
-		Use:   "open",
-		Short: "Open this checkout's web URL in the browser",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:   "open [route]",
+		Short: "Open this checkout's web URL in the browser, or a member's or routes: entry's by name",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			inst, err := orchestrator.FindAs(target())
 			if err != nil {
 				return err
 			}
-			url, err := webURL(cmd.Context(), inst)
+			host := router.Host(inst)
+			if len(args) == 1 {
+				if host = openHost(inst, args[0]); host == "" {
+					names := slices.Sorted(maps.Keys(inst.Hosts))
+					for _, l := range slices.Sorted(maps.Keys(inst.Routes)) {
+						names = append(names, l)
+					}
+					return fmt.Errorf("no route %q (there are: %s)", args[0], or(strings.Join(names, ", "), "none"))
+				}
+			}
+			url, err := hostURL(cmd.Context(), inst, host)
 			if err != nil {
 				return err
 			}
@@ -620,7 +640,7 @@ func Root() *cobra.Command {
 				if router.Off() {
 					return fmt.Errorf("HOLT_ROUTER=off: only the router serves HTTPS")
 				}
-				if url = caddy.TLSURL(cmd.Context(), router.Host(inst)); url == "" {
+				if url = caddy.TLSURL(cmd.Context(), host); url == "" {
 					return fmt.Errorf("the router serves no HTTPS: holt router status says why")
 				}
 			}
@@ -1250,4 +1270,16 @@ func printSources() error {
 		fmt.Println()
 	}
 	return nil
+}
+
+// openHost is the hostname holt open <name> opens: a workspace member's, else
+// a routes: entry's; "" for neither.
+func openHost(inst *registry.Instance, name string) string {
+	if h := inst.Hosts[name]; h != "" {
+		return h
+	}
+	if _, ok := inst.Routes[name]; ok {
+		return router.RouteHost(inst, name)
+	}
+	return ""
 }

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,10 @@ type Manifest struct {
 	// WebSubdomains routes every <label>.<host> to the checkout's web too,
 	// for an app that picks a tenant or page from the first host label.
 	WebSubdomains bool `yaml:"web_subdomains"`
+	// Routes gives compose or catalog services that serve HTTP a hostname
+	// each through the router: the service, and the container port(s) it
+	// serves HTTP on.
+	Routes map[string]RoutePorts `yaml:"routes"`
 
 	// Provides and Needs make the file one component of a scenario: what
 	// other components may reach of it, and the inputs it takes from them.
@@ -85,6 +90,36 @@ func (p *Process) UnmarshalYAML(n *yaml.Node) error {
 	if p.Scope != "" && p.Scope != "instance" && p.Scope != "checkout" {
 		return fmt.Errorf("line %d: scope %q: use instance or checkout", n.Line, p.Scope)
 	}
+	return nil
+}
+
+// RoutePorts are the container ports a routes: entry names: one, or a list
+// whose first gets the service's own hostname and the rest <service>-<port>.
+type RoutePorts []int
+
+func (r *RoutePorts) UnmarshalYAML(n *yaml.Node) error {
+	var ports []int
+	if n.Kind == yaml.ScalarNode {
+		var p int
+		if err := n.Decode(&p); err != nil {
+			return fmt.Errorf("line %d: routes: want a container port, as mailpit: 8025", n.Line)
+		}
+		ports = []int{p}
+	} else if err := n.Decode(&ports); err != nil {
+		return fmt.Errorf("line %d: routes: want a container port or a list of them", n.Line)
+	}
+	for i, p := range ports {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("line %d: routes: port %d is no port", n.Line, p)
+		}
+		if slices.Contains(ports[:i], p) {
+			return fmt.Errorf("line %d: routes: port %d twice", n.Line, p)
+		}
+	}
+	if len(ports) == 0 {
+		return fmt.Errorf("line %d: routes: name a container port", n.Line)
+	}
+	*r = ports
 	return nil
 }
 
@@ -192,6 +227,12 @@ func Load(root string) (Manifest, error) {
 			m.WebPort = part.WebPort
 		}
 		m.WebSubdomains = m.WebSubdomains || part.WebSubdomains
+		for k, v := range part.Routes {
+			if m.Routes == nil {
+				m.Routes = map[string]RoutePorts{}
+			}
+			m.Routes[k] = v
+		}
 		for _, f := range part.ComposeFiles {
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(root, f)

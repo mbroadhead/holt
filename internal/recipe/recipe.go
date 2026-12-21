@@ -276,7 +276,7 @@ func SetPath(name, member, path string) error {
 // preset are the author's own machine's.
 // shortcut: secrets are dropped, since a backend may be a file or a plugin
 // on the host; keep them once holt run asks a person to approve a recipe.
-var holtKeys = []string{"project", "services", "env", "compose_files", "compose_profiles", "web_port", "web_subdomains", "provides", "needs"}
+var holtKeys = []string{"project", "services", "env", "compose_files", "compose_profiles", "web_port", "web_subdomains", "routes", "provides", "needs"}
 
 // serviceKeys are the compose service keys a recipe may use: none reaches
 // the host beyond the ports holt publishes on loopback.

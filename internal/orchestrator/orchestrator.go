@@ -67,14 +67,15 @@ type Plan struct {
 	// instance: a member's compose: app, or <component>--<service>.
 	Deliver map[string]Delivery
 
-	ComposeFiles    []string          // absolute; every member's in a workspace, and the workspace file's
-	ComposeSets     [][]string        // ComposeFiles by source: each member's, then the workspace's, each loaded on its own
-	ComposeEnv      map[string]string // what compose files interpolate: HOLT_CHECKOUT_<MEMBER>, HOLT_WORKSPACE_DIR
-	ComposeProfiles []string          // profiles of those files to turn on; every member's
-	WebPort         string            // a compose port key that serves the checkout's web
-	Imported        []string          // the services those files define
-	Also            []string          // grants to ask for beyond its own: holt approve's, of components off
-	Volumes         []string          // the named volumes those files define, external ones left out
+	ComposeFiles    []string                       // absolute; every member's in a workspace, and the workspace file's
+	ComposeSets     [][]string                     // ComposeFiles by source: each member's, then the workspace's, each loaded on its own
+	ComposeEnv      map[string]string              // what compose files interpolate: HOLT_CHECKOUT_<MEMBER>, HOLT_WORKSPACE_DIR
+	ComposeProfiles []string                       // profiles of those files to turn on; every member's
+	WebPort         string                         // a compose port key that serves the checkout's web
+	Routes          map[string]manifest.RoutePorts // services serving HTTP -> their container ports, each routed by name
+	Imported        []string                       // the services those files define
+	Also            []string                       // grants to ask for beyond its own: holt approve's, of components off
+	Volumes         []string                       // the named volumes those files define, external ones left out
 
 	Shared map[string]bool // services on a server the workspace or project shares
 	Native map[string]bool // services the native driver runs as host processes
@@ -285,7 +286,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
 		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native,
-		Env: m.Env, Subdomains: map[string]bool{}}
+		Env: m.Env, Subdomains: map[string]bool{}, Routes: m.Routes}
 	if m.WebSubdomains {
 		plan.Subdomains["web"] = true
 	}
@@ -383,6 +384,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	plan.ComposeEnv = map[string]string{}
 	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
 	plan.Processes = map[string]map[string]catalog.Process{}
+	plan.Routes = maps.Clone(ws.Routes)
 	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
 		mem := ws.Members[name]
 		b, err := defaultBinding(ws, plan.Instance, name, id, entry[name])
@@ -483,6 +485,18 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 		case ws.Scoped && len(mm.ComposeFiles) > 0: // per service, once importScoped names them
 		case mm.SecretsEnv:
 			return Plan{}, errSecretsEnv("member " + name + ": ")
+		}
+		if len(mm.Routes) > 0 && ws.Scoped {
+			return Plan{}, fmt.Errorf("component %s: routes: in a scenario component's holt.yml are not supported; route it with provides: { http: ... }", name)
+		}
+		for svc, ports := range mm.Routes {
+			if have, ok := plan.Routes[svc]; ok && !slices.Equal(have, ports) {
+				return Plan{}, fmt.Errorf("member %s: routes: %s is %v in its holt.yml and %v elsewhere in the workspace; keep one", name, svc, ports, have)
+			}
+			if plan.Routes == nil {
+				plan.Routes = map[string]manifest.RoutePorts{}
+			}
+			plan.Routes[svc] = ports
 		}
 		if ws.Scoped {
 			if mm.WebPort != "" {
@@ -1004,6 +1018,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	var inst registry.Instance
 	var prev *registry.Instance // as recorded before, if it was
 	var gone []string           // components on before and off now: their routes go
+	var unrouted []string       // routes: entries dropped since the last up
 	goneAt := map[string]bool{} // and the checkouts they ran from
 	err = registry.Update(func(r *registry.Registry) error {
 		cur := r.Instances[plan.Instance]
@@ -1179,6 +1194,16 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			}
 			cur.Ports["web"] = cur.Ports[plan.WebPort]
 		}
+		routes, err := routeKeys(plan, published)
+		if err != nil {
+			return err
+		}
+		for label := range cur.Routes {
+			if _, ok := routes[label]; !ok {
+				unrouted = append(unrouted, label)
+			}
+		}
+		cur.Routes = routes
 		cur.Updated = time.Now()
 		inst = *cur
 		if opts.Config != nil && prev != nil {
@@ -1369,8 +1394,14 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 				}
 			}
 			o.unrouteGone(ctx, &inst, gone)
+			for _, label := range unrouted {
+				if err := o.Router.Remove(ctx, "holt-"+inst.Name+"-route-"+label); err != nil {
+					warn("route %s, no longer in routes:, not removed: %v", label, err)
+				}
+			}
 		}
 	}
+	probeRoutes(&inst)
 	// after_create runs until it succeeds once, so a failed setup is retried by the next up.
 	if !inst.SetUp && restore == nil {
 		if err := o.seed(ctx, plan, &inst); err != nil {
