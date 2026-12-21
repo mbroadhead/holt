@@ -367,7 +367,7 @@ func prune(ctx context.Context, inst *registry.Instance, doc map[string]any, spe
 	out, err := exec.CommandContext(ctx, "docker", "network", "ls", "--filter", "label=com.docker.compose.project="+Project(inst),
 		"--format", `{{.Label "com.docker.compose.network"}} {{.Name}}`).Output()
 	if err != nil {
-		return fmt.Errorf("docker network ls for %s: %w", inst.Name, err)
+		return fmt.Errorf("docker network ls for %s: %w", inst.Name, dockerErr(err))
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		key, name, ok := strings.Cut(line, " ")
@@ -415,7 +415,7 @@ func (Driver) Instances(ctx context.Context) ([]string, error) {
 	} {
 		out, err := exec.CommandContext(ctx, "docker", args...).Output()
 		if err != nil {
-			return nil, fmt.Errorf("docker %s: %w", args[0], err)
+			return nil, fmt.Errorf("docker %s: %w", args[0], dockerErr(err))
 		}
 		for _, name := range strings.Fields(string(out)) {
 			seen[name] = true
@@ -435,7 +435,7 @@ func (Driver) Status(ctx context.Context, inst *registry.Instance) ([]driver.Ser
 	}
 	out, err := command(ctx, inst, "ps", "--all", "--format", "json").Output()
 	if err != nil {
-		return nil, fmt.Errorf("docker compose ps: %w", err)
+		return nil, fmt.Errorf("docker compose ps: %w", dockerErr(err))
 	}
 	// One JSON object per line.
 	var list []driver.ServiceStatus
@@ -459,7 +459,7 @@ func removeService(ctx context.Context, inst *registry.Instance, svc string) err
 	out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+Project(inst),
 		"--filter", "label=com.docker.compose.service="+svc).Output()
 	if err != nil {
-		return fmt.Errorf("docker ps: %w", err)
+		return fmt.Errorf("docker ps: %w", dockerErr(err))
 	}
 	if ids := strings.Fields(string(out)); len(ids) > 0 {
 		if out, err := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).CombinedOutput(); err != nil {
@@ -479,6 +479,16 @@ func exists(inst *registry.Instance) bool {
 
 func command(ctx context.Context, inst *registry.Instance, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", Project(inst), "-f", file(inst)}, args...)...)
+}
+
+// dockerErr adds docker's stderr to err, which Output() keeps but %w hides:
+// without it a stopped daemon reads as a bare "exit status 1".
+func dockerErr(err error) error {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(ee.Stderr))
+	}
+	return err
 }
 
 func run(ctx context.Context, inst *registry.Instance, args ...string) error {

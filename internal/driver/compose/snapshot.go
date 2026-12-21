@@ -82,7 +82,7 @@ func (Driver) DeleteSnapshot(ctx context.Context, name string) error {
 	out, err := exec.CommandContext(ctx, "docker", "volume", "ls", "-q",
 		"--filter", "label=dev.holt.snapshot="+name, "--filter", "label=dev.holt.state="+registry.StateDir()).Output()
 	if err != nil {
-		return fmt.Errorf("docker volume ls: %w", err)
+		return fmt.Errorf("docker volume ls: %w", dockerErr(err))
 	}
 	if vols := strings.Fields(string(out)); len(vols) > 0 {
 		return docker(ctx, append([]string{"volume", "rm", "-f"}, vols...)...)
@@ -94,7 +94,7 @@ func (Driver) Snapshots(ctx context.Context) ([]string, error) {
 	out, err := exec.CommandContext(ctx, "docker", "volume", "ls", "--filter", "label=dev.holt.state="+registry.StateDir(),
 		"--filter", "label=dev.holt.snapshot", "--format", `{{.Label "dev.holt.snapshot"}}`).Output()
 	if err != nil {
-		return nil, fmt.Errorf("docker volume ls: %w", err)
+		return nil, fmt.Errorf("docker volume ls: %w", dockerErr(err))
 	}
 	seen := map[string]bool{}
 	var names []string
