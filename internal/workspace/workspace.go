@@ -427,17 +427,16 @@ func trust(ws *Workspace) ([]string, error) {
 			// A file of the source it runs, with what sits beside it (helpers
 			// it sources): a pull changing any of it asks again.
 			if f := ws.Members[name].ScriptFiles[s]; f != "" {
-				rel, _, err := object(f)
-				if err != nil {
-					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
-				}
+				// Only the folder needs git: a file not committed yet is this machine's own edit.
 				_, tree, err := object(filepath.Dir(f))
 				if err != nil {
-					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
+					return nil, fmt.Errorf("member %s script %s: %s is not committed in the workspace source; commit it, then approve: %w", name, s, filepath.Dir(f), err)
 				}
 				if tree == "" {
 					return nil, fmt.Errorf("member %s script %s: %s is outside the source, so no approval could pin it", name, s, f)
 				}
+				rel, _ := filepath.Rel(root, f)
+				rel = filepath.ToSlash(rel)
 				line = fmt.Sprintf("member %s script %s runs %s, its folder at tree %.12s", name, s, rel+strings.TrimPrefix(scripts[s], "'"+f+"'"), tree)
 			}
 			t = append(t, line)

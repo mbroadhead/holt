@@ -77,7 +77,9 @@ func scriptCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return syscall.Exec(sh, argv, hooks.Environ(vars)) // with HOLT_BIN, as a hook gets
+			// No PORT, not even one the shell holds from holt exec or holt start.
+			env := slices.DeleteFunc(hooks.Environ(vars), func(kv string) bool { return strings.HasPrefix(kv, "PORT=") })
+			return syscall.Exec(sh, argv, env) // with HOLT_BIN, as a hook gets
 		},
 	}
 	cmd.Flags().SetInterspersed(false) // flags after the name are the script's

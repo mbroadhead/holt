@@ -326,4 +326,21 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 	if lineAt() == v2 {
 		t.Fatal("a changed helper beside the script kept the same trust")
 	}
+	// A new file in a committed folder loads; a new folder asks for a commit.
+	trustOf := func(file string) error {
+		_, err := trust(&Workspace{Source: &config.Source{Path: src}, Members: map[string]Member{"achsite": {
+			Scripts: map[string]string{"s": "'" + file + "'"}, ScriptFiles: map[string]string{"s": file}}}})
+		return err
+	}
+	fresh := filepath.Join(src, "ach", "bin", "fresh")
+	os.WriteFile(fresh, []byte("#!/bin/sh\n"), 0o755)
+	if err := trustOf(fresh); err != nil {
+		t.Fatalf("an uncommitted file in a committed folder: %v", err)
+	}
+	os.MkdirAll(filepath.Join(src, "new"), 0o755)
+	newer := filepath.Join(src, "new", "run")
+	os.WriteFile(newer, []byte("#!/bin/sh\n"), 0o755)
+	if err := trustOf(newer); err == nil || !strings.Contains(err.Error(), "commit it") {
+		t.Fatalf("an uncommitted folder: %v", err)
+	}
 }
