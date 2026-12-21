@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbroadhead/holt/internal/envgen"
 	"github.com/mbroadhead/holt/internal/hooks"
 	"github.com/mbroadhead/holt/internal/orchestrator"
 )
@@ -31,6 +32,8 @@ func scriptCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// No PORT: that is the web's, which web_port may route to a container.
+			vars = slices.DeleteFunc(vars, func(v envgen.Var) bool { return v.Key == "PORT" })
 			seen, err := orchestrator.FindAs(t) // the instance as this checkout's member sees it
 			if err != nil {
 				return err
@@ -90,12 +93,26 @@ func scriptCmd() *cobra.Command {
 // "$@" ($1...), so a script that takes them must say where they go.
 func scriptArgv(name, line string, args []string) ([]string, error) {
 	line = strings.TrimSpace(line)
-	if !strings.ContainsAny(line, "|;&()<>{}#\n") {
+	switch {
+	case positional.MatchString(line): // it says where they go
+	case plain(line):
 		line += ` "$@"`
-	} else if len(args) > 0 && !positional.MatchString(line) {
+	case len(args) > 0:
 		return nil, fmt.Errorf("script %s is not a plain command, so holt does not append its arguments; put \"$@\" where they go, as in bin/query \"$@\" | jq .", name)
 	}
 	return append([]string{"sh", "-c", line, name}, args...), nil
+}
+
+// plain is a line of words with nothing that ends or groups the command; a
+// leading single-quoted word (a ./ file's path, or a path with spaces) is
+// one word, whatever it holds.
+func plain(line string) bool {
+	if q, ok := strings.CutPrefix(line, "'"); ok {
+		if _, rest, ok := strings.Cut(q, "'"); ok {
+			line = rest
+		}
+	}
+	return !strings.ContainsAny(line, "|;&()<>{}#\n")
 }
 
 // positional matches a use of the script's arguments: $@, $*, $1..., ${1}.

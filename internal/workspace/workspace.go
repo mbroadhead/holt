@@ -99,6 +99,9 @@ type Member struct {
 	// Scripts are commands holt script runs in the member's checkout, with
 	// arguments; one starting with a file beside the workspace file runs it.
 	Scripts map[string]string `yaml:"scripts"`
+	// ScriptFiles are the files beside the workspace file its ./ scripts
+	// run, by script, for trust to pin.
+	ScriptFiles map[string]string `yaml:"-"`
 	// Manual: a scenario component that only holt up --only starts.
 	Manual bool `yaml:"-"`
 }
@@ -326,7 +329,7 @@ func within(p, dir string) bool {
 // folder), single-quoted; any other command as it is, run from the checkout.
 // The file must be a regular file inside dir, reached through no symlink, so
 // the git blob trust pins is what runs.
-func besideFile(cmd, dir string) (string, error) {
+func besideFile(cmd, dir string) (string, string, error) {
 	cmd = strings.TrimLeftFunc(cmd, unicode.IsSpace)
 	first, rest := cmd, ""
 	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
@@ -334,38 +337,28 @@ func besideFile(cmd, dir string) (string, error) {
 	}
 	rel, ok := strings.CutPrefix(first, "./")
 	if !ok {
-		return cmd, nil
+		return cmd, "", nil
 	}
 	if !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%s leaves the workspace file's folder", first)
+		return "", "", fmt.Errorf("%s leaves the workspace file's folder", first)
 	}
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	p := filepath.Join(root, rel)
 	if real, err := filepath.EvalSymlinks(p); err != nil {
-		return "", fmt.Errorf("%s: no such file beside the workspace file", first)
+		return "", "", fmt.Errorf("%s: no such file beside the workspace file", first)
 	} else if real != p {
-		return "", fmt.Errorf("%s is or passes through a symlink; name the file itself", first)
+		return "", "", fmt.Errorf("%s is or passes through a symlink; name the file itself", first)
 	}
 	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is no regular file", first)
+		return "", "", fmt.Errorf("%s is no regular file", first)
 	}
 	if strings.Contains(p, "'") {
-		return "", fmt.Errorf("%s: a path with ' in it", p)
+		return "", "", fmt.Errorf("%s: a path with ' in it", p)
 	}
-	return "'" + p + "'" + strings.TrimRightFunc(rest, unicode.IsSpace), nil
-}
-
-// scriptFile is the file besideFile made a script's command start with, if any.
-func scriptFile(cmd string) string {
-	if q, ok := strings.CutPrefix(cmd, "'"); ok {
-		if p, _, ok := strings.Cut(q, "'"); ok {
-			return p
-		}
-	}
-	return ""
+	return "'" + p + "'" + strings.TrimRightFunc(rest, unicode.IsSpace), p, nil
 }
 
 // relative reports whether p is neither absolute nor ~/....
@@ -433,7 +426,7 @@ func trust(ws *Workspace) ([]string, error) {
 			line := fmt.Sprintf("member %s script %s runs %s", name, s, scripts[s])
 			// A file of the source it runs, with what sits beside it (helpers
 			// it sources): a pull changing any of it asks again.
-			if f := scriptFile(scripts[s]); f != "" {
+			if f := ws.Members[name].ScriptFiles[s]; f != "" {
 				rel, _, err := object(f)
 				if err != nil {
 					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
@@ -733,9 +726,16 @@ func (ws *Workspace) check() error {
 			if strings.TrimSpace(c) == "" {
 				return fmt.Errorf("member %s script %s has no command", name, s)
 			}
-			var err error
-			if m.Scripts[s], err = besideFile(c, filepath.Dir(ws.File)); err != nil {
+			cmd, file, err := besideFile(c, filepath.Dir(ws.File))
+			if err != nil {
 				return fmt.Errorf("member %s script %s: %w", name, s, err)
+			}
+			m.Scripts[s] = cmd
+			if file != "" {
+				if m.ScriptFiles == nil {
+					m.ScriptFiles = map[string]string{}
+				}
+				m.ScriptFiles[s] = file
 			}
 		}
 		ws.Members[name] = m

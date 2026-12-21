@@ -30,10 +30,16 @@ func TestScriptArgv(t *testing.T) {
 		"echo x | cat":                   "error: script s is not a plain command",
 		"{ echo x; }":                    "error: script s is not a plain command",
 		"echo one\necho two":             "error: script s is not a plain command",
+		"printf '[%s]' \"$@\"":           "[a][b c]", // uses them once, not twice
+		"'/tmp/a (b)/x' 2>/dev/null; printf '[%s]' \"$@\"": "[a][b c]",
 	} {
 		if got := run(line); !strings.HasPrefix(got, want) {
 			t.Errorf("%q: got %q, want %q", line, got, want)
 		}
+	}
+	// A leading quoted path is one word, whatever it holds.
+	if argv, err := scriptArgv("s", "'/Users/me/Code (work)/ws/login' --as", []string{"x"}); err != nil || !strings.HasSuffix(argv[2], `--as "$@"`) {
+		t.Fatalf("%q %v", argv, err)
 	}
 	// Without arguments, any script runs as written.
 	if argv, err := scriptArgv("s", "echo x | cat", nil); err != nil || argv[2] != "echo x | cat" {

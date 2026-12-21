@@ -266,7 +266,7 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 	gitInit(t, src)
 	os.MkdirAll(filepath.Join(src, "ach", "bin"), 0o755)
 	login := filepath.Join(src, "ach", "bin", "login")
-	if _, err := besideFile("./ach/bin/login admin", src); err == nil {
+	if _, _, err := besideFile("./ach/bin/login admin", src); err == nil {
 		t.Fatal("a missing file resolved")
 	}
 	os.WriteFile(login, []byte("#!/bin/sh\necho v1\n"), 0o755)
@@ -280,7 +280,7 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 		"/usr/bin/true":                "/usr/bin/true",
 		"echo hi":                      "echo hi",
 	} {
-		if got, err := besideFile(cmd, src); err != nil || got != want {
+		if got, _, err := besideFile(cmd, src); err != nil || got != want {
 			t.Fatalf("besideFile(%q) = %q %v, want %q", cmd, got, err, want)
 		}
 	}
@@ -289,7 +289,7 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 		"./link":          "symlink",
 		"./ach/bin":       "no regular file",
 	} {
-		if _, err := besideFile(cmd, src); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := besideFile(cmd, src); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("besideFile(%q): %v, want %q", cmd, err, want)
 		}
 	}
@@ -299,12 +299,15 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 		if out, err := exec.Command("git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x").CombinedOutput(); err != nil {
 			t.Fatalf("commit: %v %s", err, out)
 		}
-		cmd, _ := besideFile("./ach/bin/login", src)
+		cmd, file, _ := besideFile("./ach/bin/login", src)
 		got, err := trust(&Workspace{
-			Source:  &config.Source{Path: src},
-			Members: map[string]Member{"achsite": {Scripts: map[string]string{"login": cmd}}},
+			Source: &config.Source{Path: src},
+			Members: map[string]Member{"achsite": {
+				Scripts:     map[string]string{"login": cmd, "own": "'/opt/my tool/run' x"}, // quoted, yet no file of the source
+				ScriptFiles: map[string]string{"login": file},
+			}},
 		})
-		if err != nil || len(got) != 1 {
+		if err != nil || len(got) != 2 {
 			t.Fatalf("trust %q %v", got, err)
 		}
 		return got[0]
