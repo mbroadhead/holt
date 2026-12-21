@@ -1,12 +1,14 @@
 package orchestrator
 
 import (
+	"context"
 	"io"
 	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +190,20 @@ func TestHostClash(t *testing.T) {
 	wt.State = "down"
 	if err := hostClash(r, main); err != nil {
 		t.Errorf("a down instance routes nothing: %v", err)
+	}
+}
+
+// A route an earlier up dropped from routes: goes on the next up, from the
+// router's own list, and no other instance's route goes with it.
+func TestUnrouteStale(t *testing.T) {
+	inst := &registry.Instance{Name: "myapp", Routes: map[string]string{"mailpit": "mailpit"}}
+	rt := &fakeRouter{routes: map[string]router.Route{}}
+	for _, id := range []string{"holt-route.myapp.mailpit", "holt-route.myapp.old", "holt-route.myapp-x.old", "holt-myapp-web"} {
+		rt.routes[id] = router.Route{ID: id}
+	}
+	Orchestrator{Router: rt}.unrouteStale(context.Background(), inst)
+	got := slices.Sorted(maps.Keys(rt.routes))
+	if want := []string{"holt-myapp-web", "holt-route.myapp-x.old", "holt-route.myapp.mailpit"}; !slices.Equal(got, want) {
+		t.Fatalf("routes left %v, want %v", got, want)
 	}
 }

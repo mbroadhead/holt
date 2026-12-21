@@ -1018,7 +1018,6 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 	var inst registry.Instance
 	var prev *registry.Instance // as recorded before, if it was
 	var gone []string           // components on before and off now: their routes go
-	var unrouted []string       // routes: entries dropped since the last up
 	goneAt := map[string]bool{} // and the checkouts they ran from
 	err = registry.Update(func(r *registry.Registry) error {
 		cur := r.Instances[plan.Instance]
@@ -1194,16 +1193,11 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			}
 			cur.Ports["web"] = cur.Ports[plan.WebPort]
 		}
-		routes, err := routeKeys(plan, published)
-		if err != nil {
-			return err
-		}
 		// holt config and holt down --only route nothing: the routes stay as the last up left them.
 		if opts.Config == nil && !opts.Prune {
-			for label := range cur.Routes {
-				if _, ok := routes[label]; !ok {
-					unrouted = append(unrouted, label)
-				}
+			routes, err := routeKeys(plan, published)
+			if err != nil {
+				return err
 			}
 			cur.Routes = routes
 			if !router.Off() {
@@ -1402,11 +1396,7 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 				}
 			}
 			o.unrouteGone(ctx, &inst, gone)
-			for _, label := range unrouted {
-				if err := o.Router.Remove(ctx, "holt-"+inst.Name+"-route-"+label); err != nil {
-					warn("route %s, no longer in routes:, not removed: %v", label, err)
-				}
-			}
+			o.unrouteStale(ctx, &inst)
 		}
 	}
 	probeRoutes(&inst)

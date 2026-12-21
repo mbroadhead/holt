@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -144,6 +145,27 @@ func hostsOf(inst *registry.Instance) (all, routed map[string]bool) {
 		routed[router.RouteHost(inst, label)] = true
 	}
 	return all, routed
+}
+
+// unrouteStale removes the router's routes: entries of inst that its
+// routes: no longer name, whenever an up dropped them: from the router's own
+// list, so one a failed up left behind goes on the next.
+func (o Orchestrator) unrouteStale(ctx context.Context, inst *registry.Instance) {
+	ids, err := o.Router.IDs(ctx)
+	if err != nil {
+		warn("routes of %s no longer named not checked: %v", inst.Name, err)
+		return
+	}
+	prefix := router.RoutePrefix(inst)
+	for _, id := range ids {
+		label, ok := strings.CutPrefix(id, prefix)
+		if _, kept := inst.Routes[label]; !ok || kept {
+			continue
+		}
+		if err := o.Router.Remove(ctx, id); err != nil {
+			warn("route %s, no longer in routes:, not removed: %v", label, err)
+		}
+	}
 }
 
 // probeRoutes warns of each route whose port does not answer HTTP, as a

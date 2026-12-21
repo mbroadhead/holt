@@ -42,7 +42,12 @@ type Router interface {
 	Remove(ctx context.Context, id string) error
 	Rebuild(ctx context.Context, rs []Route) error // replace every route
 	URL(ctx context.Context, host string) (string, error)
+	IDs(ctx context.Context) ([]string, error) // every route's ID
 }
+
+// RoutePrefix starts the ID of each of inst's routes: entries; instance
+// names hold no dot, so no other instance's IDs start with it.
+func RoutePrefix(inst *registry.Instance) string { return "holt-route." + inst.Name + "." }
 
 // Host is the hostname of the checkout holt up ran in: its workspace member's,
 // else <project>.localhost for the main checkout and
@@ -99,7 +104,7 @@ func InstanceRoutes(inst *registry.Instance) []Route {
 	}
 	for label, key := range inst.Routes {
 		rs = append(rs, Route{
-			ID:       "holt-" + inst.Name + "-route-" + label,
+			ID:       RoutePrefix(inst) + label,
 			Host:     RouteHost(inst, label),
 			Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports[key]),
 		})
