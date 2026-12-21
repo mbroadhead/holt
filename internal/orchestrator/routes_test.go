@@ -146,3 +146,25 @@ func captureStderr(t *testing.T, f func()) string {
 	out, _ := io.ReadAll(r)
 	return string(out)
 }
+
+// A single project's route and a worktree's host can be the same name: the
+// second to come up is refused, whichever it is.
+func TestHostClash(t *testing.T) {
+	main := &registry.Instance{Name: "myapp", Project: "myapp", Main: true, State: "up",
+		Routes: map[string]string{"mailpit": "mailpit"}, Ports: map[string]int{"web": 20000, "mailpit": 20001}}
+	wt := &registry.Instance{Name: "myapp-mailpit", Project: "myapp", Branch: "mailpit", State: "up", Ports: map[string]int{"web": 20002}}
+	other := &registry.Instance{Name: "myapp-feat", Project: "myapp", Branch: "feat", State: "up", Ports: map[string]int{"web": 20003}}
+	r := &registry.Registry{Instances: map[string]*registry.Instance{"myapp": main, "myapp-mailpit": wt, "myapp-feat": other}}
+	for _, cur := range []*registry.Instance{main, wt} {
+		if err := hostClash(r, cur); err == nil || !strings.Contains(err.Error(), "mailpit.myapp.localhost would route to both") {
+			t.Errorf("%s: %v", cur.Name, err)
+		}
+	}
+	if err := hostClash(r, other); err != nil {
+		t.Errorf("no clash: %v", err)
+	}
+	wt.State = "down"
+	if err := hostClash(r, main); err != nil {
+		t.Errorf("a down instance routes nothing: %v", err)
+	}
+}

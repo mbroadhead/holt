@@ -11,6 +11,7 @@ import (
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
 	"github.com/mbroadhead/holt/internal/registry"
+	"github.com/mbroadhead/holt/internal/router"
 )
 
 // routeKeys resolves plan's routes: entries to the port keys they go to, by
@@ -93,6 +94,29 @@ func joinPorts(have map[int]string) string {
 		return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
 	}
 	return s[0]
+}
+
+// hostClash refuses a hostname of cur's that another instance that is up
+// routes too, in either order, as a single project's mailpit.myapp.localhost is also the
+// host of its worktree on branch mailpit: the router would serve whichever
+// came up last.
+func hostClash(r *registry.Registry, cur *registry.Instance) error {
+	mine := map[string]bool{}
+	for _, rt := range router.InstanceRoutes(cur) {
+		mine[rt.Host] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Instances)) {
+		other := r.Instances[name]
+		if name == cur.Name || other.State != "up" {
+			continue
+		}
+		for _, rt := range router.InstanceRoutes(other) {
+			if mine[rt.Host] {
+				return fmt.Errorf("%s would route to both %s and %s, which is up: a routes: entry clashes with a branch; rename the route's service, or the branch", rt.Host, cur.Name, name)
+			}
+		}
+	}
+	return nil
 }
 
 // probeRoutes warns of each route whose port does not answer HTTP, as a

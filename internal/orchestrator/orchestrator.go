@@ -1204,6 +1204,9 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 			}
 		}
 		cur.Routes = routes
+		if err := hostClash(r, cur); err != nil {
+			return err
+		}
 		cur.Updated = time.Now()
 		inst = *cur
 		if opts.Config != nil && prev != nil {
