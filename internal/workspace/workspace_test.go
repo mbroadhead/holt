@@ -257,3 +257,23 @@ bootstrap:
 		t.Fatal("an include outside the folder loaded")
 	}
 }
+
+// An including file's routes: entry replaces the included one's, so its
+// first port keeps the service's own hostname; and an entry needs a port.
+func TestRoutesIncludeAndEmpty(t *testing.T) {
+	dir := t.TempDir()
+	gitInit(t, filepath.Join(dir, "app"))
+	os.WriteFile(filepath.Join(dir, "base.yml"), []byte("routes: { api: [8080], mail: 8025 }\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "w.yml"), []byte("name: w\ninclude: [base.yml]\nmembers: { app: { path: app } }\nroutes: { api: [9090] }\n"), 0o644)
+	ws, err := Load(filepath.Join(dir, "w.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ws.Routes; len(got) != 2 || len(got["api"]) != 1 || got["api"][0] != 9090 || got["mail"][0] != 8025 {
+		t.Fatalf("routes %v", got)
+	}
+	os.WriteFile(filepath.Join(dir, "e.yml"), []byte("name: e\nmembers: { app: { path: app } }\nroutes:\n  mail:\n"), 0o644)
+	if _, err := Load(filepath.Join(dir, "e.yml")); err == nil || !strings.Contains(err.Error(), "names no container port") {
+		t.Fatalf("empty entry: %v", err)
+	}
+}

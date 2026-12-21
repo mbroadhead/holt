@@ -228,6 +228,9 @@ func Load(root string) (Manifest, error) {
 		}
 		m.WebSubdomains = m.WebSubdomains || part.WebSubdomains
 		for k, v := range part.Routes {
+			if len(v) == 0 { // routes: { mailpit: } never reaches UnmarshalYAML
+				return m, fmt.Errorf("%s: routes: %s names no container port, as mailpit: 8025 does", filepath.Join(root, name), k)
+			}
 			if m.Routes == nil {
 				m.Routes = map[string]RoutePorts{}
 			}

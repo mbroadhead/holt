@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,20 @@ func TestRouteKeys(t *testing.T) {
 	p = plan("{achsite: 80}")
 	if _, err := routeKeys(p, map[string][]int{"achsite": {80}}); err == nil || !strings.Contains(err.Error(), "hostname of member achsite") {
 		t.Errorf("member clash: %v", err)
+	}
+	if _, err := routeKeys(plan("{mail.dev: 8025}"), map[string][]int{"mail.dev": {8025}}); err == nil || !strings.Contains(err.Error(), "no hostname label") {
+		t.Errorf("a dotted name: %v", err)
+	}
+	// A service a compose file defines in a profile that is off: no route, no error.
+	dir := t.TempDir()
+	f := filepath.Join(dir, "compose.yml")
+	os.WriteFile(f, []byte("services:\n  app: {image: x}\n  mailpit: {image: y, profiles: [mail]}\n"), 0o644)
+	p = plan("{mailpit: 8025}")
+	p.Services, p.ComposeFiles = nil, []string{f}
+	var got2 map[string]string
+	out := captureStderr(t, func() { got2, err = routeKeys(p, map[string][]int{"app": {80}}) })
+	if err != nil || len(got2) != 0 || !strings.Contains(out, "mailpit runs in no compose profile that is on") {
+		t.Errorf("profile off: %v %v %q", got2, err, out)
 	}
 	var bad map[string]manifest.RoutePorts
 	for _, y := range []string{"{a: x}", "{a: 0}", "{a: [80, 80]}", "{a: []}"} {
@@ -162,6 +177,13 @@ func TestHostClash(t *testing.T) {
 	}
 	if err := hostClash(r, other); err != nil {
 		t.Errorf("no clash: %v", err)
+	}
+	// Hosts no routes: entry made are left as before: the last up wins.
+	slash := &registry.Instance{Name: "myapp-feat-x", Project: "myapp", Branch: "feat/x", State: "up", Ports: map[string]int{"web": 20004}}
+	dash := &registry.Instance{Name: "myapp-feat-x-2", Project: "myapp", Branch: "feat-x", State: "up", Ports: map[string]int{"web": 20005}}
+	r.Instances["myapp-feat-x"], r.Instances["myapp-feat-x-2"] = slash, dash
+	if err := hostClash(r, dash); err != nil {
+		t.Errorf("two branches of one slug, no routes: %v", err)
 	}
 	wt.State = "down"
 	if err := hostClash(r, main); err != nil {

@@ -1198,14 +1198,19 @@ func (o Orchestrator) UpWith(ctx context.Context, dir string, opts UpOptions) (*
 		if err != nil {
 			return err
 		}
-		for label := range cur.Routes {
-			if _, ok := routes[label]; !ok {
-				unrouted = append(unrouted, label)
+		// holt config and holt down --only route nothing: the routes stay as the last up left them.
+		if opts.Config == nil && !opts.Prune {
+			for label := range cur.Routes {
+				if _, ok := routes[label]; !ok {
+					unrouted = append(unrouted, label)
+				}
 			}
-		}
-		cur.Routes = routes
-		if err := hostClash(r, cur); err != nil {
-			return err
+			cur.Routes = routes
+			if !router.Off() {
+				if err := hostClash(r, cur); err != nil {
+					return err
+				}
+			}
 		}
 		cur.Updated = time.Now()
 		inst = *cur

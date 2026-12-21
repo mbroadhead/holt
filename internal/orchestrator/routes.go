@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
 	"github.com/mbroadhead/holt/internal/driver"
+	"github.com/mbroadhead/holt/internal/manifest"
 	"github.com/mbroadhead/holt/internal/registry"
 	"github.com/mbroadhead/holt/internal/router"
 )
@@ -52,9 +54,20 @@ func routeKeys(plan Plan, published map[string][]int) (map[string]string, error)
 	if plan.WebPort != "" {
 		webKeys[plan.WebPort] = "this checkout"
 	}
+	defined, err := manifest.ComposeServices(plan.ComposeFiles)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for _, svc := range slices.Sorted(maps.Keys(plan.Routes)) {
+		if !routeNameRE.MatchString(svc) {
+			return nil, fmt.Errorf("routes: %s is no hostname label: use lowercase letters, digits and dashes (a compose service named so)", svc)
+		}
 		have, ok := keyOf[svc]
+		if !ok && slices.Contains(defined, svc) {
+			warn("routes: %s runs in no compose profile that is on, so it gets no route", svc)
+			continue
+		}
 		if !ok {
 			return nil, fmt.Errorf("routes: no compose or catalog service named %s (there are: %s)", svc, or(strings.Join(slices.Sorted(maps.Keys(keyOf)), ", "), "none"))
 		}
@@ -85,6 +98,9 @@ func routeKeys(plan Plan, published map[string][]int) (map[string]string, error)
 	return out, nil
 }
 
+// routeNameRE is one DNS label: a route's name is its host's first.
+var routeNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
 func joinPorts(have map[int]string) string {
 	var s []string
 	for _, p := range slices.Sorted(maps.Keys(have)) {
@@ -96,27 +112,38 @@ func joinPorts(have map[int]string) string {
 	return s[0]
 }
 
-// hostClash refuses a hostname of cur's that another instance that is up
-// routes too, in either order, as a single project's mailpit.myapp.localhost is also the
-// host of its worktree on branch mailpit: the router would serve whichever
-// came up last.
+// hostClash refuses a routes: hostname of cur's that another instance that
+// is up routes too, or one of cur's hostnames another's routes: entry has,
+// as a single project's mailpit.myapp.localhost is also the host of its
+// worktree on branch mailpit: the router would serve whichever came up last.
+// Hosts no routes: entry made are left as they were.
 func hostClash(r *registry.Registry, cur *registry.Instance) error {
-	mine := map[string]bool{}
-	for _, rt := range router.InstanceRoutes(cur) {
-		mine[rt.Host] = true
-	}
+	all, routed := hostsOf(cur)
 	for _, name := range slices.Sorted(maps.Keys(r.Instances)) {
 		other := r.Instances[name]
 		if name == cur.Name || other.State != "up" {
 			continue
 		}
-		for _, rt := range router.InstanceRoutes(other) {
-			if mine[rt.Host] {
-				return fmt.Errorf("%s would route to both %s and %s, which is up: a routes: entry clashes with a branch; rename the route's service, or the branch", rt.Host, cur.Name, name)
+		oAll, oRouted := hostsOf(other)
+		for h := range all {
+			if routed[h] && oAll[h] || oRouted[h] {
+				return fmt.Errorf("%s would route to both %s and %s, which is up: a routes: entry clashes with a branch; rename the route's service, or the branch", h, cur.Name, name)
 			}
 		}
 	}
 	return nil
+}
+
+// hostsOf is every hostname an instance routes, and those its routes: make.
+func hostsOf(inst *registry.Instance) (all, routed map[string]bool) {
+	all, routed = map[string]bool{}, map[string]bool{}
+	for _, rt := range router.InstanceRoutes(inst) {
+		all[rt.Host] = true
+	}
+	for label := range inst.Routes {
+		routed[router.RouteHost(inst, label)] = true
+	}
+	return all, routed
 }
 
 // probeRoutes warns of each route whose port does not answer HTTP, as a

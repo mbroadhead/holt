@@ -540,9 +540,26 @@ func included(file string, data []byte, stack map[string]bool) (map[string]any, 
 		if err != nil {
 			return nil, err
 		}
-		out = merged(out, part).(map[string]any)
+		out = mergedDoc(out, part)
 	}
-	return merged(out, doc).(map[string]any), nil
+	return mergedDoc(out, doc), nil
+}
+
+// mergedDoc is merged, except that a routes: entry of over replaces the
+// same service's of under: its first port is the one that gets the
+// service's own hostname, so its list is not to be added to.
+func mergedDoc(under, over map[string]any) map[string]any {
+	out := merged(under, over).(map[string]any)
+	if r, ok := over["routes"].(map[string]any); ok {
+		routes, _ := under["routes"].(map[string]any)
+		routes = maps.Clone(routes)
+		if routes == nil {
+			routes = map[string]any{}
+		}
+		maps.Copy(routes, r)
+		out["routes"] = routes
+	}
+	return out
 }
 
 // asWritten is a YAML value of map[string]any and []any whose scalars stay
@@ -662,6 +679,11 @@ func (ws *Workspace) check() error {
 		}
 		if m.Compose != nil && m.WebPort != "" {
 			return fmt.Errorf("member %s: web_port routes to a compose_files port, and compose runs the member itself; drop one", name)
+		}
+	}
+	for svc, ports := range ws.Routes {
+		if len(ports) == 0 { // routes: { mailpit: } never reaches UnmarshalYAML
+			return fmt.Errorf("routes: %s names no container port, as mailpit: 8025 does", svc)
 		}
 	}
 	for i, f := range ws.ComposeFiles {
