@@ -123,13 +123,14 @@ func hostClash(r *registry.Registry, cur *registry.Instance) error {
 	all, routed := hostsOf(cur)
 	for _, name := range slices.Sorted(maps.Keys(r.Instances)) {
 		other := r.Instances[name]
-		if name == cur.Name || other.State != "up" {
+		// Not only up: one whose first up is still starting has no state yet.
+		if name == cur.Name || other.State == "down" {
 			continue
 		}
 		oAll, oRouted := hostsOf(other)
 		for h := range all {
 			if routed[h] && oAll[h] || oRouted[h] {
-				return fmt.Errorf("%s would route to both %s and %s, which is up: a routes: entry clashes with a branch; rename the route's service, or the branch", h, cur.Name, name)
+				return fmt.Errorf("%s would route to both %s and %s, which is not down: a routes: entry clashes with a branch; rename the route's service, or the branch", h, cur.Name, name)
 			}
 		}
 	}
