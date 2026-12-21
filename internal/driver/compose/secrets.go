@@ -271,11 +271,11 @@ func imageOf(ctx context.Context, inst *registry.Instance, name string, svc map[
 	}
 	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{json .}}", image).Output()
 	if err != nil {
-		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, err)
+		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, dockerErr(err))
 	}
 	var img imageConfig
 	if err := json.Unmarshal(out, &img); err != nil {
-		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, err)
+		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, dockerErr(err))
 	}
 	return img, nil
 }

@@ -18,13 +18,13 @@ import (
 func (Driver) Memory(ctx context.Context) ([]driver.Usage, int64, error) {
 	out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.MemTotal}}").Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("docker info: %w", err)
+		return nil, 0, fmt.Errorf("docker info: %w", dockerErr(err))
 	}
 	limit, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 	out, err = exec.CommandContext(ctx, "docker", "ps", "--filter", "label=dev.holt.state="+registry.StateDir(),
 		"--format", `{{.ID}}	{{.Label "dev.holt.instance"}}	{{.Label "dev.holt.service"}}`).Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("docker ps: %w", err)
+		return nil, 0, fmt.Errorf("docker ps: %w", dockerErr(err))
 	}
 	owner := map[string][2]string{}
 	args := []string{"stats", "--no-stream", "--format", "{{json .}}"}
@@ -39,7 +39,7 @@ func (Driver) Memory(ctx context.Context) ([]driver.Usage, int64, error) {
 	}
 	out, err = exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("docker stats: %w", err)
+		return nil, 0, fmt.Errorf("docker stats: %w", dockerErr(err))
 	}
 	var list []driver.Usage
 	for _, line := range lines(out) {
@@ -60,7 +60,7 @@ func (Driver) Memory(ctx context.Context) ([]driver.Usage, int64, error) {
 func (Driver) Disk(ctx context.Context, insts []*registry.Instance) ([]driver.Usage, int64, error) {
 	out, err := exec.CommandContext(ctx, "docker", "system", "df", "--format", "{{json .}}").Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("docker system df: %w", err)
+		return nil, 0, fmt.Errorf("docker system df: %w", dockerErr(err))
 	}
 	var total int64
 	for _, line := range lines(out) {
@@ -72,7 +72,7 @@ func (Driver) Disk(ctx context.Context, insts []*registry.Instance) ([]driver.Us
 	}
 	out, err = exec.CommandContext(ctx, "docker", "system", "df", "-v", "--format", "{{json .}}").Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("docker system df -v: %w", err)
+		return nil, 0, fmt.Errorf("docker system df -v: %w", dockerErr(err))
 	}
 	var df struct {
 		Volumes, Containers []struct{ Labels, Size string }

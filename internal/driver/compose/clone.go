@@ -87,7 +87,7 @@ func container(ctx context.Context, inst *registry.Instance, service string) (st
 		"--filter", "label=com.docker.compose.project="+Project(inst),
 		"--filter", "label=com.docker.compose.service="+service).Output()
 	if err != nil {
-		return "", fmt.Errorf("docker ps: %w", err)
+		return "", fmt.Errorf("docker ps: %w", dockerErr(err))
 	}
 	ids := strings.Fields(string(out))
 	if len(ids) == 0 {
