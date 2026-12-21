@@ -144,7 +144,6 @@ func Root() *cobra.Command {
 					return err
 				}
 				if inst.State != "up" {
-					stopStarted(inst.Name, "")
 					fmt.Printf("%s is down\n", inst.Name)
 					return nil
 				}
@@ -155,7 +154,6 @@ func Root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stopStarted(inst.Name, "") // what holt start --detach left running has no services now
 			fmt.Printf("%s is down\n", inst.Name)
 			return nil
 		},
@@ -176,7 +174,6 @@ func Root() *cobra.Command {
 			if !yes && !confirm(fmt.Sprintf("Delete all data of %s?", inst.Name)) {
 				return fmt.Errorf("not destroyed")
 			}
-			stopStarted(inst.Name, "")
 			if _, err := o.Destroy(cmd.Context(), target()); err != nil {
 				return err
 			}
@@ -451,10 +448,17 @@ func Root() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if startEvery && len(args) == 0 {
-					name = ""
+				if startEvery {
+					if len(args) == 0 {
+						name = ""
+					}
+					return startDetached(inst, "", name)
 				}
-				return startDetached(inst, name)
+				seen, err := orchestrator.FindAs(target())
+				if err != nil {
+					return err
+				}
+				return startDetached(inst, seen.Member, name)
 			}
 			if startEvery {
 				inst, err := orchestrator.Find(target())
@@ -730,7 +734,7 @@ func Root() *cobra.Command {
 			}
 			fmt.Printf("removed %s\n", w.Path)
 			for _, name := range kept {
-				fmt.Printf("%s stays up for its other members' worktrees; this member runs from its main checkout there now\n", name)
+				fmt.Printf("%s is kept for its other members; this member runs from its main checkout there now\n", name)
 			}
 			return nil
 		},

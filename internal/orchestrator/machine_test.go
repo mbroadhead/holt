@@ -267,8 +267,17 @@ func TestOverviewFlagsIdleAndSupersededInstances(t *testing.T) {
 	// Up containers with a stopped host process: not idle, but its port is reported stopped.
 	check(exited, []driver.ServiceStatus{{Service: "db", State: "running"}}, false, HostStopped)
 
+	check(exited, []driver.ServiceStatus{{Service: "db", State: "restarting"}}, false, HostStopped)
+	shared := *exited
+	shared.Shared = map[string]string{"postgres": "billing-postgres-17"}
+	check(&shared, nil, false, HostStopped)
+
 	if got := runsIn(reg, "/src/plugin"); len(got) != 1 || got[0] != "shop" {
 		t.Errorf("runsIn: %v", got)
+	}
+	ws.State = "down"
+	if got := runsIn(reg, "/src/plugin"); len(got) != 0 {
+		t.Errorf("runsIn counts one that is down: %v", got)
 	}
 	if got := runsIn(reg, "/src/api"); len(got) != 0 {
 		t.Errorf("runsIn api: %v", got)

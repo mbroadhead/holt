@@ -247,6 +247,26 @@ func envWraps(ctx context.Context, inst *registry.Instance, doc map[string]any, 
 	return wrap, bin, nil
 }
 
+// lastWraps is envWraps as the instance's last file has them, without
+// reading or building an image: for containers that keep running.
+func lastWraps(old lastDoc) (wrap map[string][]string, bin string) {
+	wrap = map[string][]string{}
+	for name, svc := range old.Services {
+		argv, err := strs(svc["entrypoint"])
+		if err != nil || len(argv) < 3 || argv[0] != envExecPath {
+			continue
+		}
+		wrap[name] = argv[3:] // past envExecPath, its command and --
+		vols, _ := svc["volumes"].([]any)
+		for _, v := range vols {
+			if m, _ := v.(map[string]any); m["target"] == envExecPath {
+				bin, _ = m["source"].(string)
+			}
+		}
+	}
+	return wrap, bin
+}
+
 // refuseEnv is why secrets_env cannot hold for containers, and the way out.
 func refuseEnv(containers string, err error) error {
 	return fmt.Errorf("secrets_env for %s: %w; holt cannot set its secrets as env vars there, so it starts nothing. Drop secrets_env and have the app read the file named in $<NAME>_FILE", containers, err)
@@ -275,7 +295,7 @@ func imageOf(ctx context.Context, inst *registry.Instance, name string, svc map[
 	}
 	var img imageConfig
 	if err := json.Unmarshal(out, &img); err != nil {
-		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, dockerErr(err))
+		return imageConfig{}, fmt.Errorf("docker image inspect %s: %w", image, err)
 	}
 	return img, nil
 }

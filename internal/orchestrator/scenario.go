@@ -66,6 +66,37 @@ func refPath(instance, member string) string {
 	return filepath.Join(registry.StateDir(), "worktrees", instance, member)
 }
 
+// refElsewhere is where another instance of the scenario runs member at ref, else "".
+func refElsewhere(ws, member, ref string) string {
+	reg, err := registry.Read()
+	if err != nil {
+		return ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(reg.Instances)) {
+		m := reg.Instances[name].Members[member]
+		if reg.Instances[name].Workspace != ws || m.Ref != ref || m.Checkout == "" {
+			continue
+		}
+		if _, err := os.Stat(m.Checkout); err == nil {
+			return m.Checkout
+		}
+	}
+	return ""
+}
+
+// isRefPath reports whether root, symlinks resolved, is refPath(instance, member).
+func isRefPath(root, instance, member string) bool {
+	p, err := filepath.EvalSymlinks(refPath(instance, member))
+	return err == nil && p == root
+}
+
+// atRef reports whether member runs from holt's own worktree at a ref. Owned
+// alone is not enough: an older holt bind left it set on the user's checkout.
+func atRef(inst *registry.Instance, member string) bool {
+	m := inst.Members[member]
+	return m.Owned && m.Checkout == refPath(inst.Name, member)
+}
+
 // keptMark, while it exists, says the worktree at refPath(instance, member)
 // holds work holt bind left there: no longer holt's to move or remove.
 func keptMark(instance, member string) string {
@@ -292,13 +323,27 @@ func unheld(path string) bool {
 	return err != nil || out != ""
 }
 
-// dropOwned removes the worktrees holt made for an instance's ref bindings.
-func dropOwned(inst *registry.Instance) {
-	for _, name := range slices.Sorted(maps.Keys(inst.Members)) {
-		m := inst.Members[name]
-		if !m.Owned {
-			continue
+// dropOwned removes the worktrees holt made for an instance's ref bindings,
+// with off those of components turned off since too: destroy's, as inst then
+// names every member that still uses one.
+func dropOwned(inst *registry.Instance, off bool) {
+	owned := map[string]registry.Member{}
+	for name, m := range inst.Members {
+		if m.Owned {
+			owned[name] = m
 		}
+	}
+	var dirs []os.DirEntry
+	if off {
+		dirs, _ = os.ReadDir(filepath.Join(registry.StateDir(), "worktrees", inst.Name))
+	}
+	for _, d := range dirs {
+		if _, ok := owned[d.Name()]; !ok {
+			owned[d.Name()] = registry.Member{Checkout: refPath(inst.Name, d.Name())}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(owned)) {
+		m := owned[name]
 		if _, err := os.Stat(keptMark(inst.Name, name)); err == nil {
 			warn("%s holds work left there by holt bind; leaving it", m.Checkout)
 			continue

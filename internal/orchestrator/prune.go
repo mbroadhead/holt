@@ -44,7 +44,8 @@ func staleReason(inst *registry.Instance) string {
 	if _, err := os.Stat(inst.Root); errors.Is(err, os.ErrNotExist) {
 		return "checkout " + inst.Root + " is gone"
 	}
-	if id, err := gitwt.Identify(inst.Root); err != nil || id.Root != inst.Root {
+	real, _ := filepath.EvalSymlinks(inst.Root) // as git names it; the record may not
+	if id, err := gitwt.Identify(inst.Root); err != nil || id.Root != inst.Root && id.Root != real {
 		return inst.Root + " is no longer a git checkout"
 	}
 	return ""
@@ -89,7 +90,7 @@ func (o Orchestrator) Prune(ctx context.Context, apply bool) ([]PruneItem, error
 	for _, name := range slices.Sorted(maps.Keys(reg.Servers)) {
 		used := false
 		for _, inst := range reg.Instances {
-			used = used || (!stale[inst.Name] && slices.Contains(slices.Collect(maps.Values(inst.Shared)), name))
+			used = used || (!stale[inst.Name] && slices.Contains(serversOf(inst), name))
 		}
 		if !used {
 			items = append(items, PruneItem{"server", name, "shared server no instance is left to use"})

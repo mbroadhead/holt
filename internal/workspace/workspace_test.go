@@ -218,6 +218,36 @@ bootstrap:
 		t.Fatalf("bootstrap %v", ws.Bootstrap)
 	}
 
+	// A value reads as it does in a file without include.
+	body := "members: { web: { path: web, env: { V: 1.10, M: 0755, D: 2024-01-01, Q: \"5\" }, compose: { port: 3000 } } }\ncompose_files: [\"a.yml\"]\n"
+	write("values.yml", "name: values\n"+body)
+	inc, err := Load(write("inc.yml", "name: inc\ninclude: [values.yml]\ncompose_files: [a.yml]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := inc.Members["web"].Env; e["V"] != "1.10" || e["M"] != "0755" || e["D"] != "2024-01-01" || e["Q"] != "5" || inc.Members["web"].Compose.Port != 3000 || len(inc.ComposeFiles) != 1 {
+		t.Fatalf("values changed on the way: %v, compose_files %v", e, inc.ComposeFiles)
+	}
+
+	// Nor does a command that starts blank or indented, or the word in a comment.
+	steps := "members: { web: { path: web } } # do not include: secrets\nbootstrap:\n  - name: a\n    run: |\n\n      cd app\n      ./setup\n  - name: b\n    run: |2\n        indented\n      not\n"
+	plain, err := Load(write("steps.yml", "name: steps\n"+steps))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inc, err = Load(write("incsteps.yml", "name: incsteps\ninclude: [steps.yml]\n")); err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range plain.Bootstrap {
+		if inc.Bootstrap[i].Run != s.Run || !strings.Contains(s.Run, "\n") {
+			t.Fatalf("run %q, included %q", s.Run, inc.Bootstrap[i].Run)
+		}
+	}
+
+	write("empty.yml", "# nothing yet\n")
+	if _, err := Load(write("incempty.yml", "name: incempty\ninclude: [empty.yml]\nmembers: { web: { path: web } }\n")); err != nil {
+		t.Fatalf("an empty included file: %v", err)
+	}
 	write("loop.yml", "name: loop\ninclude: [back.yml]\nmembers: { web: { path: web } }\n")
 	write("back.yml", "name: back\ninclude: [loop.yml]\nmembers: { web: { path: web } }\n")
 	if _, err := Load(filepath.Join(dir, "loop.yml")); err == nil || !strings.Contains(err.Error(), "includes this file") {

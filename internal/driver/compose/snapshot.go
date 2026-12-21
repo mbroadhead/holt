@@ -114,7 +114,20 @@ func restore(ctx context.Context, inst *registry.Instance, r *driver.Restore) er
 	if err := run(ctx, inst, "create", "--build"); err != nil {
 		return err
 	}
+	return fillVolumes(ctx, inst, r)
+}
+
+// fillVolumes copies the snapshot into the instance's volumes.
+func fillVolumes(ctx context.Context, inst *registry.Instance, r *driver.Restore) error {
 	for _, svc := range r.Services {
+		// Compose made none for a profile that is off: made here, or docker run
+		// would, without the labels destroy and prune find it by.
+		if err := docker(ctx, "volume", "create",
+			"--label", "com.docker.compose.project="+Project(inst), "--label", "com.docker.compose.volume="+svc,
+			"--label", "dev.holt.project="+inst.Project, "--label", "dev.holt.instance="+inst.Name,
+			"--label", "dev.holt.state="+registry.StateDir(), "--label", "dev.holt.service="+svc, volume(inst, svc)); err != nil {
+			return err
+		}
 		if err := copyVolume(ctx, snapSource(ctx, r.Name, svc), volume(inst, svc)); err != nil {
 			return err
 		}

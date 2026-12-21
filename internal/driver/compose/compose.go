@@ -170,6 +170,8 @@ func buildDoc(inst *registry.Instance, spec driver.Spec, imported map[string]any
 		for _, a := range apps {
 			ports[a.Name] = []gate{{host: inst.Ports[a.Name], target: a.Port}}
 		}
+		// One whose container is in a profile that is off reaches the real host again.
+		spec.Network.Intercept = slices.DeleteFunc(slices.Clone(spec.Network.Intercept), func(i driver.Intercept) bool { return services[i.To] == nil })
 		if err := applyPolicy(doc, inst, spec.Network, ports, labels); err != nil {
 			return nil, err
 		}
@@ -202,13 +204,30 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	if err = os.MkdirAll(registry.InstanceDir(inst.Name), 0o755); err != nil {
 		return err
 	}
+	if svcs, _ := doc["services"].(map[string]any); len(svcs) == 0 {
+		// Every service is in a profile that is off, which compose up refuses.
+		if err := (Driver{}).Down(ctx, inst); err != nil {
+			return err
+		}
+		data, err := yaml.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(file(inst), data, 0o644); err != nil {
+			return err
+		}
+		if spec.Restore != nil {
+			return fillVolumes(ctx, inst, spec.Restore)
+		}
+		return nil
+	}
 	if spec.Prune {
 		return prune(ctx, inst, doc, spec)
 	}
-	if gainsSubnet(inst, doc) {
+	if movesNetwork(inst, doc) {
 		// Compose moves such a network under running containers and reconnects
 		// them without their aliases, so names stop resolving. Volumes stay.
-		fmt.Fprintf(os.Stderr, "holt: %s: its networks move to subnets of its own; stopping its containers first\n", inst.Name)
+		fmt.Fprintf(os.Stderr, "holt: %s: its networks move to other subnets; stopping its containers first\n", inst.Name)
 		if err := run(ctx, inst, "down", "--remove-orphans"); err != nil {
 			return err
 		}
@@ -257,18 +276,13 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 		// Recorded until done: a failed up must not leave them on the old CA
 		// or certificate while the next up finds the files fresh.
 		if prev, err := os.ReadFile(pendingRestart(inst)); err == nil {
-			var doc struct {
-				Services map[string]any `yaml:"services"`
-			}
-			yaml.Unmarshal(data, &doc)
-			for _, name := range strings.Fields(string(prev)) {
-				if _, ok := doc.Services[name]; ok { // one the policy since dropped is not restarted
-					restart = append(restart, name)
-				}
-			}
+			restart = append(restart, strings.Fields(string(prev))...)
 			slices.Sort(restart)
 			restart = slices.Compact(restart)
 		}
+		// Not one the policy since dropped, nor one whose profile is off.
+		svcs, _ := doc["services"].(map[string]any)
+		restart = slices.DeleteFunc(restart, func(name string) bool { return svcs[name] == nil })
 		if len(restart) > 0 {
 			if err := os.WriteFile(pendingRestart(inst), []byte(strings.Join(restart, "\n")+"\n"), 0o644); err != nil {
 				return errors.Join(terr, err)
@@ -293,7 +307,9 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 			return err
 		}
 	}
-	if err := run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans"); err != nil {
+	err = run(ctx, inst, "up", "-d", "--build", "--wait", "--remove-orphans")
+	// After a failure too: only the file before this one named them.
+	if err := errors.Join(err, dropNetworks(ctx, inst, doc, err != nil)); err != nil {
 		return err
 	}
 	if len(restart) > 0 {
@@ -306,24 +322,33 @@ func (Driver) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec)
 	return nil
 }
 
-// gainsSubnet reports whether doc gives a subnet to a network that the
-// file the instance last ran from left to Docker: an instance from before
-// policy networks had subnets of their own.
-func gainsSubnet(inst *registry.Instance, doc map[string]any) bool {
-	data, err := os.ReadFile(file(inst))
-	if err != nil {
-		return false
+// lastDoc is what holt reads back of the compose file an instance last ran from.
+type lastDoc struct {
+	Services map[string]map[string]any `yaml:"services"`
+	Networks map[string]map[string]any `yaml:"networks"`
+}
+
+// last is the compose file the instance last ran from; empty when there is none.
+func last(inst *registry.Instance) lastDoc {
+	var old lastDoc
+	if data, err := os.ReadFile(file(inst)); err != nil || yaml.Unmarshal(data, &old) != nil {
+		return lastDoc{}
 	}
-	var old struct {
-		Networks map[string]map[string]any `yaml:"networks"`
-	}
-	if yaml.Unmarshal(data, &old) != nil {
-		return false
-	}
+	return old
+}
+
+// movesNetwork reports whether doc gives a network of the file the instance
+// last ran from another subnet, or its first one.
+func movesNetwork(inst *registry.Instance, doc map[string]any) bool {
 	nets, _ := doc["networks"].(map[string]any)
-	for name, was := range old.Networks {
-		now, _ := nets[name].(map[string]any)
-		if was["ipam"] == nil && now["ipam"] != nil {
+	for name, was := range last(inst).Networks {
+		now, kept := nets[name].(map[string]any)
+		if !kept {
+			continue
+		}
+		a, _ := yaml.Marshal(was["ipam"])
+		b, _ := yaml.Marshal(now["ipam"])
+		if !bytes.Equal(a, b) {
 			return true
 		}
 	}
@@ -349,7 +374,16 @@ func Watch(ctx context.Context, inst *registry.Instance, services []string) erro
 // the containers no longer in it, their sidecars included. --no-recreate
 // leaves every other container as it runs, with the config it started with.
 func prune(ctx context.Context, inst *registry.Instance, doc map[string]any, spec driver.Spec) error {
-	if err := applySecrets(doc, spec.Secrets, nil, ""); err != nil {
+	old := last(inst)
+	nets, _ := doc["networks"].(map[string]any)
+	for name := range nets {
+		// Compose stops the containers of a network whose config changed, and --no-start leaves them stopped.
+		if was, ok := old.Networks[name]; ok {
+			nets[name] = was
+		}
+	}
+	wrap, bin := lastWraps(old)
+	if err := applySecrets(doc, spec.Secrets, wrap, bin); err != nil {
 		return err
 	}
 	data, err := yaml.Marshal(doc)
@@ -362,7 +396,15 @@ func prune(ctx context.Context, inst *registry.Instance, doc map[string]any, spe
 	if err := run(ctx, inst, "up", "--no-start", "--no-recreate", "--no-build", "--remove-orphans"); err != nil {
 		return err
 	}
-	// up removes orphan containers, not networks: those of what was turned off go here.
+	return dropNetworks(ctx, inst, doc, false)
+}
+
+// dropNetworks removes the instance's networks that doc no longer has, all of
+// them without one: up removes orphan containers only, and a network left behind keeps its subnet.
+// keepUsed leaves one a container is on: a failed up may not have replaced it.
+// shortcut: its subnet may go to another network if the config changes again
+// before an up succeeds; holt down clears it.
+func dropNetworks(ctx context.Context, inst *registry.Instance, doc map[string]any, keepUsed bool) error {
 	nets, _ := doc["networks"].(map[string]any)
 	out, err := exec.CommandContext(ctx, "docker", "network", "ls", "--filter", "label=com.docker.compose.project="+Project(inst),
 		"--format", `{{.Label "com.docker.compose.network"}} {{.Name}}`).Output()
@@ -371,8 +413,16 @@ func prune(ctx context.Context, inst *registry.Instance, doc map[string]any, spe
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		key, name, ok := strings.Cut(line, " ")
-		if _, kept := nets[key]; !ok || kept || key == "default" {
+		if _, kept := nets[key]; !ok || kept || key == "default" && doc != nil {
 			continue
+		}
+		// What it linked to the container that went may still run on it.
+		ids, _ := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "network="+name, "--filter", "label=com.docker.compose.project="+Project(inst)).Output()
+		if keepUsed && len(ids) > 0 {
+			continue
+		}
+		for _, id := range strings.Fields(string(ids)) {
+			exec.CommandContext(ctx, "docker", "network", "disconnect", "-f", name, id).Run() // the rm below reports what this leaves
 		}
 		if out, err := exec.CommandContext(ctx, "docker", "network", "rm", name).CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "holt: network %s, no longer used, not removed: %s\n", name, strings.TrimSpace(string(out)))
@@ -386,7 +436,10 @@ func (Driver) Down(ctx context.Context, inst *registry.Instance) error {
 	if !exists(inst) {
 		return nil
 	}
-	return run(ctx, inst, "down", "--remove-orphans")
+	if err := run(ctx, inst, "down", "--remove-orphans"); err != nil {
+		return err
+	}
+	return dropNetworks(ctx, inst, nil, false) // those the file no longer names
 }
 
 // Destroy also works with no compose file, from the project's labels, so an
@@ -394,7 +447,21 @@ func (Driver) Down(ctx context.Context, inst *registry.Instance) error {
 // images the instance built, never ones it pulled.
 func (Driver) Destroy(ctx context.Context, inst *registry.Instance) error {
 	if exists(inst) {
-		return run(ctx, inst, "down", "--volumes", "--rmi", "local", "--remove-orphans")
+		if err := run(ctx, inst, "down", "--volumes", "--rmi", "local", "--remove-orphans"); err != nil {
+			return err
+		}
+		// Compose removes only the volumes its file names, not those of a component or profile turned off since.
+		out, err := exec.CommandContext(ctx, "docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project="+Project(inst),
+			"--filter", "label=dev.holt.state="+registry.StateDir()).Output()
+		if err != nil {
+			return fmt.Errorf("docker volume ls: %w", dockerErr(err))
+		}
+		if vols := strings.Fields(string(out)); len(vols) > 0 {
+			if err := docker(ctx, append([]string{"volume", "rm", "-f"}, vols...)...); err != nil {
+				return err
+			}
+		}
+		return dropNetworks(ctx, inst, nil, false)
 	}
 	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", Project(inst), "down", "--volumes", "--rmi", "local", "--remove-orphans")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr

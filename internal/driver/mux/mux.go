@@ -66,7 +66,8 @@ func (m Mux) Up(ctx context.Context, inst *registry.Instance, spec driver.Spec) 
 		}
 	}
 	// Native first: compose apps wait on nothing native, but start fastest once it is up.
-	if len(nat.Services) > 0 && spec.Config == nil {
+	nat.Prune = spec.Prune
+	if (len(nat.Services) > 0 || spec.Prune) && spec.Config == nil {
 		if err := m.Native.Up(ctx, inst, nat); err != nil {
 			return err
 		}

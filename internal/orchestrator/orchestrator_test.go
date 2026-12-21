@@ -27,7 +27,8 @@ type fakeDriver struct {
 	env       map[string]string // and what they interpolate
 	comps     []driver.Component
 	secrets   map[string]driver.Delivery
-	pruned    bool // the last Up only pruned
+	pruned    bool  // the last Up only pruned
+	fail      error // what Up returns
 }
 
 func (*fakeDriver) LogsCommand(inst *registry.Instance, services []string, follow bool) ([]string, error) {
@@ -54,6 +55,9 @@ func (f *fakeDriver) Up(_ context.Context, inst *registry.Instance, spec driver.
 	svcs, apps := spec.Services, spec.Apps
 	f.network, f.files, f.env, f.comps, f.secrets = spec.Network, spec.Files, spec.Env, spec.Components, spec.Secrets
 	f.pruned = spec.Prune
+	if f.fail != nil {
+		return f.fail
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range svcs {

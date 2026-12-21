@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -86,6 +88,8 @@ type Instance struct {
 	Member    string            `json:"member,omitempty"`  // the member whose checkout is Root
 	Members   map[string]Member `json:"members,omitempty"` // every member of the instance
 	Off       []string          `json:"off,omitempty"`     // a scenario's components left off (start: manual)
+	Ran       []string          `json:"ran,omitempty"`     // every component of it that ever ran here, for destroy
+	Capture   bool              `json:"capture,omitempty"` // the last holt up had --capture
 	Hosts     map[string]string `json:"hosts,omitempty"`   // port key -> hostname
 	// Subdomains names the port keys (a member's, or web) whose route takes
 	// every <label>.<host> too.
@@ -136,7 +140,8 @@ type Proc struct {
 	Member  string    `json:"member,omitempty"`
 	Command string    `json:"command"`
 	Started time.Time `json:"started"`
-	Log     string    `json:"log,omitempty"` // holt start --detach: where its output goes
+	Shares  []string  `json:"shares,omitempty"` // other members it runs for: a scope: checkout process under holt start --all
+	Log     string    `json:"log,omitempty"`    // holt start --detach: where its output goes
 }
 
 // Alive reports whether pid still runs.
@@ -144,6 +149,34 @@ type Proc struct {
 func Alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// StartedBy reports whether pid started by t, give or take ps's one-second
+// resolution; false when ps cannot tell.
+func StartedBy(pid int, t time.Time) bool {
+	out, err := exec.Command("ps", "-o", "etime=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return false
+	}
+	// [[dd-]hh:]mm:ss
+	etime := strings.TrimSpace(string(out))
+	var secs int
+	if d, rest, ok := strings.Cut(etime, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return false
+		}
+		secs, etime = n*86400, rest
+	}
+	var hms int
+	for _, p := range strings.Split(etime, ":") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		hms = hms*60 + n
+	}
+	return !time.Now().Add(-time.Duration(secs+hms) * time.Second).After(t.Add(2 * time.Second))
 }
 
 // Self is the port key of the checkout holt up ran in: "web", or its member name.
@@ -211,7 +244,6 @@ func Update(fn func(*Registry) error) error {
 	})
 }
 
-// TakenPorts is every port any instance holds.
 // NetBlocks is how many /22 blocks 10.128.0.0/9 holds.
 const NetBlocks = 8192
 
@@ -230,6 +262,7 @@ func (r *Registry) NextNet(start uint32) int {
 	return 0
 }
 
+// TakenPorts is every port any instance holds.
 func (r *Registry) TakenPorts() map[int]bool {
 	taken := map[int]bool{}
 	for _, inst := range r.Instances {

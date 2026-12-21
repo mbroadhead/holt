@@ -464,7 +464,10 @@ func doneWhen(test string) string {
 
 func loadWorkspace(file string, data []byte) (*Workspace, error) {
 	var ws Workspace
-	if bytes.Contains(data, []byte("include:")) {
+	var head struct {
+		Include any `yaml:"include"`
+	}
+	if yaml.Unmarshal(data, &head); head.Include != nil {
 		doc, err := included(file, data, map[string]bool{file: true})
 		if err != nil {
 			return nil, err
@@ -494,9 +497,13 @@ func loadWorkspace(file string, data []byte) (*Workspace, error) {
 // the including file's. An included file is a workspace file of the same
 // folder, so relative paths mean the same in both.
 func included(file string, data []byte, stack map[string]bool) (map[string]any, error) {
-	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	var top asWritten
+	if err := yaml.Unmarshal(data, &top); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	doc, _ := top.v.(map[string]any)
+	if doc == nil && top.v != nil { // nil: an empty file
+		return nil, fmt.Errorf("%s: want a map of workspace keys", file)
 	}
 	names, ok := doc["include"].([]any)
 	if _, has := doc["include"]; has && !ok {
@@ -505,9 +512,12 @@ func included(file string, data []byte, stack map[string]bool) (map[string]any, 
 	delete(doc, "include")
 	out := map[string]any{}
 	for _, n := range names {
-		name, _ := n.(string)
+		name := ""
+		if s, ok := n.(*yaml.Node); ok {
+			name = s.Value
+		}
 		if name == "" || name != filepath.Base(name) || !strings.HasSuffix(name, ".yml") {
-			return nil, fmt.Errorf("%s: include %v: want the name of a workspace file in this folder, such as base.yml", file, n)
+			return nil, fmt.Errorf("%s: include %q: want the name of a workspace file in this folder, such as base.yml", file, name)
 		}
 		f := filepath.Join(filepath.Dir(file), name)
 		if stack[f] {
@@ -529,6 +539,43 @@ func included(file string, data []byte, stack map[string]bool) (map[string]any, 
 		out = merged(out, part).(map[string]any)
 	}
 	return merged(out, doc).(map[string]any), nil
+}
+
+// asWritten is a YAML value of map[string]any and []any whose scalars stay
+// nodes, with the text of the file: as Go values, 1.10 would come back as
+// 1.1 and 0755 as 493.
+type asWritten struct{ v any }
+
+func (a *asWritten) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.MappingNode:
+		var m map[string]asWritten
+		if err := n.Decode(&m); err != nil {
+			return err
+		}
+		out := map[string]any{}
+		for k, x := range m {
+			out[k] = x.v
+		}
+		a.v = out
+	case yaml.SequenceNode:
+		var l []asWritten
+		if err := n.Decode(&l); err != nil {
+			return err
+		}
+		out := []any{}
+		for _, x := range l {
+			out = append(out, x.v)
+		}
+		a.v = out
+	default:
+		s := &yaml.Node{Kind: yaml.ScalarNode, Tag: n.ShortTag(), Value: n.Value}
+		if strings.Contains(n.Value, "\n") {
+			s.Style = yaml.DoubleQuotedStyle // yaml.v3 writes a block that starts blank or indented wrongly
+		}
+		a.v = s
+	}
+	return nil
 }
 
 // merged is over on top of under, as included says.

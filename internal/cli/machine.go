@@ -343,7 +343,11 @@ func OverviewNotes(ov orchestrator.Overview) []string {
 						ps = append(ps, strconv.Itoa(p))
 					}
 				}
-				why = append(why, "is up, but no container runs and nothing listens on port "+strings.Join(ps, ", ")+", so its URL answers 502.")
+				if len(ps) == 0 {
+					why = append(why, "is up, but no container runs.")
+				} else {
+					why = append(why, "is up, but no container runs and nothing listens on port "+strings.Join(ps, ", ")+", so its URL answers 502.")
+				}
 			}
 			if len(oi.RunsIn) > 0 {
 				why = append(why, "Its checkout also runs in "+strings.Join(oi.RunsIn, ", ")+".")

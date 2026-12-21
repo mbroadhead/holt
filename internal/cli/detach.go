@@ -21,18 +21,20 @@ import (
 // startDetached runs this same holt start again without --detach, in a
 // session of its own with its output in a log file, records it on the
 // instance, and returns once it has stayed up for a moment.
-func startDetached(inst *registry.Instance, what string) error {
+// member is the one it runs in, "" for all of them or outside a workspace.
+func startDetached(inst *registry.Instance, member, what string) error {
 	if what == "" {
 		what = "all"
 	}
 	for _, p := range inst.Started {
-		if registry.Alive(p.Pid) && p.Command == what {
+		if orchestrator.Running(p) && p.Command == what && p.Member == member {
 			return fmt.Errorf("%s already runs in the background (pid %d, log %s); holt stop ends it", what, p.Pid, p.Log)
 		}
 	}
 	var args []string
 	for _, a := range os.Args[1:] {
-		if a != "-d" && a != "--detach" && a != "--detach=true" {
+		// Any spelling: one passed on would detach again, and again.
+		if a != "-d" && a != "--detach" && !strings.HasPrefix(a, "-d=") && !strings.HasPrefix(a, "--detach=") {
 			args = append(args, a)
 		}
 	}
@@ -44,7 +46,7 @@ func startDetached(inst *registry.Instance, what string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "start-"+what+".log")
+	path := filepath.Join(dir, strings.TrimSuffix("start-"+member, "-")+"-"+what+".log")
 	log, err := os.Create(path) // each run starts its log over
 	if err != nil {
 		return err
@@ -70,38 +72,12 @@ func startDetached(inst *registry.Instance, what string) error {
 		if cur == nil {
 			return nil
 		}
-		cur.Started = append(slices.DeleteFunc(cur.Started, func(p registry.Proc) bool { return !registry.Alive(p.Pid) }),
-			registry.Proc{Pid: pid, Command: what, Started: time.Now(), Log: path})
+		cur.Started = append(slices.DeleteFunc(cur.Started, func(p registry.Proc) bool { return !orchestrator.Running(p) }),
+			registry.Proc{Pid: pid, Member: member, Command: what, Started: time.Now(), Log: path})
 		return nil
 	})
 	fmt.Printf("%s runs in the background: pid %d\nlog: %s\nholt stop ends it\n", what, pid, path)
 	return err
-}
-
-// stopStarted ends what holt start --detach started for the instance: what
-// names one, "" all. Each is the leader of its own process group; a holt
-// start --all passes the signal on to the groups of what it started.
-func stopStarted(name, what string) ([]registry.Proc, error) {
-	var stopped []registry.Proc
-	err := registry.Update(func(r *registry.Registry) error {
-		cur := r.Instances[name]
-		if cur == nil {
-			return nil
-		}
-		cur.Started = slices.DeleteFunc(cur.Started, func(p registry.Proc) bool {
-			if !registry.Alive(p.Pid) {
-				return true
-			}
-			if what != "" && p.Command != what {
-				return false
-			}
-			syscall.Kill(-p.Pid, syscall.SIGTERM)
-			stopped = append(stopped, p)
-			return true
-		})
-		return nil
-	})
-	return stopped, err
 }
 
 func stopCmd() *cobra.Command {
@@ -118,7 +94,7 @@ func stopCmd() *cobra.Command {
 			if len(args) == 1 {
 				what = args[0]
 			}
-			stopped, err := stopStarted(inst.Name, what)
+			stopped, err := orchestrator.StopStarted(inst.Name, what)
 			if err != nil {
 				return err
 			}
@@ -151,11 +127,11 @@ func useCmd(o orchestrator.Orchestrator) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				from := "from the config"
+				from, on := "from the config", inst.Profiles
 				if inst.Use != nil {
-					from = "picked by holt use"
+					from, on = "picked by holt use", inst.Use
 				}
-				fmt.Printf("%s: %s (%s)\n", inst.Name, or(strings.Join(inst.Profiles, " "), "no profiles"), from)
+				fmt.Printf("%s: %s (%s)\n", inst.Name, or(strings.Join(on, " "), "no profiles"), from)
 				return nil
 			}
 			inst, err := orchestrator.Use(target(), args)
@@ -179,7 +155,8 @@ func configCmd(o orchestrator.Orchestrator) *cobra.Command {
 		Use:   "config [WORKSPACE]",
 		Short: "Print what holt up would run: this checkout's env, then its compose file; nothing starts",
 		Long: "Resolves the instance as holt up does, approval included, and prints the env its host\n" +
-			"processes get and the compose file its containers run from, without secrets. The\n" +
+			"processes get and the compose file its containers run from, without the secrets holt\n" +
+			"delivers; what an env_file: or .env sets is printed as docker compose config does. The\n" +
 			"instance's ports are allocated and recorded, as holt up would; nothing is started, linked\n" +
 			"or run, and holt destroy releases the ports of an instance that never came up.",
 		Args: cobra.MaximumNArgs(1),

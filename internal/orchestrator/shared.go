@@ -61,16 +61,27 @@ func (o Orchestrator) sql() (driver.SQLRunner, error) {
 	return nil, fmt.Errorf("the %s driver cannot run shared servers", o.Driver.Name())
 }
 
-// ensureServers starts the shared servers inst uses; up waits for health.
-func (o Orchestrator) ensureServers(ctx context.Context, inst *registry.Instance) error {
-	if len(inst.Shared) == 0 {
+// serversOf is the shared servers inst has databases on: the ones it uses,
+// and those of components that are off, whose data stays until destroy.
+func serversOf(inst *registry.Instance) []string {
+	names := slices.Collect(maps.Values(inst.Shared))
+	if len(inst.Off) > 0 {
+		names = append(names, inst.Checked...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// ensureServers starts these shared servers; up waits for health.
+func (o Orchestrator) ensureServers(ctx context.Context, names []string) error {
+	if len(names) == 0 {
 		return nil
 	}
 	reg, err := registry.Read()
 	if err != nil {
 		return err
 	}
-	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+	for _, name := range names {
 		srv := reg.Servers[name]
 		if srv == nil {
 			return fmt.Errorf("shared server %s is not in the registry: holt up again", name)
@@ -117,7 +128,7 @@ func (o Orchestrator) owned(ctx context.Context, srv *registry.Server, inst *reg
 	}
 	var prefixes []string
 	for _, i := range reg.Instances {
-		if i.Shared[srv.Service] == srv.Name {
+		if slices.Contains(serversOf(i), srv.Name) {
 			prefixes = append(prefixes, registry.DBPrefix(i.Name))
 		}
 	}
@@ -316,24 +327,26 @@ func (o Orchestrator) dropTemplates(ctx context.Context, srv *registry.Server, n
 	return nil
 }
 
-// dropShared drops inst's databases on every shared server it uses.
+// dropShared drops inst's databases on every shared server it has some on.
 func (o Orchestrator) dropShared(ctx context.Context, inst *registry.Instance) error {
-	if len(inst.Shared) == 0 {
+	reg, err := registry.Read()
+	if err != nil {
+		return err
+	}
+	// One no longer in the registry went with its databases.
+	names := slices.DeleteFunc(serversOf(inst), func(n string) bool { return reg.Servers[n] == nil })
+	if len(names) == 0 {
 		return nil
 	}
-	if err := o.ensureServers(ctx, inst); err != nil {
+	if err := o.ensureServers(ctx, names); err != nil {
 		return err
 	}
 	s, err := o.sql()
 	if err != nil {
 		return err
 	}
-	reg, err := registry.Read()
-	if err != nil {
-		return err
-	}
 	skip := unchecked(inst)
-	for _, name := range slices.Sorted(maps.Values(inst.Shared)) {
+	for _, name := range names {
 		if slices.Contains(skip, name) {
 			continue // prefix never checked here: what matches it may be another's (checkPrefixFree)
 		}
@@ -378,7 +391,7 @@ func (o Orchestrator) deleteSnapshot(ctx context.Context, name string) error {
 // serverInUse: an instance still uses the shared server.
 func serverInUse(reg *registry.Registry, name string) bool {
 	for _, inst := range reg.Instances {
-		if slices.Contains(slices.Collect(maps.Values(inst.Shared)), name) {
+		if slices.Contains(serversOf(inst), name) {
 			return true
 		}
 	}
