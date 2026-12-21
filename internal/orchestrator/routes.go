@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mbroadhead/holt/internal/catalog"
@@ -173,22 +174,32 @@ func (o Orchestrator) unrouteStale(ctx context.Context, inst *registry.Instance)
 // only ever return 502. A warning, since an app may be slow to answer first.
 func probeRoutes(inst *registry.Instance) {
 	client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, label := range slices.Sorted(maps.Keys(inst.Routes)) {
-		url := fmt.Sprintf("http://127.0.0.1:%d/", inst.Ports[inst.Routes[label]])
-		var err error
-		for deadline := time.Now().Add(routeProbeFor); ; time.Sleep(250 * time.Millisecond) {
-			var resp *http.Response
-			if resp, err = client.Get(url); err == nil {
-				resp.Body.Close()
-				break
+	labels := slices.Sorted(maps.Keys(inst.Routes))
+	errs := make([]error, len(labels))
+	var wg sync.WaitGroup
+	for i, label := range labels {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			url := fmt.Sprintf("http://127.0.0.1:%d/", inst.Ports[inst.Routes[label]])
+			for deadline := time.Now().Add(routeProbeFor); ; time.Sleep(250 * time.Millisecond) {
+				resp, err := client.Get(url)
+				if err == nil {
+					resp.Body.Close()
+					return
+				}
+				// Something answered, and not in HTTP: waiting will not change that.
+				if strings.Contains(err.Error(), "malformed HTTP") || time.Now().After(deadline) {
+					errs[i] = fmt.Errorf("routes: %s did not answer HTTP on %s (%v); its route will return 502", label, url, err)
+					return
+				}
 			}
-			// Something answered, and not in HTTP: waiting will not change that.
-			if strings.Contains(err.Error(), "malformed HTTP") || time.Now().After(deadline) {
-				break
-			}
-		}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			warn("routes: %s did not answer HTTP on %s (%v); its route will return 502", label, url, err)
+			warn("%v", err)
 		}
 	}
 }
