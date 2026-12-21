@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -326,7 +327,11 @@ func within(p, dir string) bool {
 // The file must be a regular file inside dir, reached through no symlink, so
 // the git blob trust pins is what runs.
 func besideFile(cmd, dir string) (string, error) {
-	first, rest, _ := strings.Cut(strings.TrimLeft(cmd, " \t"), " ")
+	cmd = strings.TrimLeftFunc(cmd, unicode.IsSpace)
+	first, rest := cmd, ""
+	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
+		first, rest = cmd[:i], cmd[i:] // rest keeps the space, or the newline of a multi-line script
+	}
 	rel, ok := strings.CutPrefix(first, "./")
 	if !ok {
 		return cmd, nil
@@ -350,7 +355,7 @@ func besideFile(cmd, dir string) (string, error) {
 	if strings.Contains(p, "'") {
 		return "", fmt.Errorf("%s: a path with ' in it", p)
 	}
-	return strings.TrimSpace("'" + p + "' " + rest), nil
+	return "'" + p + "'" + strings.TrimRightFunc(rest, unicode.IsSpace), nil
 }
 
 // scriptFile is the file besideFile made a script's command start with, if any.
@@ -426,15 +431,21 @@ func trust(ws *Workspace) ([]string, error) {
 		scripts := ws.Members[name].Scripts
 		for _, s := range slices.Sorted(maps.Keys(scripts)) {
 			line := fmt.Sprintf("member %s script %s runs %s", name, s, scripts[s])
-			// A file of the source it runs: a pull changing it asks again.
+			// A file of the source it runs, with what sits beside it (helpers
+			// it sources): a pull changing any of it asks again.
 			if f := scriptFile(scripts[s]); f != "" {
-				rel, obj, err := object(f)
+				rel, _, err := object(f)
 				if err != nil {
 					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
 				}
-				if obj != "" {
-					line = fmt.Sprintf("member %s script %s runs %s, file at blob %.12s", name, s, rel+strings.TrimPrefix(scripts[s], "'"+f+"'"), obj)
+				_, tree, err := object(filepath.Dir(f))
+				if err != nil {
+					return nil, fmt.Errorf("member %s script %s: %w", name, s, err)
 				}
+				if tree == "" {
+					return nil, fmt.Errorf("member %s script %s: %s is outside the source, so no approval could pin it", name, s, f)
+				}
+				line = fmt.Sprintf("member %s script %s runs %s, its folder at tree %.12s", name, s, rel+strings.TrimPrefix(scripts[s], "'"+f+"'"), tree)
 			}
 			t = append(t, line)
 		}

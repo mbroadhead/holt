@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -83,19 +84,19 @@ func scriptCmd() *cobra.Command {
 	return cmd
 }
 
-// scriptArgv is sh running a script with args: appended to a one-line
-// command, as "$@" ($1...) of a multi-line one.
+// scriptArgv is sh running a script with args. A plain command, one line of
+// words with nothing that ends or groups it, gets them appended; anything
+// else (a pipe, a group, ;, a redirect, several lines) gets them only as
+// "$@" ($1...), so a script that takes them must say where they go.
 func scriptArgv(name, line string, args []string) ([]string, error) {
 	line = strings.TrimSpace(line)
-	if !strings.Contains(line, "\n") {
-		// What would cut the appended arguments off the command.
-		switch {
-		case strings.Contains(line, " #") || strings.Contains(line, "\t#"):
-			return nil, fmt.Errorf("script %s: a # comment would swallow its arguments; move it out of the command, or write the script over several lines and use \"$@\"", name)
-		case strings.HasSuffix(line, "&") || strings.HasSuffix(line, ";"):
-			return nil, fmt.Errorf("script %s ends in %s, which would split its arguments off the command; drop it", name, line[len(line)-1:])
-		}
+	if !strings.ContainsAny(line, "|;&()<>{}#\n") {
 		line += ` "$@"`
+	} else if len(args) > 0 && !positional.MatchString(line) {
+		return nil, fmt.Errorf("script %s is not a plain command, so holt does not append its arguments; put \"$@\" where they go, as in bin/query \"$@\" | jq .", name)
 	}
 	return append([]string{"sh", "-c", line, name}, args...), nil
 }
+
+// positional matches a use of the script's arguments: $@, $*, $1..., ${1}.
+var positional = regexp.MustCompile(`\$(\{?[@*1-9])`)

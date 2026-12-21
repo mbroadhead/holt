@@ -272,11 +272,13 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 	os.WriteFile(login, []byte("#!/bin/sh\necho v1\n"), 0o755)
 	os.Symlink(login, filepath.Join(src, "link"))
 	for cmd, want := range map[string]string{
-		"./ach/bin/login admin": "'" + login + "' admin",
-		"./ach/bin/login":       "'" + login + "'",
-		"ach/bin/login":         "ach/bin/login", // the checkout's, though the folder has one
-		"/usr/bin/true":         "/usr/bin/true",
-		"echo hi":               "echo hi",
+		"./ach/bin/login admin":        "'" + login + "' admin",
+		"./ach/bin/login":              "'" + login + "'",
+		"./ach/bin/login\necho done\n": "'" + login + "'\necho done", // a multi-line script
+		"./ach/bin/login\targ":         "'" + login + "'\targ",
+		"ach/bin/login":                "ach/bin/login", // the checkout's, though the folder has one
+		"/usr/bin/true":                "/usr/bin/true",
+		"echo hi":                      "echo hi",
 	} {
 		if got, err := besideFile(cmd, src); err != nil || got != want {
 			t.Fatalf("besideFile(%q) = %q %v, want %q", cmd, got, err, want)
@@ -308,11 +310,17 @@ func TestScriptBesideWorkspaceFile(t *testing.T) {
 		return got[0]
 	}
 	v1 := lineAt()
-	if !strings.HasPrefix(v1, "member achsite script login runs ach/bin/login, file at blob ") {
+	if !strings.HasPrefix(v1, "member achsite script login runs ach/bin/login, its folder at tree ") {
 		t.Fatalf("trust line %q", v1)
 	}
 	os.WriteFile(login, []byte("#!/bin/sh\necho v2\n"), 0o755)
-	if lineAt() == v1 {
+	v2 := lineAt()
+	if v2 == v1 {
 		t.Fatal("a changed script file kept the same trust")
+	}
+	// A helper beside it, which it may source, is pinned too.
+	os.WriteFile(filepath.Join(src, "ach", "bin", "lib.sh"), []byte("x=1\n"), 0o644)
+	if lineAt() == v2 {
+		t.Fatal("a changed helper beside the script kept the same trust")
 	}
 }

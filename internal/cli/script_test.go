@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// A one-line script gets its arguments appended, a multi-line one as "$@";
-// an ending that would cut them off is refused rather than run.
+// A plain command gets its arguments appended; anything else gets them only
+// as "$@", and is refused arguments it never uses rather than dropping them.
 func TestScriptArgv(t *testing.T) {
 	run := func(line string) string {
 		argv, err := scriptArgv("s", line, []string{"a", "b c"})
@@ -23,14 +23,20 @@ func TestScriptArgv(t *testing.T) {
 	for line, want := range map[string]string{
 		"printf '[%s]'":                  "[a][b c]",
 		"printf '[%s]'\n":                "[a][b c]", // a block scalar's newline
-		"cd /tmp && printf '[%s]'":       "[a][b c]",
 		"echo one\nprintf '[%s]' \"$@\"": "one\n[a][b c]",
-		"echo x # note":                  "error: script s: a # comment",
-		"echo x;":                        "error: script s ends in ;",
-		"echo x &":                       "error: script s ends in &",
+		"printf '[%s]' \"$@\" | cat":     "[a][b c]",
+		"(printf '[%s]' \"${1}\")":       "[a]",
+		"echo x # note":                  "error: script s is not a plain command",
+		"echo x | cat":                   "error: script s is not a plain command",
+		"{ echo x; }":                    "error: script s is not a plain command",
+		"echo one\necho two":             "error: script s is not a plain command",
 	} {
 		if got := run(line); !strings.HasPrefix(got, want) {
 			t.Errorf("%q: got %q, want %q", line, got, want)
 		}
+	}
+	// Without arguments, any script runs as written.
+	if argv, err := scriptArgv("s", "echo x | cat", nil); err != nil || argv[2] != "echo x | cat" {
+		t.Fatalf("%q %v", argv, err)
 	}
 }
