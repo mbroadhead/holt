@@ -2171,6 +2171,10 @@ func (o Orchestrator) unroute(ctx context.Context, inst *registry.Instance) {
 			return
 		}
 	}
+	// Those of an entry since dropped too: a failed up may have left one.
+	none := *inst
+	none.Routes = nil
+	o.unrouteStale(ctx, &none)
 }
 
 func warn(format string, args ...any) {

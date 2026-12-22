@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,69 +10,84 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ComposeServices names the services of compose files and of the files their
-// include: brings in, in order, each once; profiles do not matter.
+// ComposeServices names the services of compose files, in order, each once.
+// shortcut: reads top-level services only, not include or profiles; read
+// docker compose config instead if a repo needs those.
 func ComposeServices(files []string) ([]string, error) {
 	var names []string
-	seen := map[string]bool{}
-	var read func(f string) error
-	read = func(f string) error {
-		if seen[f] {
-			return nil
-		}
-		seen[f] = true
+	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
-			return fmt.Errorf("compose_files: %w", err)
+			return nil, fmt.Errorf("compose_files: %w", err)
 		}
 		var doc struct {
 			Services map[string]yaml.Node `yaml:"services"`
-			Include  []yaml.Node          `yaml:"include"`
 		}
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return fmt.Errorf("compose_files %s: %w", f, err)
+			return nil, fmt.Errorf("compose_files %s: %w", f, err)
 		}
 		for n := range doc.Services {
 			if !slices.Contains(names, n) {
 				names = append(names, n)
 			}
 		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// ComposeDefines names the services of compose files and of the files their
+// include: brings in, profiles aside. all is false when an include is not
+// one holt can read itself (a ${VARIABLE}, a git or oci source, a path compose
+// resolves from another folder): there may be more.
+func ComposeDefines(files []string) (names []string, all bool) {
+	all = true
+	seen := map[string]bool{}
+	var read func(f string)
+	read = func(f string) {
+		if seen[f] {
+			return
+		}
+		seen[f] = true
+		var doc struct {
+			Services map[string]yaml.Node `yaml:"services"`
+			Include  []yaml.Node          `yaml:"include"`
+		}
+		data, err := os.ReadFile(f)
+		if err != nil || yaml.Unmarshal(data, &doc) != nil {
+			all = false
+			return
+		}
+		names = slices.AppendSeq(names, maps.Keys(doc.Services))
 		// An entry is a path, or a mapping whose path is one path or a list.
 		for _, in := range doc.Include {
-			var paths []string
+			var long struct {
+				Path yaml.Node `yaml:"path"`
+			}
 			if in.Kind == yaml.ScalarNode {
-				paths = []string{in.Value}
-			} else {
-				var long struct {
-					Path yaml.Node `yaml:"path"`
-				}
-				if err := in.Decode(&long); err != nil {
-					return fmt.Errorf("compose_files %s: include: %w", f, err)
-				}
-				if long.Path.Kind == yaml.ScalarNode {
-					paths = []string{long.Path.Value}
-				} else if err := long.Path.Decode(&paths); err != nil {
-					return fmt.Errorf("compose_files %s: include: %w", f, err)
-				}
+				long.Path = in
+			} else if in.Decode(&long) != nil {
+				all = false
+				continue
+			}
+			paths := []string{long.Path.Value}
+			if long.Path.Kind != yaml.ScalarNode && long.Path.Decode(&paths) != nil {
+				all = false
+				continue
 			}
 			for _, p := range paths {
 				if !filepath.IsAbs(p) {
 					p = filepath.Join(filepath.Dir(f), p)
 				}
-				if err := read(p); err != nil {
-					return err
-				}
+				read(p)
 			}
 		}
-		return nil
 	}
 	for _, f := range files {
-		if err := read(f); err != nil {
-			return nil, err
-		}
+		read(f)
 	}
 	slices.Sort(names)
-	return names, nil
+	return slices.Compact(names), all
 }
 
 // ComposeVolumes names the named volumes the compose files declare, external

@@ -36,6 +36,9 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 	}
 	// Each routes: entry's hostname, as HOLT_HOST is the checkout's.
 	for _, label := range slices.Sorted(maps.Keys(inst.Routes)) {
+		if router.Off() {
+			break // nothing serves the name
+		}
 		out = append(out, Var{"HOLT_ROUTE_" + strings.ToUpper(strings.ReplaceAll(label, "-", "_")), router.RouteHost(inst, label)})
 	}
 	// A host member with an egress allow list is pointed at its proxy. Advisory:

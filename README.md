@@ -854,6 +854,9 @@ long as it publishes nothing.
 well as `<host>`, for an app that picks a tenant or page from the first host
 label. One label only, and a host another instance has, such as a worktree's
 `<branch>.<project>.localhost`, stays that instance's.
+`routes: { mailpit: 8025 }` gives a compose or catalog service that serves
+HTTP on that container port its own hostname, `mailpit.<host>`, and puts it in
+the env as `HOLT_ROUTE_MAILPIT` while routing is on.
 
 ## Secrets
 

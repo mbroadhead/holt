@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -86,6 +87,17 @@ func TestRouteKeys(t *testing.T) {
 	out := captureStderr(t, func() { got2, err = routeKeys(p, map[string][]int{"app": {80}}) })
 	if err != nil || len(got2) != 0 || !strings.Contains(out, "mailpit runs in no compose profile that is on") {
 		t.Errorf("profile off: %v %v %q", got2, err, out)
+	}
+	// One an include only compose can read may define: the same.
+	os.WriteFile(f, []byte("include: [\"${DIR:-sub}/mail.yml\"]\nservices:\n  app: {image: x}\n"), 0o644)
+	out = captureStderr(t, func() { got2, err = routeKeys(p, map[string][]int{"app": {80}}) })
+	if err != nil || len(got2) != 0 || !strings.Contains(out, "no compose service named mailpit runs") {
+		t.Errorf("unread include: %v %v %q", got2, err, out)
+	}
+	// A port published over tcp and then udp routes to the first.
+	got, err = routeKeys(Plan{Routes: map[string]manifest.RoutePorts{"app": {8080}}}, map[string][]int{"app": {8080, 8080}})
+	if err != nil || got["app"] != "app" {
+		t.Errorf("tcp and udp: %v %v", got, err)
 	}
 	var bad map[string]manifest.RoutePorts
 	for _, y := range []string{"{a: x}", "{a: 0}", "{a: [80, 80]}", "{a: []}"} {
@@ -205,5 +217,33 @@ func TestUnrouteStale(t *testing.T) {
 	got := slices.Sorted(maps.Keys(rt.routes))
 	if want := []string{"holt-myapp-web", "holt-route.myapp-x.old", "holt-route.myapp.mailpit"}; !slices.Equal(got, want) {
 		t.Fatalf("routes left %v, want %v", got, want)
+	}
+}
+
+// down and destroy take the route of an entry dropped before a failed up.
+func TestDownTakesARouteAFailedUpLeft(t *testing.T) {
+	main, _ := setup(t)
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services: { mailpit: {} }\nroutes: { mailpit: 8025 }\n"), 0o644)
+	f := &fakeDriver{ups: map[string][]string{}}
+	rt := &fakeRouter{routes: map[string]router.Route{}}
+	o := Orchestrator{Driver: f, Router: rt}
+	ctx := context.Background()
+	if _, _, err := o.Up(ctx, main); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rt.routes["holt-route.myapp.mailpit"]; !ok {
+		t.Fatalf("not routed: %v", rt.routes)
+	}
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("services: { mailpit: {} }\n"), 0o644)
+	f.fail = errors.New("docker is down")
+	if _, _, err := o.Up(ctx, main); err == nil {
+		t.Fatal("up passed")
+	}
+	f.fail = nil
+	if _, err := o.Down(ctx, Target{Dir: main}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.routes) != 0 {
+		t.Fatalf("routes left: %v", rt.routes)
 	}
 }

@@ -31,7 +31,9 @@ func routeKeys(plan Plan, published map[string][]int) (map[string]string, error)
 	for svc, targets := range published {
 		keyOf[svc] = map[int]string{}
 		for i, t := range targets {
-			keyOf[svc][t] = driver.PortKey(svc, i, t)
+			if _, ok := keyOf[svc][t]; !ok { // again: the same port over udp
+				keyOf[svc][t] = driver.PortKey(svc, i, t)
+			}
 		}
 	}
 	for _, s := range plan.Services {
@@ -56,10 +58,7 @@ func routeKeys(plan Plan, published map[string][]int) (map[string]string, error)
 	if plan.WebPort != "" {
 		webKeys[plan.WebPort] = "this checkout"
 	}
-	defined, err := manifest.ComposeServices(plan.ComposeFiles)
-	if err != nil {
-		return nil, err
-	}
+	defined, all := manifest.ComposeDefines(plan.ComposeFiles)
 	out := map[string]string{}
 	for _, svc := range slices.Sorted(maps.Keys(plan.Routes)) {
 		if !routeNameRE.MatchString(svc) {
@@ -68,6 +67,10 @@ func routeKeys(plan Plan, published map[string][]int) (map[string]string, error)
 		have, ok := keyOf[svc]
 		if !ok && slices.Contains(defined, svc) {
 			warn("routes: %s runs in no compose profile that is on, so it gets no route", svc)
+			continue
+		}
+		if !ok && !all {
+			warn("routes: no compose service named %s runs, so it gets no route: its profile is off, or the name is wrong", svc)
 			continue
 		}
 		if !ok {
