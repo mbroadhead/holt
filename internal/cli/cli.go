@@ -74,8 +74,8 @@ func Root() *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 
-	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for run and start)")
-	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec, start, secret and dataset: another member of this workspace instance")
+	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for run, start and script)")
+	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec, start, script, secret and dataset: another member of this workspace instance")
 	var setup string
 	root.PersistentFlags().StringVar(&setup, "setup", "", "use this named setup (as HOLT_SETUP does): its own state, config, Docker names, and no router")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {

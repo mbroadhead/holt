@@ -383,7 +383,8 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	plan.ComposeFiles, plan.ComposeSets, plan.ComposeProfiles = nil, nil, nil
 	plan.ComposeEnv = map[string]string{}
 	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
-	plan.Processes, plan.Scripts = map[string]map[string]catalog.Process{}, map[string]map[string]string{}
+	plan.Processes = map[string]map[string]catalog.Process{}
+	plan.Scripts = map[string]map[string]string{"": m.Scripts} // its own still, for an instance from before the workspace
 	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
 		mem := ws.Members[name]
 		b, err := defaultBinding(ws, plan.Instance, name, id, entry[name])

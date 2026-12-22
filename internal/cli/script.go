@@ -79,6 +79,10 @@ func scriptCmd() *cobra.Command {
 			}
 			// No PORT, not even one the shell holds from holt exec or holt start.
 			env := slices.DeleteFunc(hooks.Environ(vars), func(kv string) bool { return strings.HasPrefix(kv, "PORT=") })
+			if strings.HasPrefix(line, "'/") {
+				// A ./ file runs in holt's clone of its source, which a __pycache__ beside it would make an edited one.
+				env = append(env, "PYTHONDONTWRITEBYTECODE=1")
+			}
 			return syscall.Exec(sh, argv, env) // with HOLT_BIN, as a hook gets
 		},
 	}
