@@ -371,7 +371,7 @@ func relative(p string) bool {
 }
 
 // trust is what a remote workspace runs on this machine beyond its grants:
-// each bootstrap command, and each compose file's folder (its Dockerfiles
+// each bootstrap command, each member's env: entries, and each compose file's folder (its Dockerfiles
 // and build contexts beside it) by git tree. Pulling a change to any of them
 // asks holt approve again; a pull that changes none asks nothing.
 func trust(ws *Workspace) ([]string, error) {
@@ -393,6 +393,18 @@ func trust(ws *Workspace) ([]string, error) {
 		procs := ws.Members[name].Processes
 		for _, p := range slices.Sorted(maps.Keys(procs)) {
 			t = append(t, fmt.Sprintf("member %s process %s runs %s", name, p, procs[p].Cmd))
+		}
+	}
+	// Any variable may run code: BASH_ENV, NODE_OPTIONS, a PATH. Quoted, so a value cannot pass for another line.
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		m := ws.Members[name]
+		for _, k := range slices.Sorted(maps.Keys(m.Env)) {
+			t = append(t, fmt.Sprintf("member %s env %s is %q", name, k, m.Env[k]))
+		}
+		if m.Compose != nil {
+			for _, k := range slices.Sorted(maps.Keys(m.Compose.Env)) {
+				t = append(t, fmt.Sprintf("member %s container env %s is %q", name, k, m.Compose.Env[k]))
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {

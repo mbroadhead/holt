@@ -235,8 +235,8 @@ members:
 
 These go over the repo's own `holt.yml` where both speak, and `link_files`
 are added to its. A scenario component takes the same four. From a git
-source, each process and script is a grant: `holt approve` shows the command,
-and pins the folder of a `./` script.
+source, each process, script and `env:` entry is a grant: `holt approve` shows
+the command or value, and pins the folder of a `./` script.
 
 An instance is the workspace's, not a checkout's: `holt up` in any member's
 checkout brings up the same instance, built from every member's `holt.yml`.
@@ -311,7 +311,8 @@ a `repos.yml` entry with `repo: web` (or an absolute or `~` path); a relative
 path would land in holt's clone and is refused. `holt ws check` gives the
 clone command for a member whose checkout is missing. Each bootstrap command
 and dataset, with the member it runs in and the secret a dataset is decrypted
-with, and each compose file's folder, by git tree, is a grant: a pull that
+with, each member's `env:` entry (a variable such as `BASH_ENV` can run a
+command), and each compose file's folder, by git tree, is a grant: a pull that
 changes one asks `holt approve` again, and the prompt gives the `git diff`
 since the commit a person last approved. A pull that changes none asks nothing.
 holt never writes into its clone: `holt secret set`, `secret rekey`,
