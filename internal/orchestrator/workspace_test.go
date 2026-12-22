@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -558,4 +559,37 @@ compose_profiles: [mock]
 	if plan, err = Resolve(web); err != nil || !slices.Equal(plan.ComposeProfiles, []string{"mock"}) {
 		t.Fatalf("after --default: %v %v", plan.ComposeProfiles, err)
 	}
+}
+
+// Scripts are the holt.yml's with the workspace file's over them, and a repo
+// that joins a workspace after holt up has them before the next.
+func TestScripts(t *testing.T) {
+	main, _ := setup(t)
+	os.WriteFile(filepath.Join(main, "holt.yml"), []byte("scripts: { hi: echo hi, login: bin/login }\n"), 0o644)
+	o := Orchestrator{Driver: &fakeDriver{ups: map[string][]string{}}}
+	ctx := context.Background()
+	check := func(inst *registry.Instance, want map[string]string) {
+		t.Helper()
+		if got, err := Scripts(inst, ""); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("got %v %v, want %v", got, err, want)
+		}
+	}
+	alone, _, err := o.Up(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(alone, map[string]string{"hi": "echo hi", "login": "bin/login"})
+	dir := filepath.Join(os.Getenv("HOLT_CONFIG_DIR"), "workspaces")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "team.yml"), []byte("name: team\nmembers:\n  app: { path: "+main+", scripts: { login: team-login } }\n"), 0o644)
+	over := map[string]string{"hi": "echo hi", "login": "team-login"}
+	check(alone, over)
+	joined, _, err := o.Up(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined.Workspace != "team" {
+		t.Fatalf("instance %+v", joined)
+	}
+	check(joined, over)
 }

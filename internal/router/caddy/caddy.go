@@ -166,6 +166,24 @@ func (Router) Rebuild(ctx context.Context, rs []router.Route) error {
 }
 
 // URL is http://host, with the router's port when it is not 80.
+func (Router) IDs(ctx context.Context) ([]string, error) {
+	out, err := call(ctx, http.MethodGet, "/config/apps/http/servers/"+server+"/routes", nil)
+	if err != nil {
+		return nil, err
+	}
+	var rs []struct {
+		ID string `json:"@id"`
+	}
+	if err := json.Unmarshal(out, &rs); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rs))
+	for _, r := range rs {
+		ids = append(ids, r.ID)
+	}
+	return ids, nil
+}
+
 func (Router) URL(ctx context.Context, host string) (string, error) {
 	port, err := listen(ctx)
 	if err != nil {

@@ -466,3 +466,79 @@ func TestWebPortRoutesToAComposePort(t *testing.T) {
 		t.Fatalf("e2ewp.localhost answers %q, want the gateway's routed", got)
 	}
 }
+
+// routes: reach a compose service's ports and a catalog service's web inbox
+// by hostname, each port its own; an entry taken out goes on the next up,
+// and down takes the rest.
+func TestRoutesReachServices(t *testing.T) {
+	dir, why := caddyDir()
+	if dir == "" {
+		t.Skip(why)
+	}
+	if adminAnswers() {
+		t.Skip("a router already answers on localhost:2019; this test needs to start its own")
+	}
+	if !portFree("80") && !portFree("8080") {
+		t.Skip("ports 80 and 8080 are both taken")
+	}
+	r := newHolt(t)
+	r.env = []string{"PATH=" + dir + ":" + path}
+	yml := "project: e2ert\npreset: none\ncompose_files: [compose.yml]\nservices:\n  mailpit: {}\nroutes: { api: [81, 82], mailpit: 8025 }\n"
+	main := repo(t, map[string]string{
+		"holt.yml": yml,
+		"compose.yml": `services:
+  api:
+    image: alpine
+    init: true
+    command:
+      - sh
+      - -c
+      - |
+        answer() { while true; do printf "HTTP/1.0 200 OK\r\n\r\n$$1" | nc -l -p $$2; done; }
+        answer one 81 & answer two 82 & wait
+    ports: ["8081:81", "8082:82"]
+`,
+	})
+	r.must(main, "up")
+	t.Cleanup(func() { r.run(main, "router", "down") }) // runs before r's cleanup
+	url := "http://127.0.0.1:" + listenPort(t, "holt")
+	c := &http.Client{Timeout: 5 * time.Second}
+	get := func(host string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Host = host
+		resp, err := c.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	answers := func(host string, code int, want string) {
+		t.Helper()
+		var got int
+		var body string
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if got, body = get(host); got == code && strings.Contains(body, want) {
+				return
+			}
+		}
+		t.Fatalf("%s answers %d %.200q, want %d %q", host, got, body, code, want)
+	}
+	answers("api.e2ert.localhost", 200, "one")
+	answers("api-82.e2ert.localhost", 200, "two")
+	answers("mailpit.e2ert.localhost", 200, "Mailpit")
+	if got := r.envOf(main)["HOLT_ROUTE_API_82"]; got != "api-82.e2ert.localhost" {
+		t.Fatalf("HOLT_ROUTE_API_82 is %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(main, "holt.yml"), []byte(strings.Replace(yml, "[81, 82]", "81", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.must(main, "up")
+	answers("api-82.e2ert.localhost", 404, "No holt instance answers")
+	answers("api.e2ert.localhost", 200, "one")
+	r.must(main, "down")
+	answers("api.e2ert.localhost", 404, "No holt instance answers")
+	answers("mailpit.e2ert.localhost", 404, "No holt instance answers")
+}

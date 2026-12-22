@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,6 +25,9 @@ func (f *fakeRouter) Remove(_ context.Context, id string) error {
 	return nil
 }
 func (*fakeRouter) Rebuild(context.Context, []router.Route) error { return nil }
+func (f *fakeRouter) IDs(context.Context) ([]string, error) {
+	return slices.Collect(maps.Keys(f.routes)), nil
+}
 func (*fakeRouter) URL(_ context.Context, host string) (string, error) {
 	return "http://" + host, nil
 }

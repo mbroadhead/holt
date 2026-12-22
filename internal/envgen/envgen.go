@@ -34,6 +34,13 @@ func Build(inst *registry.Instance, svcs []catalog.Resolved, preset catalog.Pres
 	if inst.Workspace != "" {
 		out = append(out, Var{"HOLT_WORKSPACE", inst.Workspace}, Var{"HOLT_MEMBER", inst.Member})
 	}
+	// Each routes: entry's hostname, as HOLT_HOST is the checkout's.
+	for _, label := range slices.Sorted(maps.Keys(inst.Routes)) {
+		if router.Off() {
+			break // nothing serves the name
+		}
+		out = append(out, Var{"HOLT_ROUTE_" + strings.ToUpper(strings.ReplaceAll(label, "-", "_")), router.RouteHost(inst, label)})
+	}
 	// A host member with an egress allow list is pointed at its proxy. Advisory:
 	// nothing stops a host process from ignoring it.
 	if p := inst.Ports["proxy-"+inst.Self()]; p != 0 {

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -43,6 +44,10 @@ type Workspace struct {
 	// ComposeProfiles turns on these profiles of the compose files, as a
 	// holt.yml's does; holt use picks others for one instance.
 	ComposeProfiles []string `yaml:"compose_profiles"`
+	// Routes are services of the compose files or catalog that serve HTTP,
+	// each routed at <service>.<variant>.<workspace>.localhost, as a
+	// holt.yml's routes: are.
+	Routes map[string]manifest.RoutePorts `yaml:"routes"`
 	// Uses picks an environment of each integration: { billing: sandbox }.
 	Uses map[string]string `yaml:"uses"`
 	File string            `yaml:"-"`
@@ -95,6 +100,12 @@ type Member struct {
 	Preset    string                      `yaml:"preset"`
 	Processes map[string]manifest.Process `yaml:"processes"`
 	LinkFiles []string                    `yaml:"link_files"`
+	// Scripts are commands holt script runs in the member's checkout, with
+	// arguments; one starting with a file beside the workspace file runs it.
+	Scripts map[string]string `yaml:"scripts"`
+	// ScriptFiles are the files beside the workspace file its ./ scripts
+	// run, by script, for trust to pin.
+	ScriptFiles map[string]string `yaml:"-"`
 	// Manual: a scenario component that only holt up --only starts.
 	Manual bool `yaml:"-"`
 }
@@ -317,13 +328,50 @@ func within(p, dir string) bool {
 	}
 }
 
+// besideFile is a script's command with its first word, when that starts
+// ./, made the absolute path of that file in dir (the workspace file's
+// folder), single-quoted; any other command as it is, run from the checkout.
+// The file must be a regular file inside dir, reached through no symlink, so
+// the git blob trust pins is what runs.
+func besideFile(cmd, dir string) (string, string, error) {
+	cmd = strings.TrimLeftFunc(cmd, unicode.IsSpace)
+	first, rest := cmd, ""
+	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
+		first, rest = cmd[:i], cmd[i:] // rest keeps the space, or the newline of a multi-line script
+	}
+	rel, ok := strings.CutPrefix(first, "./")
+	if !ok {
+		return cmd, "", nil
+	}
+	if !filepath.IsLocal(rel) {
+		return "", "", fmt.Errorf("%s leaves the workspace file's folder", first)
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", "", err
+	}
+	p := filepath.Join(root, rel)
+	if real, err := filepath.EvalSymlinks(p); err != nil {
+		return "", "", fmt.Errorf("%s: no such file beside the workspace file", first)
+	} else if real != p {
+		return "", "", fmt.Errorf("%s is or passes through a symlink; name the file itself", first)
+	}
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+		return "", "", fmt.Errorf("%s is no regular file", first)
+	}
+	if strings.Contains(p, "'") {
+		return "", "", fmt.Errorf("%s: a path with ' in it", p)
+	}
+	return "'" + p + "'" + strings.TrimRightFunc(rest, unicode.IsSpace), p, nil
+}
+
 // relative reports whether p is neither absolute nor ~/....
 func relative(p string) bool {
 	return !filepath.IsAbs(p) && p != "~" && !strings.HasPrefix(p, "~/")
 }
 
 // trust is what a remote workspace runs on this machine beyond its grants:
-// each bootstrap command, and each compose file's folder (its Dockerfiles
+// each bootstrap command, each member's env: entries, and each compose file's folder (its Dockerfiles
 // and build contexts beside it) by git tree. Pulling a change to any of them
 // asks holt approve again; a pull that changes none asks nothing.
 func trust(ws *Workspace) ([]string, error) {
@@ -345,6 +393,18 @@ func trust(ws *Workspace) ([]string, error) {
 		procs := ws.Members[name].Processes
 		for _, p := range slices.Sorted(maps.Keys(procs)) {
 			t = append(t, fmt.Sprintf("member %s process %s runs %s", name, p, procs[p].Cmd))
+		}
+	}
+	// Any variable may run code: BASH_ENV, NODE_OPTIONS, a PATH. Quoted, so a value cannot pass for another line.
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		m := ws.Members[name]
+		for _, k := range slices.Sorted(maps.Keys(m.Env)) {
+			t = append(t, fmt.Sprintf("member %s env %s is %q", name, k, m.Env[k]))
+		}
+		if m.Compose != nil {
+			for _, k := range slices.Sorted(maps.Keys(m.Compose.Env)) {
+				t = append(t, fmt.Sprintf("member %s container env %s is %q", name, k, m.Compose.Env[k]))
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ws.Datasets)) {
@@ -375,6 +435,28 @@ func trust(ws *Workspace) ([]string, error) {
 			return "", "", fmt.Errorf("%s: %w", rel, err)
 		}
 		return rel, strings.TrimSpace(string(out)), nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
+		scripts := ws.Members[name].Scripts
+		for _, s := range slices.Sorted(maps.Keys(scripts)) {
+			line := fmt.Sprintf("member %s script %s runs %s", name, s, scripts[s])
+			// A file of the source it runs, with what sits beside it (helpers
+			// it sources): a pull changing any of it asks again.
+			if f := ws.Members[name].ScriptFiles[s]; f != "" {
+				// Only the folder needs git: a file not committed yet is this machine's own edit.
+				_, tree, err := object(filepath.Dir(f))
+				if err != nil {
+					return nil, fmt.Errorf("member %s script %s: %s is not committed in the workspace source; commit it, then approve: %w", name, s, filepath.Dir(f), err)
+				}
+				if tree == "" {
+					return nil, fmt.Errorf("member %s script %s: %s is outside the source, so no approval could pin it", name, s, f)
+				}
+				rel, _ := filepath.Rel(root, f)
+				rel = filepath.ToSlash(rel)
+				line = fmt.Sprintf("member %s script %s runs %s, its folder at tree %.12s", name, s, rel+strings.TrimPrefix(scripts[s], "'"+f+"'"), tree)
+			}
+			t = append(t, line)
+		}
 	}
 	members := map[string]string{} // what holt sets each member's HOLT_CHECKOUT_ to
 	for name, m := range ws.Members {
@@ -536,9 +618,26 @@ func included(file string, data []byte, stack map[string]bool) (map[string]any, 
 		if err != nil {
 			return nil, err
 		}
-		out = merged(out, part).(map[string]any)
+		out = mergedDoc(out, part)
 	}
-	return merged(out, doc).(map[string]any), nil
+	return mergedDoc(out, doc), nil
+}
+
+// mergedDoc is merged, except that a routes: entry of over replaces the
+// same service's of under: its first port is the one that gets the
+// service's own hostname, so its list is not to be added to.
+func mergedDoc(under, over map[string]any) map[string]any {
+	out := merged(under, over).(map[string]any)
+	if r, ok := over["routes"].(map[string]any); ok {
+		routes, _ := under["routes"].(map[string]any)
+		routes = maps.Clone(routes)
+		if routes == nil {
+			routes = map[string]any{}
+		}
+		maps.Copy(routes, r)
+		out["routes"] = routes
+	}
+	return out
 }
 
 // asWritten is a YAML value of map[string]any and []any whose scalars stay
@@ -652,12 +751,36 @@ func (ws *Workspace) check() error {
 				return fmt.Errorf("member %s: path %s is inside or holds holt's clones of remote sources at %s; check the repo out elsewhere", name, m.Path, d)
 			}
 		}
+		for s, c := range m.Scripts {
+			if !nameRE.MatchString(s) {
+				return fmt.Errorf("member %s script %q: use lowercase letters, digits and dashes", name, s)
+			}
+			if strings.TrimSpace(c) == "" {
+				return fmt.Errorf("member %s script %s has no command", name, s)
+			}
+			cmd, file, err := besideFile(c, filepath.Dir(ws.File))
+			if err != nil {
+				return fmt.Errorf("member %s script %s: %w", name, s, err)
+			}
+			m.Scripts[s] = cmd
+			if file != "" {
+				if m.ScriptFiles == nil {
+					m.ScriptFiles = map[string]string{}
+				}
+				m.ScriptFiles[s] = file
+			}
+		}
 		ws.Members[name] = m
 		if m.Compose != nil && m.Compose.Port == 0 {
 			return fmt.Errorf("member %s: compose.port is required", name)
 		}
 		if m.Compose != nil && m.WebPort != "" {
 			return fmt.Errorf("member %s: web_port routes to a compose_files port, and compose runs the member itself; drop one", name)
+		}
+	}
+	for svc, ports := range ws.Routes {
+		if len(ports) == 0 { // routes: { mailpit: } never reaches UnmarshalYAML
+			return fmt.Errorf("routes: %s names no container port, as mailpit: 8025 does", svc)
 		}
 	}
 	for i, f := range ws.ComposeFiles {

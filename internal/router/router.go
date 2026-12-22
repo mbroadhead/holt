@@ -42,7 +42,12 @@ type Router interface {
 	Remove(ctx context.Context, id string) error
 	Rebuild(ctx context.Context, rs []Route) error // replace every route
 	URL(ctx context.Context, host string) (string, error)
+	IDs(ctx context.Context) ([]string, error) // every route's ID
 }
+
+// RoutePrefix starts the ID of each of inst's routes: entries; instance
+// names hold no dot, so no other instance's IDs start with it.
+func RoutePrefix(inst *registry.Instance) string { return "holt-route." + inst.Name + "." }
 
 // Host is the hostname of the checkout holt up ran in: its workspace member's,
 // else <project>.localhost for the main checkout and
@@ -78,12 +83,32 @@ func LocalURL(inst *registry.Instance, host string) string {
 	return ""
 }
 
-// InstanceRoutes are an instance's routes: one per workspace member, or its web route.
-func InstanceRoutes(inst *registry.Instance) []Route {
-	if len(inst.Hosts) == 0 {
-		return []Route{WebRoute(inst)}
+// RouteHost is the hostname of a routes: entry: beside the members' hosts in
+// a workspace, under the checkout's in a single project.
+func RouteHost(inst *registry.Instance, label string) string {
+	switch {
+	case inst.Workspace == "":
+		return label + "." + Host(inst)
+	case inst.Label == "":
+		return label + "." + inst.Workspace + ".localhost"
 	}
+	return label + "." + inst.Label + "." + inst.Workspace + ".localhost"
+}
+
+// InstanceRoutes are an instance's routes: one per workspace member, or its
+// web route, then one per routes: entry.
+func InstanceRoutes(inst *registry.Instance) []Route {
 	var rs []Route
+	if len(inst.Hosts) == 0 {
+		rs = append(rs, WebRoute(inst))
+	}
+	for label, key := range inst.Routes {
+		rs = append(rs, Route{
+			ID:       RoutePrefix(inst) + label,
+			Host:     RouteHost(inst, label),
+			Upstream: fmt.Sprintf("127.0.0.1:%d", inst.Ports[key]),
+		})
+	}
 	for key, host := range inst.Hosts {
 		rs = append(rs, Route{
 			ID:         "holt-" + inst.Name + "-" + key,

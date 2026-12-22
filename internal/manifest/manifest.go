@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ type Manifest struct {
 	Services  map[string]ServiceOpts `yaml:"services"`
 	Hooks     map[string][]string    `yaml:"hooks"`      // replaces the preset's list per hook
 	Processes map[string]Process     `yaml:"processes"`  // replaces the preset's per process
+	Scripts   map[string]string      `yaml:"scripts"`    // commands holt script runs, with arguments; no PORT
 	Env       map[string]string      `yaml:"env"`        // templated as a preset's env, over it
 	LinkFiles []string               `yaml:"link_files"` // added to the preset's
 	Seed      Seed                   `yaml:"seed"`
@@ -42,6 +45,10 @@ type Manifest struct {
 	// WebSubdomains routes every <label>.<host> to the checkout's web too,
 	// for an app that picks a tenant or page from the first host label.
 	WebSubdomains bool `yaml:"web_subdomains"`
+	// Routes gives compose or catalog services that serve HTTP a hostname
+	// each through the router: the service, and the container port(s) it
+	// serves HTTP on.
+	Routes map[string]RoutePorts `yaml:"routes"`
 
 	// Provides and Needs make the file one component of a scenario: what
 	// other components may reach of it, and the inputs it takes from them.
@@ -88,6 +95,36 @@ func (p *Process) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// RoutePorts are the container ports a routes: entry names: one, or a list
+// whose first gets the service's own hostname and the rest <service>-<port>.
+type RoutePorts []int
+
+func (r *RoutePorts) UnmarshalYAML(n *yaml.Node) error {
+	var ports []int
+	if n.Kind == yaml.ScalarNode {
+		var p int
+		if err := n.Decode(&p); err != nil {
+			return fmt.Errorf("line %d: routes: want a container port, as mailpit: 8025", n.Line)
+		}
+		ports = []int{p}
+	} else if err := n.Decode(&ports); err != nil {
+		return fmt.Errorf("line %d: routes: want a container port or a list of them", n.Line)
+	}
+	for i, p := range ports {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("line %d: routes: port %d is no port", n.Line, p)
+		}
+		if slices.Contains(ports[:i], p) {
+			return fmt.Errorf("line %d: routes: port %d twice", n.Line, p)
+		}
+	}
+	if len(ports) == 0 {
+		return fmt.Errorf("line %d: routes: name a container port", n.Line)
+	}
+	*r = ports
+	return nil
+}
+
 // Component is one runnable unit of a repo: a holt.yml's own keys, kept
 // apart per component.
 type Component struct {
@@ -95,6 +132,7 @@ type Component struct {
 	Services        map[string]ServiceOpts `yaml:"services"`
 	Hooks           map[string][]string    `yaml:"hooks"`
 	Processes       map[string]Process     `yaml:"processes"`
+	Scripts         map[string]string      `yaml:"scripts"`
 	Env             map[string]string      `yaml:"env"`
 	LinkFiles       []string               `yaml:"link_files"`
 	Compose         []string               `yaml:"compose"` // compose files, relative to the repo
@@ -186,12 +224,35 @@ func Load(root string) (Manifest, error) {
 			}
 			m.Processes[k] = v
 		}
+		if err := CheckScripts(part.Scripts); err != nil {
+			return m, fmt.Errorf("%s: %w", filepath.Join(root, name), err)
+		}
+		for _, c := range part.Components {
+			if err := CheckScripts(c.Scripts); err != nil {
+				return m, fmt.Errorf("%s: %w", filepath.Join(root, name), err)
+			}
+		}
+		for k, v := range part.Scripts {
+			if m.Scripts == nil {
+				m.Scripts = map[string]string{}
+			}
+			m.Scripts[k] = v
+		}
 		m.LinkFiles = append(m.LinkFiles, part.LinkFiles...)
 		m.ComposeProfiles = append(m.ComposeProfiles, part.ComposeProfiles...)
 		if part.WebPort != "" {
 			m.WebPort = part.WebPort
 		}
 		m.WebSubdomains = m.WebSubdomains || part.WebSubdomains
+		for k, v := range part.Routes {
+			if len(v) == 0 { // routes: { mailpit: } never reaches UnmarshalYAML
+				return m, fmt.Errorf("%s: routes: %s names no container port, as mailpit: 8025 does", filepath.Join(root, name), k)
+			}
+			if m.Routes == nil {
+				m.Routes = map[string]RoutePorts{}
+			}
+			m.Routes[k] = v
+		}
 		for _, f := range part.ComposeFiles {
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(root, f)
@@ -232,6 +293,17 @@ func Load(root string) (Manifest, error) {
 		m.Secrets = m.Secrets.Merge(part.Secrets.InCheckout(root))
 	}
 	return m, nil
+}
+
+// CheckScripts refuses a script with no command: holt script would run its
+// first argument in its place.
+func CheckScripts(scripts map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(scripts)) {
+		if strings.TrimSpace(scripts[name]) == "" {
+			return fmt.Errorf("script %s has no command", name)
+		}
+	}
+	return nil
 }
 
 func read(path string, into *Manifest) (bool, error) {
@@ -285,7 +357,7 @@ func (m Manifest) Component(name, implicit string) (Manifest, string, error) {
 	}
 	out := m
 	out.Components = nil
-	out.Preset, out.Hooks, out.Processes, out.Env, out.LinkFiles = c.Preset, c.Hooks, c.Processes, c.Env, c.LinkFiles
+	out.Preset, out.Hooks, out.Processes, out.Scripts, out.Env, out.LinkFiles = c.Preset, c.Hooks, c.Processes, c.Scripts, c.Env, c.LinkFiles
 	out.Services = c.Services
 	if out.Services == nil {
 		out.Services = map[string]ServiceOpts{}

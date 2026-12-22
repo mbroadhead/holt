@@ -263,3 +263,17 @@ func TestTrustBuildPaths(t *testing.T) {
 		t.Fatalf("a run-time path is not pinned to the whole source:\n%s", joined)
 	}
 }
+
+// A member's env: can run a command (BASH_ENV), so each entry is trusted by
+// value, and a pull that changes one asks again.
+func TestTrustMemberEnv(t *testing.T) {
+	ws := &Workspace{Source: &config.Source{Path: t.TempDir()}, Members: map[string]Member{"web": {
+		Env:     map[string]string{"BASH_ENV": "$(evil)\nmember web env A is \"b\""},
+		Compose: &App{Env: map[string]string{"NODE_OPTIONS": "-r ./x"}},
+	}}}
+	got, err := trust(ws)
+	want := []string{`member web env BASH_ENV is "$(evil)\nmember web env A is \"b\""`, `member web container env NODE_OPTIONS is "-r ./x"`}
+	if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("trust %q %v, want %q", got, err, want)
+	}
+}

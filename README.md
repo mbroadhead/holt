@@ -228,12 +228,15 @@ members:
     processes:               # as holt.yml's; holt start runs them in the checkout
       web: bin/serve -p $PORT
       worker: bin/work
+    scripts:                 # holt script login admin runs it in the checkout, with that argument
+      login: ./tools/login   # ./: a file beside this workspace file; else a command
     link_files: [config/master.key]   # linked from the main checkout into each worktree
 ```
 
 These go over the repo's own `holt.yml` where both speak, and `link_files`
-are added to its. A scenario component takes the same three. From a git
-source, each process is a grant: `holt approve` shows the command.
+are added to its. A scenario component takes the same four. From a git
+source, each process, script and `env:` entry is a grant: `holt approve` shows
+the command or value, and pins the folder of a `./` script.
 
 An instance is the workspace's, not a checkout's: `holt up` in any member's
 checkout brings up the same instance, built from every member's `holt.yml`.
@@ -308,7 +311,8 @@ a `repos.yml` entry with `repo: web` (or an absolute or `~` path); a relative
 path would land in holt's clone and is refused. `holt ws check` gives the
 clone command for a member whose checkout is missing. Each bootstrap command
 and dataset, with the member it runs in and the secret a dataset is decrypted
-with, and each compose file's folder, by git tree, is a grant: a pull that
+with, each member's `env:` entry (a variable such as `BASH_ENV` can run a
+command), and each compose file's folder, by git tree, is a grant: a pull that
 changes one asks `holt approve` again, and the prompt gives the `git diff`
 since the commit a person last approved. A pull that changes none asks nothing.
 holt never writes into its clone: `holt secret set`, `secret rekey`,
@@ -854,6 +858,9 @@ long as it publishes nothing.
 well as `<host>`, for an app that picks a tenant or page from the first host
 label. One label only, and a host another instance has, such as a worktree's
 `<branch>.<project>.localhost`, stays that instance's.
+`routes: { mailpit: 8025 }` gives a compose or catalog service that serves
+HTTP on that container port its own hostname, `mailpit.<host>`, and puts it in
+the env as `HOLT_ROUTE_MAILPIT` while routing is on.
 
 ## Secrets
 
