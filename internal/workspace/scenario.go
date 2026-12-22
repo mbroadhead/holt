@@ -55,6 +55,7 @@ type scenarioComponent struct {
 	Preset    string                      `yaml:"preset"`
 	Processes map[string]manifest.Process `yaml:"processes"`
 	LinkFiles []string                    `yaml:"link_files"`
+	Scripts   map[string]string           `yaml:"scripts"`
 	// Start is auto (the default): holt up starts it; or manual: only
 	// holt up --only <component> does.
 	Start string `yaml:"start"`
@@ -200,7 +201,7 @@ func loadScenario(file string, data []byte) (*Workspace, error) {
 			}
 			files = append(files, f)
 		}
-		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL, Preset: c.Preset, Processes: c.Processes, LinkFiles: c.LinkFiles,
+		ws.Members[name] = Member{Path: r.Path, Env: c.Env, Compose: c.Compose, Repo: repo, Component: comp, Ref: c.Ref, Image: c.Image, URL: r.URL, Preset: c.Preset, Processes: c.Processes, LinkFiles: c.LinkFiles, Scripts: c.Scripts,
 			ComposeFiles: files, Provides: c.Provides, Manual: c.Start == "manual"}
 	}
 	for _, k := range slices.Sorted(maps.Keys(sf.Wire)) {

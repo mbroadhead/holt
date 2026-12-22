@@ -92,6 +92,7 @@ type Plan struct {
 	Provides      map[string]map[string]manifest.Provide // each component's outputs
 	Needs         map[string]map[string]manifest.Need    // each component's inputs
 	Processes     map[string]map[string]catalog.Process  // each component's host processes
+	Scripts       map[string]map[string]string           // each member's scripts; "": a single checkout's
 	Expose        map[string][]int                       // container ports outputs need published, by <component>--<service>
 	Wires         []registry.Wire
 	Off           []string             // components left off: start: manual ones not asked for
@@ -286,7 +287,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	}
 	plan := Plan{ID: id, Project: project, Instance: id.Instance(project), Preset: preset, Services: svcs, Hooks: hookSet, Links: links, Seed: m.Seed,
 		Secrets: m.Secrets, Group: project, ComposeFiles: m.ComposeFiles, ComposeProfiles: m.ComposeProfiles, WebPort: m.WebPort, Shared: shared, Native: native,
-		Env: m.Env, Subdomains: map[string]bool{}, Routes: m.Routes}
+		Env: m.Env, Subdomains: map[string]bool{}, Routes: m.Routes, Scripts: map[string]map[string]string{"": m.Scripts}}
 	if m.WebSubdomains {
 		plan.Subdomains["web"] = true
 	}
@@ -385,6 +386,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 	plan.MemberCompose, plan.Provides, plan.Needs = map[string]ComposeSet{}, map[string]map[string]manifest.Provide{}, map[string]map[string]manifest.Need{}
 	plan.Processes = map[string]map[string]catalog.Process{}
 	plan.Routes = maps.Clone(ws.Routes)
+	plan.Scripts = map[string]map[string]string{"": m.Scripts} // its own still, for an instance from before the workspace
 	for _, name := range slices.Sorted(maps.Keys(ws.Members)) {
 		mem := ws.Members[name]
 		b, err := defaultBinding(ws, plan.Instance, name, id, entry[name])
@@ -449,7 +451,7 @@ func resolve(dir, label string, labeled bool, scenario string, up bool, sel sele
 		if err != nil {
 			return Plan{}, fmt.Errorf("member %s: %w", name, err)
 		}
-		plan.Provides[name], plan.Needs[name], plan.Processes[name] = mm.Provides, mm.Needs, mp.Processes
+		plan.Provides[name], plan.Needs[name], plan.Processes[name], plan.Scripts[name] = mm.Provides, mm.Needs, mp.Processes, mm.Scripts
 		if plan.MemberHooks[name], err = hooksOf(mp, mm); err != nil {
 			return Plan{}, fmt.Errorf("member %s: %w", name, err)
 		}
@@ -724,6 +726,14 @@ func overlay(m manifest.Manifest, mem workspace.Member) manifest.Manifest {
 		maps.Copy(procs, m.Processes)
 		maps.Copy(procs, mem.Processes)
 		m.Processes = procs
+	}
+	if len(mem.Scripts) > 0 {
+		scripts := maps.Clone(m.Scripts)
+		if scripts == nil {
+			scripts = map[string]string{}
+		}
+		maps.Copy(scripts, mem.Scripts)
+		m.Scripts = scripts
 	}
 	for _, l := range mem.LinkFiles {
 		if !slices.Contains(m.LinkFiles, l) {
@@ -1830,6 +1840,20 @@ func ProcessOf(inst *registry.Instance, member, name string) (catalog.Process, e
 		return catalog.Process{}, fmt.Errorf("%s of %s has no process %q (it has %s)", member, inst.Name, name, or(strings.Join(have, ", "), "none"))
 	}
 	return p, nil
+}
+
+// Scripts are the scripts of one member of an instance ("": its own), as
+// its holt.yml and workspace file define them.
+func Scripts(inst *registry.Instance, member string) (map[string]string, error) {
+	if inst.Workspace == "" {
+		plan, err := Resolve(inst.Root) // the component it runs, as ProcessOf reads processes
+		return plan.Scripts[""], err
+	}
+	plan, err := ResolveInstance(inst)
+	if err != nil {
+		return nil, err
+	}
+	return plan.Scripts[or(member, inst.Self())], nil
 }
 
 // Processes names every process of a member of an instance.

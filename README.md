@@ -228,12 +228,15 @@ members:
     processes:               # as holt.yml's; holt start runs them in the checkout
       web: bin/serve -p $PORT
       worker: bin/work
+    scripts:                 # holt script login admin runs it in the checkout, with that argument
+      login: ./tools/login   # ./: a file beside this workspace file; else a command
     link_files: [config/master.key]   # linked from the main checkout into each worktree
 ```
 
 These go over the repo's own `holt.yml` where both speak, and `link_files`
-are added to its. A scenario component takes the same three. From a git
-source, each process is a grant: `holt approve` shows the command.
+are added to its. A scenario component takes the same four. From a git
+source, each process and script is a grant: `holt approve` shows the command,
+and pins the folder of a `./` script.
 
 An instance is the workspace's, not a checkout's: `holt up` in any member's
 checkout brings up the same instance, built from every member's `holt.yml`.

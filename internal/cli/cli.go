@@ -74,8 +74,8 @@ func Root() *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 
-	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for run and start)")
-	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec, start, secret and dataset: another member of this workspace instance")
+	root.PersistentFlags().StringVar(&instanceFlag, "instance", "", "act on this instance instead of the current checkout's (not for run, start and script)")
+	root.PersistentFlags().StringVar(&memberFlag, "member", "", "env, exec, start, script, secret and dataset: another member of this workspace instance")
 	var setup string
 	root.PersistentFlags().StringVar(&setup, "setup", "", "use this named setup (as HOLT_SETUP does): its own state, config, Docker names, and no router")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
@@ -532,7 +532,7 @@ func Root() *cobra.Command {
 	}
 	start.Flags().BoolVar(&startEvery, "all", false, "start it in every host member of the instance at once, output prefixed; with no process, start every process of every member")
 	start.Flags().BoolVarP(&startDetach, "detach", "d", false, "run it in the background, its output in a log file; holt stop ends it")
-	root.AddCommand(start, stopCmd(), useCmd(o), configCmd(o), watchCmd())
+	root.AddCommand(start, scriptCmd(), stopCmd(), useCmd(o), configCmd(o), watchCmd())
 	root.AddCommand(pushCmd())
 	root.AddCommand(pullCmd(), editCmd(o), searchCmd())
 
